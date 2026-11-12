@@ -15,7 +15,25 @@ async function humans(gl: GitLab) {
 
 // 키 본문에서 종류와 공개키만 비교한다(뒤의 주석은 무시)
 const keyId = (k: SshKey) => k.key.trim().split(/\s+/).slice(0, 2).join(" ");
-const keysOf = (gl: GitLab, id: number) => gl.getAll<SshKey>(`/users/${id}/keys`);
+
+// SSH 키 조회는 사용자마다 한 번씩 불러야 하고 GitLab이 분당 120회로 제한한다(사용자가 많으면 비교가 분 단위로 걸린다).
+// 화면을 다시 열거나 동기화 직후 다시 읽을 때 같은 조회를 반복하지 않도록 1분 동안 결과를 재사용한다.
+const KEYS_TTL_MS = 60_000;
+const keyStore = globalThis as typeof globalThis & { __dxUserKeys?: Map<string, { at: number; keys: Promise<SshKey[]> }> };
+const keyCache = (keyStore.__dxUserKeys ??= new Map());
+
+function keysOf(gl: GitLab, id: number): Promise<SshKey[]> {
+  const cacheKey = `${gl.side}:${gl.url}:${id}`;
+  const hit = keyCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < KEYS_TTL_MS) return hit.keys;
+  const keys = gl.getAll<SshKey>(`/users/${id}/keys`);
+  keyCache.set(cacheKey, { at: Date.now(), keys });
+  // 실패한 조회는 남겨 두지 않는다
+  keys.catch(() => keyCache.delete(cacheKey));
+  return keys;
+}
+
+const forgetKeys = (gl: GitLab, id: number) => keyCache.delete(`${gl.side}:${gl.url}:${id}`);
 
 /** 원본 상태로 맞추는 API 동작. 지원하지 않는 전환이면 null */
 function stateAction(from: string, to: string): string | null {
@@ -86,6 +104,7 @@ export const users: KindModule<Payload> = {
         const action = stateAction(destState, o.state);
         if (action) await ctx.dest.post(`/users/${id}/${action}`);
       }
+      if (p.missingKeys.length) forgetKeys(ctx.dest, id!);
       for (const k of p.missingKeys) {
         await ctx.dest.post(`/users/${id}/keys`, { title: k.title, key: k.key, expires_at: k.expires_at ?? undefined });
       }
