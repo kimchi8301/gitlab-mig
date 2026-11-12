@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ArrowRight, CircleCheck, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { useAppState } from "@/components/app-state";
+import { useAppState, useOnSyncDone } from "@/components/app-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,18 +36,32 @@ const CONFLICT_STYLE = "border-transparent bg-red-100 text-red-900 dark:bg-red-9
 
 const clip = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s) || "(없음)";
 
+const arrow = (d: string) => (d === "forward" ? "source → target" : "target → source");
+
+/** 그룹이나 방향을 바꾸면 선택과 최근 실행 결과를 비운다 (같은 키가 다른 방향에 체크된 채 남지 않게) */
 export function DiffView({ kind }: { kind: Kind }) {
-  const { config, mappingIndex, direction } = useAppState();
+  const { mappingIndex, direction } = useAppState();
+  return <DiffTable key={`${mappingIndex}:${direction}`} kind={kind} />;
+}
+
+function DiffTable({ kind }: { kind: Kind }) {
+  const { config, configError, mappingIndex, direction, status, refreshStatus } = useAppState();
   const ready = !!config && config.groupMappings.length > 0;
   const url = ready ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
   const { data, error, loading, reload } = useApi<DiffResponse>(url);
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [showSame, setShowSame] = useState(false);
-  const [confirm, setConfirm] = useState<{ keys: string[] } | null>(null);
+  const [confirm, setConfirm] = useState<{ keys: string[]; all: boolean } | null>(null);
   const [running, setRunning] = useState(false);
+  const [requestedAt, setRequestedAt] = useState(0);
   const [lastRun, setLastRun] = useState<HistoryEntry | null>(null);
 
+  // 자동 실행이나 다른 화면·탭의 동기화가 끝나면 표가 옛 상태로 남지 않게 다시 비교한다.
+  // 이 화면에서 실행한 직후에는 이미 다시 비교하고 있으므로 겹쳐 보내지 않는다.
+  useOnSyncDone(() => !loading && reload(), { kind });
+
+  if (configError) return null; // 사유는 상단에 표시된다
   if (config && !ready) {
     return (
       <Alert>
@@ -67,6 +81,25 @@ export function DiffView({ kind }: { kind: Kind }) {
   const visible = showSame ? items : items.filter((i) => i.status !== "same");
   const allPicked = actionable.length > 0 && actionable.every((i) => selected.has(i.key));
   const blocked = !config?.options.syncEnabled;
+  // 서버는 한 번에 하나만 실행한다. 새로고침했거나 다른 탭·자동 실행이 돌고 있어도 여기서 알 수 있게 한다
+  const serverRun = status?.running ?? null;
+  const mine =
+    running &&
+    !!serverRun &&
+    serverRun.kind === kind &&
+    serverRun.trigger === "manual" &&
+    Date.parse(serverRun.startedAt) >= requestedAt - 1000;
+  // 다시 비교하는 동안의 표는 옛 상태라서, 그 건수로 동기화를 다시 누르지 못하게 한다
+  const locked = running || loading || !!serverRun;
+  const hint = running
+    ? null
+    : !config
+      ? null
+      : blocked
+        ? "동기화가 꺼져 있어 비교만 합니다. 상단의 동기화 스위치를 켜면 버튼을 쓸 수 있습니다."
+        : serverRun
+          ? `${KIND_LABELS[serverRun.kind]} 동기화(${serverRun.trigger === "auto" ? "자동" : "수동"}, ${serverRun.group})가 서버에서 실행 중입니다. 끝나면 표를 다시 비교하고 버튼이 풀립니다.`
+          : null;
 
   const toggle = (key: string, on: boolean) => {
     const next = new Set(selected);
@@ -78,6 +111,9 @@ export function DiffView({ kind }: { kind: Kind }) {
   const run = async (keys: string[]) => {
     setConfirm(null);
     setRunning(true);
+    setRequestedAt(Date.now());
+    // 서버가 요청을 받아 실행 상태를 바꾼 직후에 한 번 읽어 단계 표시가 늦지 않게 한다
+    setTimeout(refreshStatus, 400);
     try {
       const result = await api<HistoryEntry>("/api/sync", {
         method: "POST",
@@ -85,12 +121,21 @@ export function DiffView({ kind }: { kind: Kind }) {
       });
       setLastRun(result);
       setSelected(new Set());
-      if (result.failed) toast.error(`동기화 완료: 성공 ${result.ok}건, 실패 ${result.failed}건`);
-      else toast.success(`동기화 완료: ${result.ok}건`);
+      const skipped = result.skipped ? ` · 건너뜀 ${result.skipped}건` : "";
+      if (result.failed) toast.error(`동기화 완료: 성공 ${result.ok}건, 실패 ${result.failed}건${skipped}`);
+      else if (!result.total) toast.info(`쓴 항목이 없습니다${skipped} (이미 맞춰졌거나 대상이 아님)`);
+      else toast.success(`동기화 완료: 성공 ${result.ok}건${skipped}`);
     } catch (e) {
-      toast.error((e as Error).message);
+      // fetch 자체가 실패하면(TypeError) 요청은 서버에 전달돼 계속 실행 중일 수 있다
+      toast.error(
+        e instanceof TypeError
+          ? "서버 응답을 받지 못했습니다. 서버에서는 계속 실행 중일 수 있으니 상단 상태 줄과 이력에서 결과를 확인하세요."
+          : (e as Error).message,
+        { duration: 10_000 },
+      );
     } finally {
       setRunning(false);
+      refreshStatus();
       reload();
     }
   };
@@ -122,26 +167,47 @@ export function DiffView({ kind }: { kind: Kind }) {
             </Label>
           </div>
           <Button variant="outline" size="sm" onClick={reload} disabled={loading || running}>
-            <RefreshCw className={cn(loading && "animate-spin")} /> 다시 비교
+            <RefreshCw className={cn(loading && "animate-spin")} /> {loading && data ? "다시 비교 중…" : "다시 비교"}
           </Button>
           <Button
             variant="outline"
             size="sm"
-            disabled={!picked.length || running || blocked}
-            onClick={() => setConfirm({ keys: picked })}
+            disabled={!picked.length || locked || blocked}
+            onClick={() => setConfirm({ keys: picked, all: false })}
           >
             선택 동기화 ({picked.length})
           </Button>
           <Button
             size="sm"
-            disabled={!actionable.length || running || blocked}
-            onClick={() => setConfirm({ keys: actionable.map((i) => i.key) })}
+            disabled={!actionable.length || locked || blocked}
+            onClick={() => setConfirm({ keys: actionable.map((i) => i.key), all: true })}
           >
             {running && <Loader2 className="animate-spin" />}
-            전체 동기화 ({actionable.length})
+            {running ? "동기화 중…" : `전체 동기화 (${actionable.length})`}
           </Button>
         </div>
       </div>
+
+      {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+
+      {running && (
+        <Alert>
+          <AlertTitle className="flex items-center gap-2">
+            <Loader2 className="size-4 animate-spin" /> 동기화 요청을 처리하고 있습니다
+          </AlertTitle>
+          <AlertDescription>
+            {!serverRun
+              ? "서버 응답을 기다리고 있습니다."
+              : !mine
+                ? `먼저 시작된 ${KIND_LABELS[serverRun.kind]} 동기화(${serverRun.trigger === "auto" ? "자동" : "수동"})가 끝나면 이어서 실행합니다.`
+                : serverRun.phase === "compare"
+                  ? "쓸 항목을 다시 확인하고 있습니다."
+                  : serverRun.phase === "write"
+                    ? `${KIND_LABELS[kind]} ${serverRun.items}건을 대상에 쓰고 있습니다.`
+                    : `쓰기는 끝났습니다(${serverRun.items}건). 양쪽을 다시 읽어 결과를 확인하고 있으며, 끝나면 결과가 여기에 표시됩니다.`}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {error && (
         <Alert variant="destructive">
@@ -153,9 +219,13 @@ export function DiffView({ kind }: { kind: Kind }) {
       {lastRun && (
         <Alert variant={lastRun.failed ? "destructive" : "default"}>
           <AlertTitle>
-            최근 실행: 성공 {lastRun.ok}건 · 실패 {lastRun.failed}건
+            최근 실행 ({new Date(lastRun.at).toLocaleTimeString("ko-KR", { hour12: false })} · {arrow(lastRun.direction)} ·{" "}
+            {lastRun.mapping.source}): 성공 {lastRun.ok}건 · 실패 {lastRun.failed}건
+            {!!lastRun.skipped && ` · 건너뜀 ${lastRun.skipped}건`}
           </AlertTitle>
           <AlertDescription>
+            {!!lastRun.skipped && <p>건너뛴 항목은 실행 시점에 이미 맞춰져 있었거나 쓸 수 없는 상태였습니다.</p>}
+            {lastRun.results.length === 0 && <p>쓴 항목이 없습니다.</p>}
             <ul className="list-disc pl-4">
               {lastRun.results.map((r) => (
                 <li key={r.key}>
@@ -180,7 +250,7 @@ export function DiffView({ kind }: { kind: Kind }) {
           {items.length === 0 ? "비교할 항목이 없습니다." : `차이가 없습니다. (동일 ${data.summary.same}건)`}
         </div>
       ) : data ? (
-        <div className="rounded-lg border">
+        <div className={cn("rounded-lg border", loading && "opacity-60")} aria-busy={loading}>
           <Table>
             <TableHeader>
               <TableRow>
@@ -248,6 +318,11 @@ export function DiffView({ kind }: { kind: Kind }) {
             <DialogDescription>
               {data?.origin.side}({data?.origin.url})의 내용을 {data?.dest.side}({data?.dest.url})에 씁니다. 대상의
               기존 값은 덮어쓰며, 삭제는 하지 않습니다.
+              {confirm?.all && conflictKeys.size > 0 && (
+                <span className="mt-2 block">
+                  충돌 항목 {conflictKeys.size}건은 제외됩니다. 덮어쓰려면 표에서 직접 체크해 &quot;선택 동기화&quot;를 누르세요.
+                </span>
+              )}
               {confirm?.keys.some((k) => conflictKeys.has(k)) && (
                 <span className="mt-2 block font-medium text-red-700 dark:text-red-300">
                   충돌 항목 {confirm.keys.filter((k) => conflictKeys.has(k)).length}건이 포함되어 있습니다. 대상에서 수정한 내용이

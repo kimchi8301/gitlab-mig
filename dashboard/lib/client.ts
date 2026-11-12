@@ -12,12 +12,41 @@ export type DiffResponse = {
   items: DiffItem[];
 };
 
-export async function api<T>(url: string, init?: { method: string; body?: unknown }): Promise<T> {
+// 비교 요청은 수 초~수십 초가 걸린다. 개요 화면처럼 여러 개를 한꺼번에 보내면 브라우저의 호스트당 연결 수(6개)를
+// 다 써서 스위치·동기화 버튼의 요청이 뒤로 밀리므로, 비교는 동시에 두 개까지만 보낸다.
+const MAX_PARALLEL_DIFFS = 2;
+let activeDiffs = 0;
+const waitingDiffs: (() => void)[] = [];
+
+async function diffSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeDiffs >= MAX_PARALLEL_DIFFS) await new Promise<void>((resolve) => waitingDiffs.push(resolve));
+  activeDiffs++;
+  try {
+    return await fn();
+  } finally {
+    activeDiffs--;
+    waitingDiffs.shift()?.();
+  }
+}
+
+type Init = { method: string; body?: unknown; signal?: AbortSignal };
+
+export function api<T>(url: string, init?: Init): Promise<T> {
+  if (!url.startsWith("/api/diff")) return request<T>(url, init);
+  return diffSlot(() => {
+    // 차례를 기다리는 동안 화면이 바뀌어 필요 없어진 요청은 보내지 않는다
+    init?.signal?.throwIfAborted();
+    return request<T>(url, init);
+  });
+}
+
+async function request<T>(url: string, init?: Init): Promise<T> {
   const res = await fetch(url, {
     method: init?.method ?? "GET",
     headers: init?.body === undefined ? undefined : { "Content-Type": "application/json" },
     body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     cache: "no-store",
+    signal: init?.signal,
   });
   const data = await res.json().catch(() => ({ error: `응답을 읽지 못했습니다 (HTTP ${res.status})` }));
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -33,12 +62,15 @@ export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET") {
   useEffect(() => {
     if (!url) return;
     let alive = true;
-    api<T>(url, { method }).then(
+    // 주소가 바뀌거나 화면을 떠나면 진행 중인 요청을 끊어 연결과 비교 슬롯을 비운다
+    const abort = new AbortController();
+    api<T>(url, { method, signal: abort.signal }).then(
       (data) => alive && setState({ key, data }),
       (e: Error) => alive && setState({ key, error: e.message }),
     );
     return () => {
       alive = false;
+      abort.abort();
     };
   }, [url, method, key]);
 

@@ -93,6 +93,8 @@ export type HistoryEntry = {
   total: number;
   ok: number;
   failed: number;
+  /** 요청했지만 실행 시점에 대상이 아니어서 쓰지 않은 항목 수 */
+  skipped?: number;
   results: SyncResult[];
 };
 

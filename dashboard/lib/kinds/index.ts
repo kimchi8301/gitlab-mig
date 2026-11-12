@@ -2,6 +2,8 @@ import { getBaseline, setBaselines, type Baseline } from "../baseline";
 import { conflictReason, hashSnap } from "../conflict";
 import { Ctx, UserError, type Entry, type KindModule } from "../context";
 import { appendHistory } from "../history";
+import { loadConfig } from "../config";
+import { syncStatus, type SyncPhase } from "../status";
 import { type DiffItem, type HistoryEntry, type Kind, type Side } from "../types";
 import { groups } from "./groups";
 import { issues } from "./issues";
@@ -69,39 +71,71 @@ const writable = (i: DiffItem) => i.syncable && (i.status === "missing" || i.sta
  * 동기화를 실행하고 이력에 남길 내용을 돌려준다 (기록은 호출자가 한다).
  * 충돌 항목은 keys로 직접 고른 경우에만 덮어쓴다.
  */
-export function execute(ctx: Ctx, kind: Kind, keys?: string[]) {
+export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual") {
   if (!ctx.cfg.options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
+  syncStatus.queued++;
   return serialized(async () => {
-    const mod = MODULES[kind];
-    const wanted = keys ? new Set(keys) : null;
-    const chosen = (await plan(ctx, kind)).filter(
-      (e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict),
-    );
-    const results = await mod.apply(ctx, chosen);
-    const done = new Set(results.filter((r) => r.ok).map((r) => r.key));
-    if (done.size) {
-      // 쓴 뒤 양쪽을 다시 읽어 실제로 맞춰진 상태를 기준선으로 남긴다
-      const after = new Ctx(ctx.cfg, ctx.direction, ctx.mapping);
-      const updates: [string, Baseline][] = [];
-      for (const e of await mod.plan(after)) {
-        const snap = done.has(e.item.key) ? snapshot(after, e) : undefined;
-        if (snap) updates.push([baselineKey(after, kind, e.item.key), snap]);
-      }
-      setBaselines(updates);
+    syncStatus.queued--;
+    // 차례를 기다리는 동안 스위치를 껐으면 쓰지 않는다
+    if (!loadConfig().options.syncEnabled) {
+      throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
     }
-    const ok = done.size;
-    return {
-      direction: ctx.direction,
-      mapping: ctx.mapping,
+    syncStatus.running = {
       kind,
-      total: results.length,
-      ok,
-      failed: results.length - ok,
-      results,
+      group: ctx.mapping.source,
+      direction: ctx.direction,
+      trigger,
+      startedAt: new Date().toISOString(),
+      phase: "compare",
+      items: 0,
     };
+    try {
+      return await run(ctx, kind, keys);
+    } finally {
+      syncStatus.running = null;
+      syncStatus.done[kind] = (syncStatus.done[kind] ?? 0) + 1;
+    }
   });
+}
+
+const step = (phase: SyncPhase, items: number) => {
+  if (syncStatus.running) Object.assign(syncStatus.running, { phase, items });
+};
+
+async function run(ctx: Ctx, kind: Kind, keys?: string[]) {
+  const mod = MODULES[kind];
+  const wanted = keys ? new Set(keys) : null;
+  const chosen = (await plan(ctx, kind)).filter(
+    (e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict),
+  );
+  step("write", chosen.length);
+  const results = await mod.apply(ctx, chosen);
+  const done = new Set(results.filter((r) => r.ok).map((r) => r.key));
+  if (done.size) {
+    step("verify", chosen.length);
+    // 쓴 뒤 양쪽을 다시 읽어 실제로 맞춰진 상태를 기준선으로 남긴다
+    const after = new Ctx(ctx.cfg, ctx.direction, ctx.mapping);
+    const updates: [string, Baseline][] = [];
+    for (const e of await mod.plan(after)) {
+      const snap = done.has(e.item.key) ? snapshot(after, e) : undefined;
+      if (snap) updates.push([baselineKey(after, kind, e.item.key), snap]);
+    }
+    setBaselines(updates);
+  }
+  const ok = done.size;
+  return {
+    direction: ctx.direction,
+    mapping: ctx.mapping,
+    kind,
+    total: results.length,
+    ok,
+    failed: results.length - ok,
+    // 고른 뒤 다시 비교해 보니 이미 맞춰졌거나 쓸 수 없게 된 항목 수
+    skipped: keys ? Math.max(0, wanted!.size - chosen.length) : 0,
+    results,
+  };
 }
 
 export async function runSync(ctx: Ctx, kind: Kind, keys?: string[]): Promise<HistoryEntry> {

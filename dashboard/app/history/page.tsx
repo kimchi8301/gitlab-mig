@@ -6,12 +6,14 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useOnSyncDone } from "@/components/app-state";
 import { useApi } from "@/lib/client";
 import { KIND_LABELS, type HistoryEntry } from "@/lib/types";
 
 export default function HistoryPage() {
   const { data, error, loading, reload } = useApi<HistoryEntry[]>("/api/history");
   const [open, setOpen] = useState<string | null>(null);
+  useOnSyncDone(reload);
 
   return (
     <>

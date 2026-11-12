@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { useAppState } from "@/components/app-state";
+import { useAppState, useOnSyncDone } from "@/components/app-state";
 import { ConnectionCards } from "@/components/connection-cards";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -55,6 +55,8 @@ export default function OverviewPage() {
   const [round, setRound] = useState(0);
   const tests = useApi<ConnectionTest[]>("/api/settings/test", "POST");
   const mapping = config?.groupMappings[mappingIndex];
+  // 동기화가 모두 끝나면 건수를 다시 센다 (자동 실행은 종류마다 끝나므로 마지막에 한 번만)
+  useOnSyncDone(() => setRound((r) => r + 1), { whenIdle: true });
 
   return (
     <>

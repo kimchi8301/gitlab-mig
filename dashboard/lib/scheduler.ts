@@ -2,6 +2,7 @@ import { loadConfig } from "./config";
 import { makeCtx } from "./context";
 import { appendHistory } from "./history";
 import { execute } from "./kinds";
+import { armSchedule, restartSchedule, syncStatus } from "./status";
 import type { Direction, Kind } from "./types";
 
 /** 앞 단계가 끝나야 뒤 단계가 되는 순서 (README의 권장 동기화 순서와 같다) */
@@ -15,24 +16,26 @@ const TICK_MS = 30_000;
 const AUTO_DIRECTION: Direction = "forward";
 
 let running = false;
-let armed = "";
-let lastRunAt = 0;
 
 async function runAll() {
   const mappings = loadConfig().groupMappings;
+  const total = { ok: 0, failed: 0 };
   for (let i = 0; i < mappings.length; i++) {
     // 한 종류가 통째로 실패하면 그 매핑의 나머지는 건너뛴다 (뒤 단계는 앞 단계에 의존한다)
     for (const kind of ORDER) {
       // 실행 도중 끄면 다음 종류부터 멈춘다
       const { syncEnabled, intervalMinutes } = loadConfig().options;
-      if (!syncEnabled || !intervalMinutes) return;
+      if (!syncEnabled || !intervalMinutes) return total;
       try {
         const ctx = makeCtx(i, AUTO_DIRECTION);
         // 분기된 브랜치·태그를 덮어쓰는 강제 push는 사람이 확인하고 실행할 때만 한다
         ctx.cfg.options.allowForcePush = false;
-        const entry = await execute(ctx, kind);
+        const entry = await execute(ctx, kind, undefined, "auto");
+        total.ok += entry.ok;
+        total.failed += entry.failed;
         if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
       } catch (e) {
+        total.failed += 1;
         appendHistory({
           direction: AUTO_DIRECTION,
           mapping: mappings[i],
@@ -47,25 +50,22 @@ async function runAll() {
       }
     }
   }
+  return total;
 }
 
 async function tick() {
   if (running) return;
   const { syncEnabled, intervalMinutes } = loadConfig().options;
-  // 켜거나 주기를 바꾼 시점부터 한 주기를 센다 (켜자마자 전체 동기화가 도는 것을 막는다)
-  const state = `${syncEnabled}:${intervalMinutes}`;
-  if (state !== armed) {
-    armed = state;
-    lastRunAt = Date.now();
-  }
-  if (!syncEnabled || !intervalMinutes) return;
-  if (Date.now() - lastRunAt < intervalMinutes * 60_000) return;
+  const since = armSchedule({ syncEnabled, intervalMinutes });
+  if (!syncEnabled || !intervalMinutes || Date.now() - since < intervalMinutes * 60_000) return;
   running = true;
   try {
-    await runAll();
+    const total = await runAll();
+    syncStatus.lastAuto = { at: new Date().toISOString(), ...total };
   } finally {
     running = false;
-    lastRunAt = Date.now();
+    restartSchedule();
+    armSchedule(loadConfig().options);
   }
 }
 

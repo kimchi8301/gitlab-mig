@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft, ArrowRight, GitBranch, History, LayoutDashboard, ListChecks, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, GitBranch, History, LayoutDashboard, ListChecks, Loader2, Settings } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAppState } from "@/components/app-state";
@@ -11,7 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { MAX_INTERVAL_MINUTES } from "@/lib/types";
+import type { SyncStatus } from "@/lib/status";
+import { KIND_LABELS, MAX_INTERVAL_MINUTES } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -22,7 +23,68 @@ const NAV = [
   { href: "/settings", label: "설정", icon: Settings },
 ];
 
-function IntervalInput({ value, disabled, onCommit }: { value: number; disabled: boolean; onCommit(n: number): void }) {
+const clock = (iso: string) => new Date(iso).toLocaleTimeString("ko-KR", { hour12: false });
+
+const PHASE_TEXT = { compare: "쓸 항목 확인 중", write: "쓰는 중", verify: "쓰기 완료 · 결과 확인 중" };
+
+/** 지금 무엇을 하고 있는지 보여주는 줄. 동기화가 켜져 있거나, 꺼졌어도 실행이 남아 있으면 나온다. */
+function SyncStatusBar({
+  status,
+  error,
+  enabled,
+  interval,
+}: {
+  status: SyncStatus | null;
+  error: boolean;
+  enabled: boolean;
+  interval: number;
+}) {
+  const run = status?.running;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-emerald-200 bg-emerald-50 px-6 py-1.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+    >
+      {error ? (
+        <span className="font-medium text-red-700 dark:text-red-300">
+          서버 실행 상태를 읽지 못했습니다. 실행 중인 동기화가 있는지 알 수 없으니 서버가 떠 있는지 확인하세요.
+        </span>
+      ) : !status ? (
+        <span className="font-medium">실행 상태 확인 중…</span>
+      ) : run ? (
+        <span className="flex items-center gap-1.5 font-medium">
+          <Loader2 className="size-3.5 animate-spin" />
+          {KIND_LABELS[run.kind]} 동기화 · {PHASE_TEXT[run.phase]}
+          {run.phase !== "compare" && ` (${run.items}건)`} · {run.trigger === "auto" ? "자동" : "수동"} ·{" "}
+          {run.direction === "forward" ? "source → target" : "target → source"} · {run.group} · {clock(run.startedAt)} 시작
+          {!!status.queued && ` · 대기 ${status.queued}건`}
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5 font-medium">
+          <span className="size-2 rounded-full bg-emerald-600" />
+          동기화 켜짐 · 실행 중인 작업 없음
+        </span>
+      )}
+      {!enabled && run && <span>스위치는 꺼졌지만 이미 시작된 실행은 끝까지 처리합니다. 대기 중이던 요청은 실행하지 않습니다.</span>}
+      {error || !status || run || !enabled ? null : interval > 0 ? (
+        <span>
+          {status.nextAutoAt ? `다음 자동 실행 ${clock(status.nextAutoAt)}` : "다음 자동 실행 시각 확인 중"} ({interval}분 주기, source → target)
+        </span>
+      ) : (
+        <span>주기 0(수동): 각 화면의 동기화 버튼을 누를 때만 실행합니다. 자동으로 돌리려면 주기를 1 이상으로 바꾸세요.</span>
+      )}
+      {status?.lastAuto && (
+        <span>
+          최근 자동 실행 {clock(status.lastAuto.at)} 종료 · 성공 {status.lastAuto.ok}건
+          {status.lastAuto.failed > 0 && <span className="font-semibold text-red-700 dark:text-red-300"> · 실패 {status.lastAuto.failed}건 (이력 참고)</span>}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function IntervalInput({ value, disabled, onCommit }: { value: number; disabled: boolean; onCommit(n: number): Promise<boolean> }) {
   const [text, setText] = useState(String(value));
   const commit = () => {
     const n = Number(text);
@@ -30,7 +92,8 @@ function IntervalInput({ value, disabled, onCommit }: { value: number; disabled:
       setText(String(value));
       toast.error(`주기는 0~${MAX_INTERVAL_MINUTES} 사이의 정수(분)로 입력하세요. 0은 수동입니다.`);
     } else if (n !== value) {
-      onCommit(n);
+      // 저장에 실패하면 입력칸에 저장 안 된 값이 남지 않게 되돌린다
+      void onCommit(n).then((saved) => !saved && setText(String(value)));
     }
   };
   return (
@@ -53,7 +116,7 @@ function IntervalInput({ value, disabled, onCommit }: { value: number; disabled:
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { config, updateOptions, mappingIndex, setMappingIndex, direction, setDirection } = useAppState();
+  const { config, updateOptions, mappingIndex, setMappingIndex, direction, setDirection, status, statusError, configError } = useAppState();
   const reverse = direction === "reverse";
   const mappings = config?.groupMappings ?? [];
   const syncEnabled = !!config?.options.syncEnabled;
@@ -120,7 +183,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 onCheckedChange={(on) => void updateOptions({ syncEnabled: on })}
               />
               <Label htmlFor="sync-enabled" className="text-xs font-normal">
-                {syncEnabled ? "동기화 켜짐" : "동기화 꺼짐 (비교만)"}
+                {!config ? "설정 확인 중…" : syncEnabled ? "동기화 켜짐" : "동기화 꺼짐 (비교만)"}
               </Label>
               <div
                 className="flex items-center gap-1 border-l pl-2 text-xs"
@@ -133,7 +196,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   key={interval}
                   value={interval}
                   disabled={!config}
-                  onCommit={(n) => void updateOptions({ intervalMinutes: n })}
+                  onCommit={(n) => updateOptions({ intervalMinutes: n })}
                 />
                 <span className="text-muted-foreground">{interval ? "분마다 source → target 자동" : "분 (수동)"}</span>
               </div>
@@ -160,6 +223,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
+        {configError && (
+          <div className="border-b border-red-200 bg-red-50 px-6 py-2 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+            설정을 읽지 못했습니다: {configError}
+          </div>
+        )}
+        {(syncEnabled || !!status?.running) && (
+          <SyncStatusBar status={status} error={statusError} enabled={syncEnabled} interval={interval} />
+        )}
         {reverse && (
           <div className="border-b border-orange-200 bg-orange-50 px-6 py-2 text-sm text-orange-900 dark:border-orange-900 dark:bg-orange-950 dark:text-orange-200">
             역방향: target을 기준으로 source와 비교합니다.

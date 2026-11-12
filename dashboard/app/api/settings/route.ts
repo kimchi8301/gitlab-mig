@@ -1,5 +1,6 @@
 import { handle } from "@/lib/api";
 import { loadConfig, patchOptions, publicConfig, saveConfig, type ConfigInput } from "@/lib/config";
+import { armSchedule } from "@/lib/status";
 import type { Options } from "@/lib/types";
 import { UserError } from "@/lib/context";
 
@@ -28,7 +29,10 @@ export const PATCH = handle(async (req) => {
     throw new UserError(`바꿀 수 있는 옵션: ${OPTION_KEYS.join(", ")}`);
   }
   try {
-    return publicConfig(patchOptions(patch));
+    const cfg = patchOptions(patch);
+    // 스케줄러는 30초마다 확인하므로, 그 사이 화면에 옛 예정 시각이 남지 않게 여기서 먼저 맞춘다
+    armSchedule(cfg.options);
+    return publicConfig(cfg);
   } catch (e) {
     throw new UserError((e as Error).message);
   }
