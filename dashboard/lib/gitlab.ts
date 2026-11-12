@@ -1,3 +1,4 @@
+import { throttle } from "./rate-limit";
 import type { Side } from "./types";
 
 export class GitLabError extends Error {
@@ -14,6 +15,9 @@ type Query = Record<string, string | number | boolean | undefined>;
 type ReqOpts = { query?: Query; body?: unknown; sudo?: string };
 
 export const enc = encodeURIComponent;
+
+const MAX_429_RETRIES = 2;
+const MAX_RETRY_AFTER_S = 90;
 
 function describe(body: unknown): string {
   if (body && typeof body === "object") {
@@ -32,7 +36,9 @@ export class GitLab {
     private token: string,
   ) {}
 
-  private async raw(method: string, path: string, opts: ReqOpts = {}) {
+  private async raw(method: string, path: string, opts: ReqOpts = {},
+    retriesLeft = MAX_429_RETRIES,
+  ): Promise<{ body: unknown; headers: Headers }> {
     const u = new URL(`${this.url}/api/v4${path}`);
     for (const [k, v] of Object.entries(opts.query ?? {})) {
       if (v !== undefined) u.searchParams.set(k, String(v));
@@ -40,6 +46,7 @@ export class GitLab {
     const headers: Record<string, string> = { "PRIVATE-TOKEN": this.token };
     if (opts.sudo) headers["Sudo"] = opts.sudo;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    await throttle(this.side, method, path);
     let res: Response;
     try {
       res = await fetch(u, {
@@ -52,6 +59,13 @@ export class GitLab {
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
       throw new GitLabError(this.side, 0, `${this.side} 연결 실패 (${this.url}): ${cause}`);
+    }
+    if (res.status === 429 && retriesLeft > 0) {
+      // 인스턴스에서 제한을 낮춰 둔 경우. 서버가 알려준 시간(없으면 한 창)만큼 기다렸다 다시 보낸다.
+      await res.body?.cancel();
+      const seconds = Number(res.headers.get("retry-after")) || 60;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(seconds, MAX_RETRY_AFTER_S) * 1000));
+      return this.raw(method, path, opts, retriesLeft - 1);
     }
     const text = await res.text();
     let body: unknown = text;

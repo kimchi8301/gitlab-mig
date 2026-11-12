@@ -110,6 +110,14 @@ describe("summarize / isActionable", () => {
   });
   it("상태별로 센다", () => {
     const s = summarize([item("missing", true), item("different", false), item("extra", false), item("same", false)]);
-    expect(s).toEqual({ same: 1, missing: 1, different: 1, extra: 1, syncable: 1 });
+    expect(s).toEqual({ same: 1, missing: 1, different: 1, extra: 1, syncable: 1, conflict: 0 });
+  });
+
+  it("충돌 항목은 동기화 가능 건수에서 빠지고 따로 센다", () => {
+    const conflicted = { ...item("different", true), conflict: "양쪽에서 수정됨 (title)" };
+    const s = summarize([conflicted, item("different", true)]);
+    expect(s.syncable).toBe(1);
+    expect(s.conflict).toBe(1);
+    expect(isActionable(conflicted)).toBe(false);
   });
 });

@@ -49,50 +49,74 @@ export type ConfigInput = {
   source: { url: string; token?: string };
   target: { url: string; token?: string };
   groupMappings: GroupMapping[];
-  options: Options;
+  /** 없으면 기존 옵션을 유지한다 */
+  options?: Options;
 };
 
 function cleanPath(p: string) {
   return p.trim().replace(/^\/+|\/+$/g, "");
 }
 
-/** 토큰이 비어 있으면 기존 값을 유지한다 */
+function checkOptions(o: Options): Options {
+  for (const key of ["syncEnabled", "allowForcePush", "preserveAuthor"] as const) {
+    if (typeof o[key] !== "boolean") throw new Error(`${key}는 true 또는 false 여야 합니다.`);
+  }
+  if (o.direction !== "forward" && o.direction !== "reverse") {
+    throw new Error("방향은 forward 또는 reverse 여야 합니다.");
+  }
+  if (!Number.isInteger(o.intervalMinutes) || o.intervalMinutes < 0 || o.intervalMinutes > MAX_INTERVAL_MINUTES) {
+    throw new Error(`동기화 주기는 0~${MAX_INTERVAL_MINUTES} 사이의 정수(분)여야 합니다. 0은 수동입니다.`);
+  }
+  return {
+    syncEnabled: o.syncEnabled,
+    direction: o.direction,
+    intervalMinutes: o.intervalMinutes,
+    allowForcePush: o.allowForcePush,
+    preserveAuthor: o.preserveAuthor,
+  };
+}
+
+function write(next: Config) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2), { mode: 0o600 });
+}
+
+/**
+ * 연결·매핑을 저장한다. 토큰이 비어 있으면 기존 값을 유지하되,
+ * URL을 바꿀 때는 토큰을 다시 받아야 한다(저장된 관리자 토큰이 다른 서버로 전송되는 것을 막는다).
+ */
 export function saveConfig(input: ConfigInput): Config {
   const prev = readFile();
+  const side = (s: Side) => {
+    // 환경변수로 준 값은 파일에 옮겨 적지 않는다
+    if (process.env[ENV[s].url] !== undefined) return prev[s];
+    const url = input[s].url.trim().replace(/\/+$/, "");
+    const token = input[s].token?.trim();
+    if (url && !/^https?:\/\//.test(url)) throw new Error(`${s} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
+    if (url !== prev[s].url && !token) {
+      if (process.env[ENV[s].token] !== undefined) {
+        throw new Error(`${s} 토큰을 환경변수로 쓰는 동안에는 URL도 환경변수(${ENV[s].url})로 바꿔야 합니다.`);
+      }
+      if (prev[s].token) throw new Error(`${s} URL을 바꾸려면 토큰을 다시 입력해야 합니다.`);
+    }
+    return { url, token: token || prev[s].token };
+  };
   const next: Config = {
-    source: {
-      url: input.source.url.trim().replace(/\/+$/, ""),
-      token: input.source.token?.trim() || prev.source.token,
-    },
-    target: {
-      url: input.target.url.trim().replace(/\/+$/, ""),
-      token: input.target.token?.trim() || prev.target.token,
-    },
+    source: side("source"),
+    target: side("target"),
     groupMappings: input.groupMappings
       .map((m) => ({ source: cleanPath(m.source), target: cleanPath(m.target) }))
       .filter((m) => m.source && m.target),
-    options: {
-      syncEnabled: !!input.options.syncEnabled,
-      direction: input.options.direction,
-      intervalMinutes: input.options.intervalMinutes,
-      allowForcePush: !!input.options.allowForcePush,
-      preserveAuthor: !!input.options.preserveAuthor,
-    },
+    options: input.options ? checkOptions(input.options) : prev.options,
   };
-  if (next.options.direction !== "forward" && next.options.direction !== "reverse") {
-    throw new Error("방향은 forward 또는 reverse 여야 합니다.");
-  }
-  const interval = next.options.intervalMinutes;
-  if (!Number.isInteger(interval) || interval < 0 || interval > MAX_INTERVAL_MINUTES) {
-    throw new Error(`동기화 주기는 0~${MAX_INTERVAL_MINUTES} 사이의 정수(분)여야 합니다. 0은 수동입니다.`);
-  }
-  for (const side of ["source", "target"] as const) {
-    if (next[side].url && !/^https?:\/\//.test(next[side].url)) {
-      throw new Error(`${side} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
-    }
-  }
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2), { mode: 0o600 });
+  write(next);
+  return loadConfig();
+}
+
+/** 옵션 일부만 바꾼다. 저장된 값에 서버에서 합치므로 화면이 가진 낡은 값으로 다른 옵션을 되돌리지 않는다. */
+export function patchOptions(patch: Partial<Options>): Config {
+  const prev = readFile();
+  write({ ...prev, options: checkOptions({ ...prev.options, ...patch }) });
   return loadConfig();
 }
 

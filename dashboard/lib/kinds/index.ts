@@ -1,7 +1,8 @@
-import { UserError, type Ctx, type Entry, type KindModule } from "../context";
-import { isActionable } from "../diff-core";
+import { getBaseline, setBaselines, type Baseline } from "../baseline";
+import { conflictReason, hashSnap } from "../conflict";
+import { Ctx, UserError, type Entry, type KindModule } from "../context";
 import { appendHistory } from "../history";
-import { type DiffItem, type HistoryEntry, type Kind } from "../types";
+import { type DiffItem, type HistoryEntry, type Kind, type Side } from "../types";
 import { groups } from "./groups";
 import { issues } from "./issues";
 import { mrs } from "./mrs";
@@ -15,31 +16,92 @@ const MODULES = { repos, groups, users, members, labels, milestones, issues, mrs
   KindModule<unknown>
 >;
 
-export async function runDiff(ctx: Ctx, kind: Kind): Promise<DiffItem[]> {
-  return (await MODULES[kind].plan(ctx)).map((e) => e.item);
+const sides = (ctx: Ctx): { origin: Side; dest: Side } =>
+  ctx.direction === "forward" ? { origin: "source", dest: "target" } : { origin: "target", dest: "source" };
+
+const baselineKey = (ctx: Ctx, kind: Kind, itemKey: string) =>
+  `${kind}|${ctx.mapping.source}|${ctx.mapping.target}|${itemKey}`;
+
+function snapshot(ctx: Ctx, entry: Entry<unknown>): Baseline | undefined {
+  if (!entry.snap?.dest) return undefined;
+  const { origin, dest } = sides(ctx);
+  return { [origin]: hashSnap(entry.snap.origin), [dest]: hashSnap(entry.snap.dest) };
 }
 
-/** 동기화를 실행하고 이력에 남길 내용을 돌려준다 (기록은 호출자가 한다) */
-export async function execute(ctx: Ctx, kind: Kind, keys?: string[]) {
+/** 비교 결과에 충돌 표시를 붙인다. 처음 "동일"로 확인된 항목은 그 상태를 기준선으로 남긴다. */
+async function plan(ctx: Ctx, kind: Kind): Promise<Entry<unknown>[]> {
+  const entries = await MODULES[kind].plan(ctx);
+  const { origin, dest } = sides(ctx);
+  const fresh: [string, Baseline][] = [];
+  for (const e of entries) {
+    const snap = snapshot(ctx, e);
+    if (!snap) continue;
+    const key = baselineKey(ctx, kind, e.item.key);
+    const base = getBaseline(key);
+    if (e.item.status === "same") {
+      if (!base) fresh.push([key, snap]);
+    } else if (e.item.status === "different") {
+      const reason = conflictReason(snap[origin]!, snap[dest]!, base?.[origin], base?.[dest], e.stamps);
+      if (reason) e.item.conflict = reason;
+    }
+  }
+  setBaselines(fresh);
+  return entries;
+}
+
+export async function runDiff(ctx: Ctx, kind: Kind): Promise<DiffItem[]> {
+  return (await plan(ctx, kind)).map((e) => e.item);
+}
+
+// 수동 실행과 자동 실행이 같은 항목을 동시에 쓰지 않도록 한 번에 하나만 돌린다.
+// 개발 서버에서 모듈이 다시 로드되어도 유지되도록 globalThis에 둔다.
+const lock = globalThis as typeof globalThis & { __dxSyncLock?: Promise<unknown> };
+
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = (lock.__dxSyncLock ?? Promise.resolve()).then(fn, fn);
+  lock.__dxSyncLock = run.catch(() => undefined);
+  return run;
+}
+
+const writable = (i: DiffItem) => i.syncable && (i.status === "missing" || i.status === "different");
+
+/**
+ * 동기화를 실행하고 이력에 남길 내용을 돌려준다 (기록은 호출자가 한다).
+ * 충돌 항목은 keys로 직접 고른 경우에만 덮어쓴다.
+ */
+export function execute(ctx: Ctx, kind: Kind, keys?: string[]) {
   if (!ctx.cfg.options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
-  const mod = MODULES[kind];
-  const wanted = keys ? new Set(keys) : null;
-  const chosen: Entry<unknown>[] = (await mod.plan(ctx)).filter(
-    (e) => isActionable(e.item) && (!wanted || wanted.has(e.item.key)),
-  );
-  const results = await mod.apply(ctx, chosen);
-  const ok = results.filter((r) => r.ok).length;
-  return {
-    direction: ctx.direction,
-    mapping: ctx.mapping,
-    kind,
-    total: results.length,
-    ok,
-    failed: results.length - ok,
-    results,
-  };
+  return serialized(async () => {
+    const mod = MODULES[kind];
+    const wanted = keys ? new Set(keys) : null;
+    const chosen = (await plan(ctx, kind)).filter(
+      (e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict),
+    );
+    const results = await mod.apply(ctx, chosen);
+    const done = new Set(results.filter((r) => r.ok).map((r) => r.key));
+    if (done.size) {
+      // 쓴 뒤 양쪽을 다시 읽어 실제로 맞춰진 상태를 기준선으로 남긴다
+      const after = new Ctx(ctx.cfg, ctx.direction, ctx.mapping);
+      const updates: [string, Baseline][] = [];
+      for (const e of await mod.plan(after)) {
+        const snap = done.has(e.item.key) ? snapshot(after, e) : undefined;
+        if (snap) updates.push([baselineKey(after, kind, e.item.key), snap]);
+      }
+      setBaselines(updates);
+    }
+    const ok = done.size;
+    return {
+      direction: ctx.direction,
+      mapping: ctx.mapping,
+      kind,
+      total: results.length,
+      ok,
+      failed: results.length - ok,
+      results,
+    };
+  });
 }
 
 export async function runSync(ctx: Ctx, kind: Kind, keys?: string[]): Promise<HistoryEntry> {

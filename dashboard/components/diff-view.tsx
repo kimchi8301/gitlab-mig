@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, useApi, type DiffResponse } from "@/lib/client";
-import { isActionable } from "@/lib/diff-core";
+import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, type HistoryEntry, type Kind, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +31,8 @@ export const STATUS_STYLE: Record<Status, string> = {
   different: "border-transparent bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
   extra: "border-transparent bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
 };
+
+const CONFLICT_STYLE = "border-transparent bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200";
 
 const clip = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s) || "(없음)";
 
@@ -58,9 +60,12 @@ export function DiffView({ kind }: { kind: Kind }) {
   const items = data?.items ?? [];
   const actionable = items.filter(isActionable);
   const actionableKeys = new Set(actionable.map((i) => i.key));
-  const picked = [...selected].filter((k) => actionableKeys.has(k));
+  // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
+  const selectableKeys = new Set(items.filter(isSelectable).map((i) => i.key));
+  const conflictKeys = new Set(items.filter((i) => i.conflict).map((i) => i.key));
+  const picked = [...selected].filter((k) => selectableKeys.has(k));
   const visible = showSame ? items : items.filter((i) => i.status !== "same");
-  const allPicked = actionable.length > 0 && picked.length === actionable.length;
+  const allPicked = actionable.length > 0 && actionable.every((i) => selected.has(i.key));
   const blocked = !config?.options.syncEnabled;
 
   const toggle = (key: string, on: boolean) => {
@@ -108,6 +113,7 @@ export function DiffView({ kind }: { kind: Kind }) {
               {STATUS_LABELS[s]} {data.summary[s]}
             </Badge>
           ))}
+        {!!data?.summary.conflict && <Badge className={CONFLICT_STYLE}>충돌 {data.summary.conflict}</Badge>}
         <div className="ml-auto flex items-center gap-3">
           <div className="flex items-center gap-2">
             <Switch id={`same-${kind}`} checked={showSame} onCheckedChange={setShowSame} />
@@ -201,8 +207,8 @@ export function DiffView({ kind }: { kind: Kind }) {
                   <TableCell>
                     <Checkbox
                       aria-label={`${item.title} 선택`}
-                      checked={selected.has(item.key) && actionableKeys.has(item.key)}
-                      disabled={!actionableKeys.has(item.key)}
+                      checked={selected.has(item.key) && selectableKeys.has(item.key)}
+                      disabled={!selectableKeys.has(item.key)}
                       onCheckedChange={(on) => toggle(item.key, on === true)}
                     />
                   </TableCell>
@@ -211,7 +217,8 @@ export function DiffView({ kind }: { kind: Kind }) {
                     {item.title}
                   </TableCell>
                   <TableCell>
-                    <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>
+                    <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>{" "}
+                    {item.conflict && <Badge className={CONFLICT_STYLE}>충돌</Badge>}
                   </TableCell>
                   <TableCell className="text-xs whitespace-normal">
                     {item.changes.map((c) => (
@@ -221,7 +228,10 @@ export function DiffView({ kind }: { kind: Kind }) {
                       </div>
                     ))}
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-xs whitespace-normal">{item.note}</TableCell>
+                  <TableCell className="text-muted-foreground text-xs whitespace-normal">
+                    {item.conflict && <div className="text-red-700 dark:text-red-300">{item.conflict}</div>}
+                    {item.note}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -238,6 +248,12 @@ export function DiffView({ kind }: { kind: Kind }) {
             <DialogDescription>
               {data?.origin.side}({data?.origin.url})의 내용을 {data?.dest.side}({data?.dest.url})에 씁니다. 대상의
               기존 값은 덮어쓰며, 삭제는 하지 않습니다.
+              {confirm?.keys.some((k) => conflictKeys.has(k)) && (
+                <span className="mt-2 block font-medium text-red-700 dark:text-red-300">
+                  충돌 항목 {confirm.keys.filter((k) => conflictKeys.has(k)).length}건이 포함되어 있습니다. 대상에서 수정한 내용이
+                  사라집니다.
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -54,20 +54,26 @@ export async function appendNotes(ctx: Ctx, originBase: string, destBase: string
   return notes.length;
 }
 
-/** username → 대상 사용자 id. 대상에 없는 사용자는 빠진다. */
-export async function destUserIds(ctx: Ctx, users: UserRef[]): Promise<number[]> {
+/**
+ * username → 대상 사용자 id.
+ * 대상에 없는 사용자가 섞여 있으면 undefined를 돌려 그 필드를 보내지 않는다(대상의 기존 값을 지우지 않기 위해).
+ */
+export async function destUserIds(ctx: Ctx, users: UserRef[]): Promise<number[] | undefined> {
   const found = await Promise.all(users.map((u) => ctx.destUser(u.username)));
-  return found.filter((u) => u !== null).map((u) => u.id);
+  return found.every((u) => u !== null) ? found.map((u) => u!.id) : undefined;
 }
 
-/** 제목으로 대상 마일스톤 id를 찾는다(상위 그룹 포함). 없으면 0(해제). */
-export async function destMilestoneId(ctx: Ctx, projectId: number, title: string | undefined): Promise<number> {
+/**
+ * 제목으로 대상 마일스톤 id를 찾는다(상위 그룹 포함).
+ * 원본에 마일스톤이 없으면 0(해제), 대상에서 못 찾으면 undefined(그 필드를 보내지 않음).
+ */
+export async function destMilestoneId(ctx: Ctx, projectId: number, title: string | undefined): Promise<number | undefined> {
   if (!title) return 0;
   const found = await ctx.dest.get<{ id: number }[]>(`/projects/${projectId}/milestones`, {
     title,
     include_ancestors: true,
   });
-  return found[0]?.id ?? 0;
+  return found[0]?.id;
 }
 
 export const usernames = (users: UserRef[] | undefined) => (users ?? []).map((u) => u.username);

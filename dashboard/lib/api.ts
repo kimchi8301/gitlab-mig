@@ -3,9 +3,36 @@ import { makeCtx, UserError } from "./context";
 import { GitLabError } from "./gitlab";
 import { KINDS, type Direction, type Kind } from "./types";
 
-/** route handler 공통 오류 변환 */
+const ALLOWED_HOSTS = new Set(
+  ["127.0.0.1", "localhost", "[::1]", ...(process.env.DX_ALLOWED_HOSTS ?? "").split(",")].map((h) => h.trim().toLowerCase()).filter(Boolean),
+);
+
+/**
+ * 인증이 없는 로컬 도구이므로, 다른 웹페이지가 브라우저를 거쳐 이 API를 부르는 것을 막는다.
+ * - Host: 허용한 이름으로 들어온 요청만 받는다 (다른 도메인을 127.0.0.1로 돌려 붙이는 DNS rebinding 차단)
+ * - Origin / Sec-Fetch-Site: 다른 출처에서 보낸 요청을 거부한다
+ * - Content-Type: 본문은 JSON만 받는다 (사전 확인 없이 보낼 수 있는 text/plain·폼 요청 차단)
+ */
+function rejection(req: NextRequest): string | null {
+  const host = (req.headers.get("host") ?? "").toLowerCase();
+  const hostname = host.replace(/:\d+$/, "");
+  if (!ALLOWED_HOSTS.has(hostname)) return `허용하지 않은 Host: ${host}`;
+  const origin = req.headers.get("origin");
+  if (origin && new URL(origin).host.toLowerCase() !== host) return "다른 출처에서 온 요청입니다.";
+  const site = req.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") return "다른 사이트에서 온 요청입니다.";
+  const type = req.headers.get("content-type");
+  if (req.method !== "GET" && type && !type.toLowerCase().startsWith("application/json")) {
+    return "Content-Type은 application/json 이어야 합니다.";
+  }
+  return null;
+}
+
+/** route handler 공통 처리: 요청 출처 검사와 오류 변환 */
 export function handle(fn: (req: NextRequest) => Promise<unknown>) {
   return async (req: NextRequest) => {
+    const denied = rejection(req);
+    if (denied) return NextResponse.json({ error: denied }, { status: 403 });
     try {
       return NextResponse.json(await fn(req));
     } catch (e) {

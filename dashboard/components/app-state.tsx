@@ -50,15 +50,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const updateOptions = async (patch: Partial<Options>) => {
     if (!config) return;
     try {
-      await api<PublicConfig>("/api/settings", {
-        method: "PUT",
-        body: {
-          source: { url: config.source.url },
-          target: { url: config.target.url },
-          groupMappings: config.groupMappings,
-          options: { ...config.options, ...patch },
-        },
-      });
+      await api<PublicConfig>("/api/settings", { method: "PATCH", body: patch });
       reload();
     } catch (e) {
       toast.error((e as Error).message);

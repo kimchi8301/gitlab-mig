@@ -7,7 +7,12 @@ import type { DiffItem, SyncResult } from "../types";
 type RefKind = "branch" | "tag";
 type Ref = { kind: RefKind; name: string; sha: string };
 /** ref가 없으면 프로젝트 전체(생성 + 모든 브랜치·태그) */
-type Payload = { pair: ProjectPair; ref?: { kind: RefKind; name: string; force: boolean }; refCount?: number };
+type Payload = {
+  pair: ProjectPair;
+  /** destSha: 비교할 때 본 대상 커밋. 강제 push는 대상이 그대로일 때만 한다 */
+  ref?: { kind: RefKind; name: string; force: boolean; destSha?: string };
+  refCount?: number;
+};
 
 const short = (sha: string) => sha.slice(0, 10);
 const fullRef = (kind: RefKind, name: string) => `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
@@ -16,13 +21,17 @@ const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그"
 const listRefs = (gl: GitLab, project: ProjectInfo): Promise<Ref[]> =>
   lsRemote(gl.gitUrl(project.path_with_namespace), gl.gitAuthEnv());
 
-/** 저장소에 두 커밋이 모두 있으면 merge-base, 하나라도 없으면 null */
+/**
+ * 저장소에 두 커밋이 모두 있으면 merge-base, 하나라도 없거나 공통 조상이 없으면 null.
+ * 권한·요청 제한 같은 다른 오류를 "커밋 없음"으로 읽으면 분기로 오판해 강제 push 대상이 되므로 그대로 던진다.
+ */
 async function mergeBase(gl: GitLab, projectId: number, a: string, b: string): Promise<string | null> {
   try {
     const base = await gl.get<{ id: string }>(`/projects/${projectId}/repository/merge_base?refs[]=${a}&refs[]=${b}`);
     return base?.id ?? null;
   } catch (e) {
-    if (e instanceof GitLabError && e.status >= 400 && e.status < 500) return null;
+    const missing = e instanceof GitLabError && (e.status === 404 || (e.status === 400 && /Could not find ref/.test(e.message)));
+    if (missing) return null;
     throw e;
   }
 }
@@ -103,7 +112,7 @@ export const repos: KindModule<Payload> = {
               (force ? ": 강제 push로 덮어씀" : ": 설정에서 강제 push 허용 필요");
           }
         }
-        return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce } } };
+        return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha } } };
       });
     });
     return perProject.flat();
@@ -120,6 +129,7 @@ export const repos: KindModule<Payload> = {
     for (const [rel, group] of byProject) {
       const pair = group[0].payload.pair;
       const origin = pair.origin!;
+      if (!Number.isInteger(origin.id)) throw new Error(`프로젝트 id가 숫자가 아닙니다: ${String(origin.id)}`);
       const title = (e: Entry<Payload>) => `${rel} · ${e.item.title}`;
       try {
         const whole = group.find((e) => !e.payload.ref);
@@ -138,13 +148,11 @@ export const repos: KindModule<Payload> = {
           ctx.origin.gitUrl(origin.path_with_namespace),
           ctx.origin.gitAuthEnv(),
         );
-        const refspecs = whole
-          ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"]
-          : group.map((e) => {
-              const ref = fullRef(e.payload.ref!.kind, e.payload.ref!.name);
-              return `${e.payload.ref!.force ? "+" : ""}${ref}:${ref}`;
-            });
-        const pushed = await pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), refspecs);
+        const refs = whole ? [] : group.map((e) => ({ ...e.payload.ref!, full: fullRef(e.payload.ref!.kind, e.payload.ref!.name) }));
+        const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => `${r.full}:${r.full}`);
+        // 강제 push는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
+        const leases = refs.filter((r) => r.force && r.destSha).map((r) => `${r.full}:${r.destSha}`);
+        const pushed = await pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), refspecs, leases);
         if (created && origin.default_branch) {
           await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: origin.default_branch });
         }

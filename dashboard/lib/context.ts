@@ -1,4 +1,5 @@
 import { loadConfig, type Config } from "./config";
+import type { Stamps } from "./conflict";
 import { enc, GitLab } from "./gitlab";
 import type { Direction, DiffItem, GroupMapping, SyncResult } from "./types";
 
@@ -35,7 +36,13 @@ export type Scope = {
   destId?: number;
 };
 
-export type Entry<P> = { item: DiffItem; payload: P };
+export type Entry<P> = {
+  item: DiffItem;
+  payload: P;
+  /** 비교한 필드 값. 양쪽에 다 있는 항목에만 dest가 있고, 충돌 판정과 기준선 기록에 쓴다 */
+  snap?: { origin: Record<string, unknown>; dest?: Record<string, unknown> };
+  stamps?: Stamps;
+};
 
 export type KindModule<P> = {
   plan(ctx: Ctx): Promise<Entry<P>[]>;

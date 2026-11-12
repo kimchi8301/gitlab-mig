@@ -12,6 +12,8 @@ export type DiffItem = {
   changes: Change[];
   syncable: boolean;
   note?: string;
+  /** 덮어쓰면 대상 쪽 수정이 사라지는 사유. 있으면 전체·자동 동기화에서 빠지고 직접 고른 경우에만 쓴다 */
+  conflict?: string;
 };
 
 export type SyncResult = {
@@ -54,7 +56,7 @@ export const STATUS_LABELS: Record<Status, string> = {
   extra: "대상에만",
 };
 
-export type Summary = Record<Status, number> & { syncable: number };
+export type Summary = Record<Status, number> & { syncable: number; conflict: number };
 
 export type GroupMapping = { source: string; target: string };
 
@@ -65,9 +67,9 @@ export const MAX_INTERVAL_MINUTES = 1440;
 export type Options = {
   /** 꺼져 있으면 어느 방향으로도 쓰지 않고 비교만 한다 */
   syncEnabled: boolean;
-  /** 화면에서 고른 방향. 자동 동기화도 이 방향으로 실행한다 */
+  /** 화면에서 고른 비교·수동 동기화 방향. 자동 동기화는 항상 source → target 이다 */
   direction: Direction;
-  /** 자동 동기화 주기(분). 0이면 버튼을 누를 때만 실행한다 */
+  /** source → target 자동 동기화 주기(분). 0이면 버튼을 누를 때만 실행한다 */
   intervalMinutes: number;
   allowForcePush: boolean;
   preserveAuthor: boolean;

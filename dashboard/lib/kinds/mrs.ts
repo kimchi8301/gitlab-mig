@@ -18,6 +18,8 @@ type Mr = {
   target_project_id: number;
   user_notes_count: number;
   author: UserRef;
+  created_at: string;
+  updated_at: string;
 };
 
 type Payload = { pair: ProjectPair; origin?: Mr; dest?: Mr; appendFrom?: number; stateEvent?: "close" | "reopen" };
@@ -93,6 +95,14 @@ export const mrs: KindModule<Payload> = {
           return {
             item: { ...item, status: changes.length ? "different" : "same", changes, syncable: fixable, note },
             payload: { pair, origin: o, dest: d, appendFrom: notes.appendFrom, stateEvent },
+            snap: { origin: { ...fields(o), state: o.state }, dest: { ...fields(d), state: d.state } },
+            stamps: {
+              originUpdated: o.updated_at,
+              destUpdated: d.updated_at,
+              originCreated: o.created_at,
+              destCreated: d.created_at,
+              titleDiffers: o.title !== d.title,
+            },
           };
         });
         const extraEntries = extras.map((d): Entry<Payload> => ({

@@ -44,6 +44,7 @@ function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
                 note,
               },
               payload: { destBase, origin: p.origin, dest: p.dest },
+              snap: p.origin && { origin: spec.fields(p.origin), dest: p.dest && spec.fields(p.dest) },
             };
           }),
         );

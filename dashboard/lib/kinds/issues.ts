@@ -16,6 +16,7 @@ type Issue = {
   user_notes_count: number;
   author: UserRef;
   created_at: string;
+  updated_at: string;
   issue_type?: string;
 };
 
@@ -74,6 +75,14 @@ export const issues: KindModule<Payload> = {
               note,
             },
             payload: { pair, origin: o, dest: d, appendFrom },
+            snap: { origin: fields(o), dest: d && fields(d) },
+            stamps: d && {
+              originUpdated: o.updated_at,
+              destUpdated: d.updated_at,
+              originCreated: o.created_at,
+              destCreated: d.created_at,
+              titleDiffers: o.title !== d.title,
+            },
           };
         });
         const extras = [...destByIid.values()].map((d): Entry<Payload> => ({

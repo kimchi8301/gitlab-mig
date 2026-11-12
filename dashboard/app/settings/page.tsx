@@ -54,9 +54,12 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
         source: { url: urls.source, token: tokens.source },
         target: { url: urls.target, token: tokens.target },
         groupMappings: mappings,
-        // 켬/끔·방향·주기는 상단 바가 관리하므로 최신 값을 그대로 둔다
-        options: { ...config.options, preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush },
       },
+    });
+    // 켬/끔·방향·주기는 상단 바가 관리하므로 이 화면의 두 옵션만 바꾼다
+    await api<PublicConfig>("/api/settings", {
+      method: "PATCH",
+      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush },
     });
     setTokens({ source: "", target: "" });
     onSaved();

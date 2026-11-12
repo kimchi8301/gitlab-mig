@@ -61,8 +61,18 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
 }
 
 /** refspec 단위 결과를 돌려준다 (git push --porcelain 해석) */
-export async function pushRefs(dir: string, destUrl: string, auth: Auth, refspecs: string[]): Promise<PushResult[]> {
-  const res = await git(["push", "--porcelain", destUrl, ...refspecs], auth, dir);
+export async function pushRefs(
+  dir: string,
+  destUrl: string,
+  auth: Auth,
+  refspecs: string[],
+  leases: string[] = [],
+): Promise<PushResult[]> {
+  const res = await git(
+    ["push", "--porcelain", ...leases.map((l) => `--force-with-lease=${l}`), destUrl, ...refspecs],
+    auth,
+    dir,
+  );
   const results = parsePorcelain(res.stdout);
   if (results.length === 0 && res.code !== 0) throw new Error(`git push 실패: ${res.stderr.trim()}`);
   return results;

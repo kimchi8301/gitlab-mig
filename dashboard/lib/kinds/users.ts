@@ -59,6 +59,7 @@ export const users: KindModule<Payload> = {
           note: badState ?? (status === "missing" && missingKeys.length ? `SSH 키 ${missingKeys.length}개 포함` : undefined),
         },
         payload: { origin: p.origin, dest: p.dest, missingKeys },
+        snap: p.origin && { origin: fields(p.origin), dest: p.dest && fields(p.dest) },
       };
     });
   },

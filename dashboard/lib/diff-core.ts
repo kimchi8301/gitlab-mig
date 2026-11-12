@@ -100,14 +100,20 @@ export function noteDelta(origin: string[], dest: string[]): NoteDelta {
 }
 
 export function isActionable(i: DiffItem) {
+  return i.syncable && !i.conflict && (i.status === "missing" || i.status === "different");
+}
+
+/** 충돌 항목까지 포함해, 사람이 직접 골라 동기화할 수 있는 항목 */
+export function isSelectable(i: DiffItem) {
   return i.syncable && (i.status === "missing" || i.status === "different");
 }
 
 export function summarize(items: DiffItem[]): Summary {
-  const s: Summary = { same: 0, missing: 0, different: 0, extra: 0, syncable: 0 };
+  const s: Summary = { same: 0, missing: 0, different: 0, extra: 0, syncable: 0, conflict: 0 };
   for (const i of items) {
     s[i.status]++;
     if (isActionable(i)) s.syncable++;
+    if (i.conflict) s.conflict++;
   }
   return s;
 }

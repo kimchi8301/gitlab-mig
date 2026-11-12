@@ -27,6 +27,7 @@ export const groups: KindModule<GroupPair> = {
             syncable: status !== "extra",
           },
           payload: pair,
+          snap: pair.origin && { origin: fields(pair.origin), dest: pair.dest && fields(pair.dest) },
         };
       });
   },

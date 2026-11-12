@@ -3,6 +3,7 @@
 // 주의: 설정의 첫 번째 그룹 매핑에 테스트 데이터를 만든다. 운영 인스턴스에서 실행하지 않는다.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -10,6 +11,7 @@ const DASH = process.env.DX_DASHBOARD_URL ?? "http://127.0.0.1:3100";
 const cfg = JSON.parse(fs.readFileSync(new URL("../data/config.json", import.meta.url), "utf8"));
 const ROOT = cfg.groupMappings[0];
 const RUN = Date.now().toString(36);
+const START = new Date().toISOString();
 const KINDS = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables"];
 const enc = encodeURIComponent;
 
@@ -45,8 +47,21 @@ async function dash(method, p, body) {
   return { status: res.status, body: await res.json() };
 }
 
-const diff = async (kind, direction) => (await dash("GET", `/api/diff?kind=${kind}&mapping=0&direction=${direction}`)).body;
-const sync = (kind, direction, keys) => dash("POST", "/api/sync", { kind, mapping: 0, direction, keys });
+const diff = async (kind, direction, mapping = 0) => (await dash("GET", `/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}`)).body;
+const sync = (kind, direction, keys, mapping = 0) => dash("POST", "/api/sync", { kind, mapping, direction, keys });
+
+/** fetch 로는 못 바꾸는 Host·Origin 헤더까지 직접 넣어 보낸다. 상태 코드만 돌려준다. */
+function rawStatus(method, p, headers, body) {
+  const u = new URL(DASH);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: u.hostname, port: u.port, path: p, method, headers }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
 
 async function syncAll(direction, label) {
   for (const kind of KINDS) {
@@ -65,13 +80,8 @@ async function expectInSync(direction, label, allow = () => false) {
   }
 }
 
-const setOptions = (options) =>
-  dash("PUT", "/api/settings", {
-    source: { url: cfg.source.url, token: "" },
-    target: { url: cfg.target.url, token: "" },
-    groupMappings: cfg.groupMappings,
-    options: { ...cfg.options, ...options },
-  });
+const setOptions = (options) => dash("PATCH", "/api/settings", options);
+const connections = { source: { url: cfg.source.url, token: "" }, target: { url: cfg.target.url, token: "" } };
 
 const projectPath = (side, rel) => enc(`${ROOT[side]}/${rel}`);
 const commit = (side, rel, branch, file, content, extra = {}) =>
@@ -111,8 +121,18 @@ console.log(`\n== 0. 설정 (run ${RUN})`);
   check("토큰 설정 여부 표시", body.source.tokenSet && body.target.tokenSet);
   const bad = await dash("PUT", "/api/settings", { ...body, source: { url: "ftp://x" }, target: { url: cfg.target.url } });
   check("잘못된 URL은 400", bad.status === 400, `status ${bad.status}`);
-  const kept = await setOptions({ syncEnabled: false, allowForcePush: false });
-  check("토큰을 비워 저장해도 기존 토큰 유지", kept.status === 200 && kept.body.source.tokenSet);
+  await setOptions({ syncEnabled: false, allowForcePush: false });
+  const kept = await dash("PUT", "/api/settings", { ...connections, groupMappings: cfg.groupMappings });
+  check("토큰을 비워 저장해도 기존 토큰 유지, 옵션도 유지", kept.status === 200 && kept.body.source.tokenSet && kept.body.options.syncEnabled === false);
+  const moved = await dash("PUT", "/api/settings", { ...connections, source: { url: "http://127.0.0.1:9", token: "" }, groupMappings: cfg.groupMappings });
+  check("URL만 바꾸고 토큰을 비우면 400 (저장된 토큰을 다른 서버로 보내지 않음)", moved.status === 400, `status ${moved.status}`);
+  check("거부 후 URL 그대로", (await dash("GET", "/api/settings")).body.source.url === cfg.source.url);
+  check("문자열 \"false\" 는 400", (await setOptions({ syncEnabled: "false" })).status === 400);
+  check("알 수 없는 옵션 키는 400", (await setOptions({ nope: 1 })).status === 400);
+  check("허용하지 않은 Host 는 403", (await rawStatus("GET", "/api/settings", { Host: "evil.example:3100" })) === 403);
+  check("다른 출처(Origin)의 요청은 403", (await rawStatus("POST", "/api/sync", { Origin: "http://evil.example", "Content-Type": "application/json" }, "{}")) === 403);
+  check("다른 사이트(Sec-Fetch-Site)의 요청은 403", (await rawStatus("GET", "/api/settings", { "Sec-Fetch-Site": "cross-site" })) === 403);
+  check("text/plain 본문은 403", (await rawStatus("POST", "/api/sync", { "Content-Type": "text/plain" }, "{}")) === 403);
   const tests = (await dash("POST", "/api/settings/test")).body;
   check("연결 테스트 source", tests[0].ok && tests[0].isAdmin, tests[0].error);
   check("연결 테스트 target", tests[1].ok && tests[1].isAdmin, tests[1].error);
@@ -276,6 +296,21 @@ console.log("\n== 7. 증분 변경 (source → target)");
   await expectInSync("forward", "증분");
   const notes = (await gl("target", "GET", `/projects/${tgtApp.id}/issues/${srcIssue.iid}/notes?sort=asc`)).filter((n) => !n.system);
   check("댓글은 새 것만 추가(중복 없음)", notes.length === 3 && notes[2].body === "셋째 댓글", `${notes.length}개`);
+  // 대시보드의 재비교가 아니라 target 을 직접 읽어 값이 바뀌었는지 본다
+  const tIssue = await gl("target", "GET", `/projects/${tgtApp.id}/issues/${srcIssue.iid}`);
+  check("증분 실측: 이슈 제목·상태·라벨", tIssue.title === "E2E issue (edited)" && tIssue.state === "closed" && tIssue.labels.join() === "feature", JSON.stringify([tIssue.title, tIssue.state, tIssue.labels]));
+  const tMr = (await gl("target", "GET", `/projects/${tgtApp.id}/merge_requests?source_branch=feat-a`))[0];
+  check("증분 실측: MR 제목·본문", tMr.title === "E2E MR A v2" && tMr.description === "MR 본문 수정", JSON.stringify([tMr.title, tMr.description]));
+  check("증분 실측: 변수 값", (await gl("target", "GET", `/projects/${tgtApp.id}/variables/${VAR}`)).value === `secret2-${RUN}`);
+  const tMember = (await gl("target", "GET", `/projects/${tgtApp.id}/members`)).find((m) => m.username === carol);
+  check("증분 실측: 멤버 권한 50", tMember?.access_level === 50, String(tMember?.access_level));
+  const tLabel = (await gl("target", "GET", `/projects/${tgtApp.id}/labels`)).find((l) => l.name === "feature");
+  check("증분 실측: 라벨 색", tLabel?.color === "#0000aa", tLabel?.color);
+  const tMs = (await gl("target", "GET", `/projects/${tgtApp.id}/milestones?title=m1`))[0];
+  check("증분 실측: 마일스톤 닫힘", tMs?.state === "closed", tMs?.state);
+  const tGroup = await gl("target", "GET", `/groups/${enc(`${ROOT.target}/${GROUP}`)}`);
+  check("증분 실측: 그룹 설명", tGroup.description === "설명 변경", tGroup.description);
+  for (const b of ["main", "feat-b"]) check(`증분 실측: 브랜치 ${b}`, (await branchSha("source", APP, b)) === (await branchSha("target", APP, b)));
 }
 
 // ── 8. MR 병합은 소스 싱크로 반영 ────────────────────────
@@ -442,6 +477,187 @@ console.log("\n== 9b. 역방향 전수 (target 신규 → source)");
   await expectInSync("reverse", "왕복 후 역방향");
 }
 
+// ── 9c. 충돌: 덮어쓰면 한쪽 수정이 사라지는 경우 ─────────
+console.log("\n== 9c. 충돌 감지");
+{
+  await expectInSync("forward", "충돌 시험 전");
+  const iid = srcIssue.iid;
+  const key = (n) => `${APP}::#${n}`;
+  const tIssue = (n) => gl("target", "GET", `/projects/${tgtApp.id}/issues/${n}`);
+  const sIssue = (n) => gl("source", "GET", `/projects/${srcApp.id}/issues/${n}`);
+  const itemOf = async (kind, direction, k) => (await diff(kind, direction)).items.find((i) => i.key === k);
+
+  // (1) 같은 이슈를 양쪽에서 다르게 수정
+  await gl("source", "PUT", `/projects/${srcApp.id}/issues/${iid}`, { title: "S 수정" });
+  await gl("target", "PUT", `/projects/${tgtApp.id}/issues/${iid}`, { title: "T 수정" });
+  let item = await itemOf("issues", "forward", key(iid));
+  check("양쪽 수정: 충돌로 표시", /양쪽에서 수정됨/.test(item?.conflict ?? ""), JSON.stringify(item));
+  const all = await sync("issues", "forward");
+  check("양쪽 수정: 전체 동기화는 충돌 항목을 건너뜀", all.status === 200 && !all.body.results.some((r) => r.key === key(iid)), JSON.stringify(all.body.results));
+  check("양쪽 수정: target 값 보존", (await tIssue(iid)).title === "T 수정");
+  check("양쪽 수정: 역방향에서도 충돌", /양쪽에서 수정됨/.test((await itemOf("issues", "reverse", key(iid)))?.conflict ?? ""));
+  const forced = await sync("issues", "forward", [key(iid)]);
+  check("양쪽 수정: 직접 고르면 덮어씀", forced.body.ok === 1 && (await tIssue(iid)).title === "S 수정", JSON.stringify(forced.body.results));
+
+  // (2) target 에서만 수정: 정방향은 되돌리지 않고, 역방향으로는 정상 반영
+  await gl("target", "PUT", `/projects/${tgtApp.id}/issues/${iid}`, { description: "T 에서만 수정" });
+  item = await itemOf("issues", "forward", key(iid));
+  check("대상만 수정: 정방향에서 충돌", /대상에서 수정됨/.test(item?.conflict ?? ""), JSON.stringify(item));
+  await sync("issues", "forward");
+  check("대상만 수정: 정방향 전체 동기화가 되돌리지 않음", (await tIssue(iid)).description === "T 에서만 수정");
+  check("대상만 수정: 역방향에서는 충돌 아님", !(await itemOf("issues", "reverse", key(iid)))?.conflict);
+  const back = await sync("issues", "reverse");
+  check("대상만 수정: 역방향으로 source 에 반영", back.body.failed === 0 && (await sIssue(iid)).description === "T 에서만 수정", JSON.stringify(back.body.results));
+
+  // (3) 수정 시각이 없는 종류(라벨)도 기준선으로 판정
+  const tLabel = (await gl("target", "GET", `/projects/${tgtApp.id}/labels`)).find((l) => l.name === "feature");
+  await gl("target", "PUT", `/projects/${tgtApp.id}/labels/${tLabel.id}`, { color: "#ff00ff" });
+  check("라벨 대상만 수정: 충돌", /대상에서 수정됨/.test(find(await diff("labels", "forward"), "feature")?.conflict ?? ""));
+  await sync("labels", "forward");
+  check("라벨: 정방향이 되돌리지 않음", (await gl("target", "GET", `/projects/${tgtApp.id}/labels/${tLabel.id}`)).color === "#ff00ff");
+  await sync("labels", "reverse");
+  const sLabel = (await gl("source", "GET", `/projects/${srcApp.id}/labels`)).find((l) => l.name === "feature");
+  check("라벨: 역방향으로 source 에 반영", sLabel?.color === "#ff00ff", sLabel?.color);
+
+  // (4) 변수 값을 양쪽에서 다르게 수정 (값은 어디에도 노출되지 않아야 한다)
+  await gl("source", "PUT", `/projects/${srcApp.id}/variables/${VAR}`, { value: `s3-${RUN}` });
+  await gl("target", "PUT", `/projects/${tgtApp.id}/variables/${VAR}`, { value: `t3-${RUN}` });
+  const dv = await diff("variables", "forward");
+  const v = dv.items.find((i) => i.scope === APP && i.title.startsWith(VAR));
+  check("변수 양쪽 수정: 충돌, 값 미노출", /양쪽에서 수정됨/.test(v?.conflict ?? "") && !/[st]3-/.test(JSON.stringify(dv)), JSON.stringify(v));
+  await sync("variables", "forward");
+  check("변수: 전체 동기화가 덮어쓰지 않음", (await gl("target", "GET", `/projects/${tgtApp.id}/variables/${VAR}`)).value === `t3-${RUN}`);
+  await sync("variables", "forward", [v.key]);
+  check("변수: 직접 고르면 덮어씀", (await gl("target", "GET", `/projects/${tgtApp.id}/variables/${VAR}`)).value === `s3-${RUN}`);
+
+  // (5) 양쪽에서 따로 만든 이슈가 같은 번호를 받은 경우
+  const sNew = await gl("source", "POST", `/projects/${srcApp.id}/issues`, { title: `따로 만든 S ${RUN}` });
+  await sleep(3000);
+  const tNew = await gl("target", "POST", `/projects/${tgtApp.id}/issues`, { title: `따로 만든 T ${RUN}` });
+  check("따로 만든 이슈가 같은 번호", sNew.iid === tNew.iid, `${sNew.iid} vs ${tNew.iid}`);
+  check("같은 번호 다른 이슈: 정방향 충돌", !!(await itemOf("issues", "forward", key(sNew.iid)))?.conflict);
+  check("같은 번호 다른 이슈: 역방향 충돌", !!(await itemOf("issues", "reverse", key(sNew.iid)))?.conflict);
+  await sync("issues", "forward");
+  await sync("issues", "reverse");
+  check("같은 번호 다른 이슈: 양방향 전체 동기화가 서로 덮어쓰지 않음", (await tIssue(sNew.iid)).title === tNew.title && (await sIssue(sNew.iid)).title === sNew.title);
+  await sync("issues", "forward", [key(sNew.iid)]);
+  check("같은 번호 다른 이슈: 직접 고르면 정리됨", (await tIssue(sNew.iid)).title === sNew.title);
+
+  await expectInSync("forward", "충돌 해소 후");
+  await expectInSync("reverse", "충돌 해소 후 역방향");
+}
+
+// ── 9d. 실패 경로 ────────────────────────────────────────
+console.log("\n== 9d. 실패 경로");
+{
+  await gl("source", "POST", `/projects/${srcApp.id}/repository/branches`, { branch: "locked", ref: "main" });
+  await sync("repos", "forward");
+  await gl("target", "POST", `/projects/${tgtApp.id}/protected_branches`, { name: "locked", push_access_level: 0, merge_access_level: 0 });
+  await commit("source", APP, "locked", "locked.txt", "blocked");
+  const before = await branchSha("target", APP, "locked");
+  const res = await sync("repos", "forward");
+  const r = (res.body.results ?? []).find((x) => /locked/.test(x.title));
+  check("보호 브랜치 push 거부가 실패로 집계", res.status === 200 && res.body.failed >= 1 && r && !r.ok && !!r.message, JSON.stringify(res.body.results ?? res.body));
+  check("실패한 브랜치는 target 에서 그대로", (await branchSha("target", APP, "locked")) === before);
+  const last = (await dash("GET", "/api/history")).body[0];
+  check("실패가 이력에 기록", last.kind === "repos" && last.failed >= 1 && last.results.some((x) => !x.ok && /locked/.test(x.title)), JSON.stringify([last.kind, last.failed]));
+  await gl("target", "DELETE", `/projects/${tgtApp.id}/protected_branches/locked`);
+  const retry = await sync("repos", "forward");
+  check("보호 해제 후 재시도 성공", retry.body.failed === 0 && (await branchSha("source", APP, "locked")) === (await branchSha("target", APP, "locked")), JSON.stringify(retry.body.results));
+
+  // 잘못된 토큰: 비교는 502, 연결 테스트는 실패로 표시. 끝나면 반드시 원래 토큰으로 되돌린다.
+  try {
+    const broken = await dash("PUT", "/api/settings", { ...connections, target: { url: cfg.target.url, token: "glpat-invalid-token" }, groupMappings: cfg.groupMappings });
+    check("토큰 교체 저장", broken.status === 200);
+    const d = await dash("GET", "/api/diff?kind=labels&mapping=0&direction=forward");
+    check("잘못된 토큰: 비교가 502 와 사유를 돌려줌", d.status === 502 && /401/.test(d.body.error ?? ""), `${d.status} ${d.body.error}`);
+    const s = await sync("labels", "forward");
+    check("잘못된 토큰: 동기화도 502", s.status === 502, `status ${s.status}`);
+    const tests = (await dash("POST", "/api/settings/test")).body;
+    check("잘못된 토큰: 연결 테스트 실패 표시", tests[1].ok === false && tests[0].ok === true, JSON.stringify(tests.map((t) => t.ok)));
+  } finally {
+    const fixed = await dash("PUT", "/api/settings", { ...connections, target: { url: cfg.target.url, token: cfg.target.token }, groupMappings: cfg.groupMappings });
+    check("토큰 원복", fixed.status === 200 && (await dash("GET", "/api/diff?kind=labels&mapping=0&direction=forward")).status === 200);
+  }
+}
+
+// ── 9e. 100건이 넘는 목록 ────────────────────────────────
+console.log("\n== 9e. 100건 초과 (페이지 넘김)");
+{
+  const names = Array.from({ length: 105 }, (_, i) => `bulk-${RUN}-${String(i).padStart(3, "0")}`);
+  for (let i = 0; i < names.length; i += 15) {
+    await Promise.all(names.slice(i, i + 15).map((name) => gl("source", "POST", `/projects/${srcApp.id}/labels`, { name, color: "#888888" })));
+  }
+  const res = await sync("labels", "forward");
+  check("라벨 105개 동기화", res.body.failed === 0 && res.body.ok === 105, `ok ${res.body.ok} failed ${res.body.failed}`);
+  const pages = await Promise.all([1, 2, 3].map((page) => gl("target", "GET", `/projects/${tgtApp.id}/labels?per_page=100&page=${page}`)));
+  const got = pages.flat().filter((l) => l.name.startsWith(`bulk-${RUN}-`)).length;
+  check("target 실측: 라벨 105개", got === 105, `${got}개`);
+  check("재실행: 할 일 0건", (await sync("labels", "forward")).body.total === 0);
+}
+
+// ── 9f. 이관으로 이미 있던 프로젝트의 증분 ───────────────
+console.log("\n== 9f. 기존 프로젝트 증분");
+{
+  const all = await gl("source", "GET", `/groups/${srcRoot.id}/projects?include_subgroups=true&per_page=100`);
+  const existing = all.find((p) => !p.path_with_namespace.includes("/team-"));
+  check("테스트가 만들지 않은 기존 프로젝트가 있음", !!existing);
+  if (existing) {
+    const rel = existing.path_with_namespace.slice(ROOT.source.length + 1);
+    const tgt = await gl("target", "GET", `/projects/${enc(`${ROOT.target}/${rel}`)}`);
+    const title = `기존 프로젝트 증분 ${RUN}`;
+    const si = await gl("source", "POST", `/projects/${existing.id}/issues`, { title, description: "이관 이후 생성" });
+    await gl("source", "POST", `/projects/${existing.id}/issues/${si.iid}/notes`, { body: "증분 댓글" });
+    const item = (await diff("issues", "forward")).items.find((i) => i.scope === rel && i.title.includes(title));
+    if (item?.status === "missing") {
+      const res = await sync("issues", "forward", [item.key]);
+      const ti = await gl("target", "GET", `/projects/${tgt.id}/issues/${si.iid}`);
+      check("기존 프로젝트: 새 이슈가 같은 번호로 생성", res.body.ok === 1 && ti.title === title && ti.description === "이관 이후 생성" && ti.user_notes_count === 1, JSON.stringify([res.body.results, ti.title, ti.user_notes_count]));
+      check("기존 프로젝트: 재실행 시 할 일 없음", (await sync("issues", "forward", [item.key])).body.total === 0);
+    } else {
+      // target 에 같은 번호의 다른 이슈가 이미 있으면 덮어쓰지 않고 충돌로 남아야 한다
+      const before = await gl("target", "GET", `/projects/${tgt.id}/issues/${si.iid}`);
+      await sync("issues", "forward");
+      const after = await gl("target", "GET", `/projects/${tgt.id}/issues/${si.iid}`);
+      check("기존 프로젝트: 번호가 겹치면 충돌로 표시하고 덮어쓰지 않음", !!item?.conflict && after.title === before.title, JSON.stringify(item));
+    }
+  }
+}
+
+// ── 9g. 경로가 다른 두 번째 그룹 매핑 ────────────────────
+console.log("\n== 9g. 두 번째 매핑 (source 와 target 경로가 다름)");
+const M2S = `${ROOT.source}/${GROUP}/m2src-${RUN}`;
+const M2T = `${ROOT.target}/m2tgt-${RUN}`;
+const m2SrcGroup = await gl("source", "POST", "/groups", { name: `M2 ${RUN}`, path: `m2src-${RUN}`, parent_id: srcGroup.id });
+let m2 = -1;
+{
+  const pr = await gl("source", "POST", "/projects", { name: "m2app", path: "m2app", namespace_id: m2SrcGroup.id, initialize_with_readme: true });
+  await gl("source", "POST", `/groups/${m2SrcGroup.id}/labels`, { name: "m2-label", color: "#334455" });
+  await gl("source", "POST", `/projects/${pr.id}/issues`, { title: "M2 issue" });
+  const put = await dash("PUT", "/api/settings", { ...connections, groupMappings: [...cfg.groupMappings, { source: M2S, target: M2T }] });
+  m2 = (put.body.groupMappings ?? []).length - 1;
+  check("두 번째 매핑 등록(옵션 유지)", put.status === 200 && put.body.groupMappings[m2]?.target === M2T && put.body.options.syncEnabled === true, JSON.stringify(put.body));
+  for (const kind of ["groups", "repos", "labels", "issues"]) {
+    const r = await sync(kind, "forward", undefined, m2);
+    check(`매핑2 동기화 ${kind}`, r.status === 200 && r.body.failed === 0 && r.body.ok >= 1, JSON.stringify(r.body.results ?? r.body));
+  }
+  const tg = await gl("target", "GET", `/groups/${enc(M2T)}`);
+  check("매핑2 실측: 다른 경로에 그룹 생성", tg.full_path === M2T, tg.full_path);
+  const tp = await gl("target", "GET", `/projects/${enc(`${M2T}/m2app`)}`);
+  const shaOf = async (side, id) => (await gl(side, "GET", `/projects/${id}/repository/branches/main`)).commit.id;
+  check("매핑2 실측: 프로젝트 커밋 일치", (await shaOf("source", pr.id)) === (await shaOf("target", tp.id)));
+  check("매핑2 실측: 그룹 라벨", (await gl("target", "GET", `/groups/${tg.id}/labels`)).some((l) => l.name === "m2-label" && l.color === "#334455"));
+  check("매핑2 실측: 이슈", (await gl("target", "GET", `/projects/${tp.id}/issues`)).some((i) => i.title === "M2 issue"));
+  for (const kind of KINDS) {
+    const d = await diff(kind, "forward", m2);
+    const left = (d.items ?? []).filter((i) => i.status === "missing" || i.status === "different");
+    check(`매핑2 재비교 ${kind}: 차이 0`, !d.error && left.length === 0, d.error ?? left.map((i) => `${i.title} ${i.status}`).join(" | "));
+  }
+  await gl("target", "POST", `/groups/${tg.id}/labels`, { name: "m2-back", color: "#556677" });
+  const rev = await sync("labels", "reverse", undefined, m2);
+  check("매핑2 역방향: source 그룹에 라벨 반영", rev.body.failed === 0 && (await gl("source", "GET", `/groups/${m2SrcGroup.id}/labels`)).some((l) => l.name === "m2-back"), JSON.stringify(rev.body.results));
+}
+
 // ── 10. 분기된 브랜치와 강제 push ────────────────────────
 console.log("\n== 10. 분기 · 강제 push");
 {
@@ -457,33 +673,72 @@ console.log("\n== 10. 분기 · 강제 push");
   const { body } = await sync("repos", "forward", [item.key]);
   check("강제 push 성공", body.ok === 1 && body.failed === 0, JSON.stringify(body.results));
   check("분기 브랜치 커밋 일치", (await branchSha("source", APP, "div")) === (await branchSha("target", APP, "div")));
+
+  await gl("source", "POST", `/projects/${srcApp.id}/repository/tags`, { tag_name: "moved", ref: "main" });
+  await gl("target", "POST", `/projects/${tgtApp.id}/repository/tags`, { tag_name: "moved", ref: "div" });
+  const tag = find(await diff("repos", "forward"), "태그 moved");
+  check("다른 커밋을 가리키는 태그 감지", tag?.status === "different" && tag.syncable, JSON.stringify(tag));
+  const pushed = await sync("repos", "forward", [tag.key]);
+  const tagSha = async (side, id) => (await gl(side, "GET", `/projects/${id}/repository/tags/moved`)).commit.id;
+  check("태그 강제 push 로 일치", pushed.body.ok === 1 && (await tagSha("source", srcApp.id)) === (await tagSha("target", tgtApp.id)), JSON.stringify(pushed.body.results));
 }
 
 // ── 10b. 자동 동기화 ─────────────────────────────────────
 console.log("\n== 10b. 자동 동기화 (주기 1분)");
 {
   const name = `auto-${RUN}`;
+  const tgtGroup = await gl("target", "GET", `/groups/${enc(`${ROOT.target}/${GROUP}`)}`);
+  const tgtM2 = await gl("target", "GET", `/groups/${enc(M2T)}`);
+  const hasLabel = async (side, groupId, n) => (await gl(side, "GET", `/groups/${groupId}/labels?search=${enc(n)}`)).some((l) => l.name === n);
   await gl("source", "POST", `/groups/${srcGroup.id}/labels`, { name, color: "#123456" });
-  await setOptions({ syncEnabled: true, direction: "forward", intervalMinutes: 1 });
+  await gl("source", "POST", `/groups/${m2SrcGroup.id}/labels`, { name: `auto2-${RUN}`, color: "#123456" });
+  await gl("target", "POST", `/groups/${tgtGroup.id}/labels`, { name: `autorev-${RUN}`, color: "#654321" });
+  // 분기된 브랜치: 강제 push 를 허용해 두어도 자동 실행은 덮어쓰지 않아야 한다
+  await commit("source", APP, "div", "auto-src.txt", "auto source");
+  await commit("target", APP, "div", "auto-tgt.txt", "auto target");
+  const divBefore = await branchSha("target", APP, "div");
+  // 화면 방향을 역방향으로 두어도 자동 실행은 source → target 으로만 돈다
+  const armedAt = Date.now();
+  await setOptions({ syncEnabled: true, direction: "reverse", intervalMinutes: 1, allowForcePush: true });
   let synced = false;
   for (let i = 0; i < 72 && !synced; i++) {
     await sleep(5000);
-    synced = find(await diff("labels", "forward"), name)?.status === "same";
+    synced = (await hasLabel("target", tgtGroup.id, name)) && (await hasLabel("target", tgtM2.id, `auto2-${RUN}`));
   }
-  check("버튼 없이 주기 실행으로 라벨 반영", synced);
-  const history = (await dash("GET", "/api/history")).body;
-  check("이력에 자동 실행 표시", history.some((h) => h.trigger === "auto" && h.kind === "labels"));
-  await setOptions({ syncEnabled: false, intervalMinutes: 0 });
+  check("버튼 없이 주기 실행으로 두 매핑 모두 반영", synced);
+  check("켠 직후가 아니라 한 주기 뒤에 실행", Date.now() - armedAt >= 55_000, `${Math.round((Date.now() - armedAt) / 1000)}초`);
+  await setOptions({ syncEnabled: false, intervalMinutes: 0, direction: "forward", allowForcePush: false });
+  const autos = (await dash("GET", "/api/history")).body.filter((h) => h.trigger === "auto" && h.at >= START);
+  check("이력에 자동 실행 표시", autos.some((h) => h.kind === "labels"));
+  check("자동 실행은 모두 source → target", autos.length > 0 && autos.every((h) => h.direction === "forward"), JSON.stringify(autos.map((h) => h.direction)));
+  check("자동 실행은 source 에 쓰지 않음", !(await hasLabel("source", srcGroup.id, `autorev-${RUN}`)));
+  check("자동 실행은 분기된 브랜치를 강제 push 하지 않음", (await branchSha("target", APP, "div")) === divBefore);
+
+  // 끈 뒤에는 돌지 않는다
+  await gl("source", "POST", `/groups/${srcGroup.id}/labels`, { name: `after-${RUN}`, color: "#123456" });
+  await sleep(100_000);
+  check("끈 뒤에는 자동 실행 없음", !(await hasLabel("target", tgtGroup.id, `after-${RUN}`)));
+
+  // 일부러 만든 분기를 정리한다. 남겨 두면 다음 실행의 "차이 0" 검증에 걸린다.
+  await setOptions({ syncEnabled: true, allowForcePush: true });
+  const div = find(await diff("repos", "forward"), "브랜치 div");
+  const fixed = await sync("repos", "forward", [div.key]);
+  check("분기 정리", fixed.body.ok === 1 && (await branchSha("source", APP, "div")) === (await branchSha("target", APP, "div")), JSON.stringify(fixed.body.results));
+  await setOptions({ syncEnabled: false, allowForcePush: false });
 }
 
 // ── 11. 이력 · 설정 원복 ─────────────────────────────────
 console.log("\n== 11. 이력 · 정리");
 {
-  const history = (await dash("GET", "/api/history")).body;
-  check("이력에 양방향 기록", history.some((h) => h.direction === "forward") && history.some((h) => h.direction === "reverse"));
-  check("이력에 변수 값 없음", !JSON.stringify(history).includes(`secret-${RUN}`));
-  const restored = await setOptions({});
-  check("옵션 원복", restored.status === 200 && restored.body.options.syncEnabled === cfg.options.syncEnabled);
+  const history = (await dash("GET", "/api/history")).body.filter((h) => h.at >= START);
+  check("이번 실행의 이력에 양방향 기록", history.some((h) => h.direction === "forward") && history.some((h) => h.direction === "reverse"));
+  const text = JSON.stringify(history);
+  const secrets = [`secret-${RUN}`, `secret2-${RUN}`, `rbsecret-${RUN}`, `rbgsecret-${RUN}`, `s3-${RUN}`, `t3-${RUN}`];
+  check("이력에 변수 값 없음", !secrets.some((s) => text.includes(s)));
+  check("이력에 토큰 없음", !text.includes(cfg.source.token) && !text.includes(cfg.target.token));
+  const mappings = await dash("PUT", "/api/settings", { ...connections, groupMappings: cfg.groupMappings });
+  const restored = await setOptions(cfg.options);
+  check("매핑·옵션 원복", mappings.status === 200 && mappings.body.groupMappings.length === cfg.groupMappings.length && restored.status === 200 && restored.body.options.syncEnabled === cfg.options.syncEnabled);
 }
 
 console.log(`\n결과: 통과 ${passed}건, 실패 ${failures.length}건`);
