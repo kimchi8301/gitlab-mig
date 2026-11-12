@@ -1,0 +1,132 @@
+import type { Side } from "./types";
+
+export class GitLabError extends Error {
+  constructor(
+    public side: Side,
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Query = Record<string, string | number | boolean | undefined>;
+type ReqOpts = { query?: Query; body?: unknown; sudo?: string };
+
+export const enc = encodeURIComponent;
+
+function describe(body: unknown): string {
+  if (body && typeof body === "object") {
+    const b = body as Record<string, unknown>;
+    const m = b.message ?? b.error_description ?? b.error;
+    if (typeof m === "string") return m;
+    if (m) return JSON.stringify(m);
+  }
+  return typeof body === "string" ? body.slice(0, 300) : JSON.stringify(body ?? "");
+}
+
+export class GitLab {
+  constructor(
+    public side: Side,
+    public url: string,
+    private token: string,
+  ) {}
+
+  private async raw(method: string, path: string, opts: ReqOpts = {}) {
+    const u = new URL(`${this.url}/api/v4${path}`);
+    for (const [k, v] of Object.entries(opts.query ?? {})) {
+      if (v !== undefined) u.searchParams.set(k, String(v));
+    }
+    const headers: Record<string, string> = { "PRIVATE-TOKEN": this.token };
+    if (opts.sudo) headers["Sudo"] = opts.sudo;
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    let res: Response;
+    try {
+      res = await fetch(u, {
+        method,
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        signal: AbortSignal.timeout(60_000),
+        cache: "no-store",
+      });
+    } catch (e) {
+      const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
+      throw new GitLabError(this.side, 0, `${this.side} 연결 실패 (${this.url}): ${cause}`);
+    }
+    const text = await res.text();
+    let body: unknown = text;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      /* JSON 아님: 텍스트 그대로 */
+    }
+    if (!res.ok) {
+      throw new GitLabError(this.side, res.status, `${this.side} ${method} ${path} → ${res.status} ${describe(body)}`);
+    }
+    return { body, headers: res.headers };
+  }
+
+  async get<T>(path: string, query?: Query): Promise<T> {
+    return (await this.raw("GET", path, { query })).body as T;
+  }
+
+  async getOrNull<T>(path: string, query?: Query): Promise<T | null> {
+    try {
+      return await this.get<T>(path, query);
+    } catch (e) {
+      if (e instanceof GitLabError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  async getAll<T>(path: string, query: Query = {}): Promise<T[]> {
+    const out: T[] = [];
+    let page = "1";
+    while (page) {
+      const { body, headers } = await this.raw("GET", path, { query: { per_page: 100, ...query, page } });
+      out.push(...(body as T[]));
+      page = headers.get("x-next-page") ?? "";
+    }
+    return out;
+  }
+
+  async post<T>(path: string, body?: unknown, sudo?: string): Promise<T> {
+    return (await this.raw("POST", path, { body: body ?? {}, sudo })).body as T;
+  }
+
+  async put<T>(path: string, body?: unknown, query?: Query): Promise<T> {
+    return (await this.raw("PUT", path, { body: body ?? {}, query })).body as T;
+  }
+
+  gitUrl(pathWithNamespace: string) {
+    return `${this.url}/${pathWithNamespace}.git`;
+  }
+
+  /** 토큰을 URL·인자에 넣지 않고 git에 넘기기 위한 환경변수 */
+  gitAuthEnv(): Record<string, string> {
+    const basic = Buffer.from(`oauth2:${this.token}`).toString("base64");
+    return {
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+      GIT_CONFIG_KEY_1: "credential.helper",
+      GIT_CONFIG_VALUE_1: "",
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+    };
+  }
+}
+
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}

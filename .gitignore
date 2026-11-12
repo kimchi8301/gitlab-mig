@@ -1,0 +1,4 @@
+# 비밀값·로컬 산출물
+.env
+.src_token
+.tgt_token

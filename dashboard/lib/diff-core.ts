@@ -1,0 +1,113 @@
+import type { Change, DiffItem, Status, Summary } from "./types";
+
+/** 비교용 정규화: null·빈값 통일, 배열 정렬, 개행 통일 */
+export function norm(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return v.map(norm).sort().join(", ");
+  if (typeof v === "string") return v.replace(/\r\n/g, "\n").trimEnd();
+  return String(v);
+}
+
+export function fieldChanges(
+  origin: Record<string, unknown>,
+  dest: Record<string, unknown>,
+  secret: ReadonlySet<string> = new Set(),
+): Change[] {
+  const out: Change[] = [];
+  for (const field of Object.keys(origin)) {
+    const from = norm(origin[field]);
+    const to = norm(dest[field]);
+    if (from === to) continue;
+    out.push(secret.has(field) ? { field, from: "(값 숨김)", to: "(값 다름)" } : { field, from, to });
+  }
+  return out;
+}
+
+export type Pair<T> = { key: string; origin?: T; dest?: T };
+
+/** 키로 짝을 맞춘다. 원본 순서를 유지하고 대상에만 있는 항목을 뒤에 붙인다. */
+export function pairByKey<T>(origin: T[], dest: T[], keyOf: (t: T) => string): Pair<T>[] {
+  const destMap = new Map(dest.map((d) => [keyOf(d), d]));
+  const pairs: Pair<T>[] = [];
+  const seen = new Set<string>();
+  for (const o of origin) {
+    const key = keyOf(o);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pairs.push({ key, origin: o, dest: destMap.get(key) });
+  }
+  for (const [key, d] of destMap) if (!seen.has(key)) pairs.push({ key, dest: d });
+  return pairs;
+}
+
+export function statusOf(pair: { origin?: unknown; dest?: unknown }, changes: Change[]): Status {
+  if (!pair.dest) return "missing";
+  if (!pair.origin) return "extra";
+  return changes.length ? "different" : "same";
+}
+
+export type RefRelation = "same" | "fast-forward" | "dest-ahead" | "diverged";
+
+/**
+ * 브랜치 관계 판정.
+ * baseInOrigin: 원본 저장소에서 구한 두 SHA의 merge-base (원본에 대상 SHA가 없으면 null)
+ * baseInDest: 대상 저장소에서 구한 merge-base (대상에 원본 SHA가 없으면 null)
+ */
+export function refRelation(
+  originSha: string,
+  destSha: string,
+  baseInOrigin: string | null,
+  baseInDest: string | null,
+): RefRelation {
+  if (originSha === destSha) return "same";
+  if (baseInOrigin === destSha) return "fast-forward";
+  if (baseInDest === originSha) return "dest-ahead";
+  return "diverged";
+}
+
+export type MrLike = { iid: number; title: string; source_branch: string; target_branch: string };
+
+/** MR 짝 맞춤: iid와 브랜치가 같으면 우선, 남은 것은 (브랜치, 제목)으로 맞춘다. */
+export function matchMrs<T extends MrLike>(origin: T[], dest: T[]): { pairs: [T, T | undefined][]; extras: T[] } {
+  const sig = (m: MrLike) => `${m.source_branch}\n${m.target_branch}`;
+  const free = new Map(dest.map((d) => [d.iid, d]));
+  const result = new Map<T, T | undefined>();
+  for (const o of origin) {
+    const d = free.get(o.iid);
+    if (d && sig(d) === sig(o)) {
+      result.set(o, d);
+      free.delete(o.iid);
+    }
+  }
+  for (const o of origin) {
+    if (result.has(o)) continue;
+    const d = [...free.values()].find((x) => sig(x) === sig(o) && x.title === o.title);
+    if (d) free.delete(d.iid);
+    result.set(o, d);
+  }
+  return { pairs: origin.map((o) => [o, result.get(o)]), extras: [...free.values()] };
+}
+
+export type NoteDelta = { kind: "same" } | { kind: "append"; from: number } | { kind: "conflict" };
+
+/** 대상 댓글이 원본 댓글의 앞부분과 같으면 나머지만 추가한다. */
+export function noteDelta(origin: string[], dest: string[]): NoteDelta {
+  if (dest.length > origin.length) return { kind: "conflict" };
+  for (let i = 0; i < dest.length; i++) {
+    if (norm(origin[i]) !== norm(dest[i])) return { kind: "conflict" };
+  }
+  return origin.length === dest.length ? { kind: "same" } : { kind: "append", from: dest.length };
+}
+
+export function isActionable(i: DiffItem) {
+  return i.syncable && (i.status === "missing" || i.status === "different");
+}
+
+export function summarize(items: DiffItem[]): Summary {
+  const s: Summary = { same: 0, missing: 0, different: 0, extra: 0, syncable: 0 };
+  for (const i of items) {
+    s[i.status]++;
+    if (isActionable(i)) s.syncable++;
+  }
+  return s;
+}

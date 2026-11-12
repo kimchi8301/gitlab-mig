@@ -1,0 +1,192 @@
+import { joinPath, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
+import { pairByKey, refRelation } from "../diff-core";
+import { fetchOrigin, lsRemote, pushRefs } from "../git";
+import { GitLabError, mapLimit, type GitLab } from "../gitlab";
+import type { DiffItem, SyncResult } from "../types";
+
+type RefKind = "branch" | "tag";
+type Ref = { kind: RefKind; name: string; sha: string };
+/** ref가 없으면 프로젝트 전체(생성 + 모든 브랜치·태그) */
+type Payload = { pair: ProjectPair; ref?: { kind: RefKind; name: string; force: boolean }; refCount?: number };
+
+const short = (sha: string) => sha.slice(0, 10);
+const fullRef = (kind: RefKind, name: string) => `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
+const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그" };
+
+const listRefs = (gl: GitLab, project: ProjectInfo): Promise<Ref[]> =>
+  lsRemote(gl.gitUrl(project.path_with_namespace), gl.gitAuthEnv());
+
+/** 저장소에 두 커밋이 모두 있으면 merge-base, 하나라도 없으면 null */
+async function mergeBase(gl: GitLab, projectId: number, a: string, b: string): Promise<string | null> {
+  try {
+    const base = await gl.get<{ id: string }>(`/projects/${projectId}/repository/merge_base?refs[]=${a}&refs[]=${b}`);
+    return base?.id ?? null;
+  } catch (e) {
+    if (e instanceof GitLabError && e.status >= 400 && e.status < 500) return null;
+    throw e;
+  }
+}
+
+export const repos: KindModule<Payload> = {
+  async plan(ctx) {
+    const { projects } = await ctx.scopes();
+    const force = ctx.cfg.options.allowForcePush;
+    const perProject = await mapLimit(projects, 4, async (pair): Promise<Entry<Payload>[]> => {
+      if (!pair.origin) {
+        return [
+          {
+            item: { key: `${pair.rel}::project`, scope: pair.rel, title: "프로젝트", status: "extra", changes: [], syncable: false },
+            payload: { pair },
+          },
+        ];
+      }
+      const originRefs = await listRefs(ctx.origin, pair.origin);
+      if (!pair.dest) {
+        const count = (k: RefKind) => originRefs.filter((r) => r.kind === k).length;
+        return [
+          {
+            item: {
+              key: `${pair.rel}::project`,
+              scope: pair.rel,
+              title: "프로젝트 전체",
+              status: "missing",
+              changes: [{ field: "refs", from: `브랜치 ${count("branch")}개, 태그 ${count("tag")}개`, to: "프로젝트 없음" }],
+              syncable: true,
+            },
+            payload: { pair, refCount: originRefs.length },
+          },
+        ];
+      }
+      const destRefs = await listRefs(ctx.dest, pair.dest);
+      const pairs = pairByKey(originRefs, destRefs, (r) => `${r.kind}::${r.name}`);
+      return mapLimit(pairs, 6, async (p): Promise<Entry<Payload>> => {
+        const r = (p.origin ?? p.dest)!;
+        const item: DiffItem = {
+          key: `${pair.rel}::${p.key}`,
+          scope: pair.rel,
+          title: `${KIND_LABEL[r.kind]} ${r.name}`,
+          status: "same",
+          changes: [],
+          syncable: false,
+        };
+        let needForce = false;
+        if (!p.origin) {
+          item.status = "extra";
+        } else if (!p.dest) {
+          item.status = "missing";
+          item.syncable = true;
+          item.changes = [{ field: "commit", from: short(p.origin.sha), to: "없음" }];
+        } else if (p.origin.sha !== p.dest.sha) {
+          item.changes = [{ field: "commit", from: short(p.origin.sha), to: short(p.dest.sha) }];
+          const relation =
+            r.kind === "tag"
+              ? "diverged"
+              : refRelation(
+                  p.origin.sha,
+                  p.dest.sha,
+                  await mergeBase(ctx.origin, pair.origin!.id, p.origin.sha, p.dest.sha),
+                  await mergeBase(ctx.dest, pair.dest!.id, p.origin.sha, p.dest.sha),
+                );
+          if (relation === "fast-forward") {
+            item.status = "different";
+            item.syncable = true;
+            item.note = "빨리감기 가능";
+          } else if (relation === "dest-ahead") {
+            item.status = "extra";
+            item.note = "대상이 앞섬";
+          } else {
+            needForce = true;
+            item.status = "different";
+            item.syncable = force;
+            item.note =
+              (r.kind === "tag" ? "태그가 다른 커밋을 가리킴" : "분기됨") +
+              (force ? ": 강제 push로 덮어씀" : ": 설정에서 강제 push 허용 필요");
+          }
+        }
+        return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce } } };
+      });
+    });
+    return perProject.flat();
+  },
+
+  async apply(ctx, entries) {
+    const byProject = new Map<string, Entry<Payload>[]>();
+    for (const e of entries) {
+      const list = byProject.get(e.payload.pair.rel) ?? [];
+      list.push(e);
+      byProject.set(e.payload.pair.rel, list);
+    }
+    const results: SyncResult[] = [];
+    for (const [rel, group] of byProject) {
+      const pair = group[0].payload.pair;
+      const origin = pair.origin!;
+      const title = (e: Entry<Payload>) => `${rel} · ${e.item.title}`;
+      try {
+        const whole = group.find((e) => !e.payload.ref);
+        let created = false;
+        if (!pair.dest) {
+          await createProject(ctx, rel, origin);
+          created = true;
+        }
+        const destPath = joinPath(ctx.destRoot, rel);
+        if (whole && whole.payload.refCount === 0) {
+          results.push({ key: whole.item.key, title: title(whole), ok: true, action: "빈 프로젝트 생성" });
+          continue;
+        }
+        const dir = await fetchOrigin(
+          `${ctx.direction}-${origin.id}`,
+          ctx.origin.gitUrl(origin.path_with_namespace),
+          ctx.origin.gitAuthEnv(),
+        );
+        const refspecs = whole
+          ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"]
+          : group.map((e) => {
+              const ref = fullRef(e.payload.ref!.kind, e.payload.ref!.name);
+              return `${e.payload.ref!.force ? "+" : ""}${ref}:${ref}`;
+            });
+        const pushed = await pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), refspecs);
+        if (created && origin.default_branch) {
+          await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: origin.default_branch });
+        }
+        if (whole) {
+          const failed = pushed.filter((r) => !r.ok);
+          results.push({
+            key: whole.item.key,
+            title: title(whole),
+            ok: failed.length === 0,
+            action: `${created ? "프로젝트 생성 + " : ""}ref ${pushed.length - failed.length}개 push`,
+            message: failed.length ? failed.map((f) => `${f.ref} ${f.summary}`).join("; ") : undefined,
+          });
+          continue;
+        }
+        for (const e of group) {
+          const r = pushed.find((x) => x.ref === fullRef(e.payload.ref!.kind, e.payload.ref!.name));
+          results.push({
+            key: e.item.key,
+            title: title(e),
+            ok: !!r?.ok,
+            action: r?.ok ? "push" : "실패",
+            message: r ? r.summary : "push 결과에 없음",
+          });
+        }
+      } catch (err) {
+        for (const e of group) {
+          results.push({ key: e.item.key, title: title(e), ok: false, action: "실패", message: (err as Error).message });
+        }
+      }
+    }
+    return results;
+  },
+};
+
+async function createProject(ctx: Ctx, rel: string, origin: ProjectInfo) {
+  const parentRel = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+  const namespaceId = await ctx.ensureDestGroup(parentRel);
+  await ctx.dest.post("/projects", {
+    name: origin.name,
+    path: origin.path,
+    namespace_id: namespaceId,
+    description: origin.description ?? undefined,
+    visibility: origin.visibility,
+  });
+}

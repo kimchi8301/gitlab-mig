@@ -1,0 +1,34 @@
+name: gitlab-dx
+services:
+  source:
+    build: ./source-rocky
+    image: local/gitlab-ce-rocky95:17.1.2
+    hostname: gitlab-source
+    container_name: gitlab-source
+    shm_size: 256m
+    environment:
+      GITLAB_ROOT_PASSWORD: "${GL_ROOT_PASSWORD}"
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://gitlab-source'
+        gitlab_rails['initial_root_password'] = ENV['GITLAB_ROOT_PASSWORD']
+        package['detect_init'] = false
+        package['modify_kernel_parameters'] = false
+        prometheus_monitoring['enable'] = false
+        puma['worker_processes'] = 2
+    ports: ["8081:80"]
+    networks: [dx]
+  target:
+    image: gitlab/gitlab-ee:19.5.4-ee.0
+    hostname: gitlab-target
+    container_name: gitlab-target
+    shm_size: 256m
+    environment:
+      GITLAB_ROOT_PASSWORD: "${GL_ROOT_PASSWORD}"
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://gitlab-target'
+        prometheus_monitoring['enable'] = false
+        puma['worker_processes'] = 2
+    ports: ["8082:80"]
+    networks: [dx]
+networks:
+  dx: {}

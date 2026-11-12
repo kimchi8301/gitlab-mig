@@ -1,0 +1,120 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { useAppState } from "@/components/app-state";
+import { ConnectionCards } from "@/components/connection-cards";
+import { PageHeader } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useApi, type DiffResponse } from "@/lib/client";
+import { KIND_LABELS, KINDS, type ConnectionTest, type Kind } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: number; direction: string; round: number }) {
+  // round가 바뀌면 주소가 달라져 다시 비교한다
+  const { data, error, loading } = useApi<DiffResponse>(
+    `/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}&r=${round}`,
+  );
+  const href = kind === "repos" ? "/repos" : `/metadata?kind=${kind}`;
+  const s = data?.summary;
+  const num = (n: number | undefined, tone?: string) => (
+    <TableCell className={cn("text-right tabular-nums", n ? tone : "text-muted-foreground")}>
+      {loading || n === undefined ? <Skeleton className="ml-auto h-4 w-6" /> : n}
+    </TableCell>
+  );
+  return (
+    <TableRow data-kind={kind}>
+      <TableCell className="font-medium">
+        <Link href={href} className="hover:underline">
+          {KIND_LABELS[kind]}
+        </Link>
+      </TableCell>
+      {error ? (
+        <TableCell colSpan={5} className="text-destructive text-xs whitespace-normal">
+          {error}
+        </TableCell>
+      ) : (
+        <>
+          {num(s?.missing, "font-semibold text-amber-700 dark:text-amber-400")}
+          {num(s?.different, "font-semibold text-blue-700 dark:text-blue-400")}
+          {num(s?.extra, "font-semibold text-violet-700 dark:text-violet-400")}
+          {num(s?.same)}
+          {num(s?.syncable, "font-semibold")}
+        </>
+      )}
+    </TableRow>
+  );
+}
+
+export default function OverviewPage() {
+  const { config, mappingIndex, direction } = useAppState();
+  const [round, setRound] = useState(0);
+  const tests = useApi<ConnectionTest[]>("/api/settings/test", "POST");
+  const mapping = config?.groupMappings[mappingIndex];
+
+  return (
+    <>
+      <PageHeader title="개요" description="연결 상태와 선택한 그룹의 종류별 차이 건수입니다.">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            tests.reload();
+            setRound((r) => r + 1);
+          }}
+        >
+          <RefreshCw /> 전체 다시 비교
+        </Button>
+      </PageHeader>
+
+      <div className="flex flex-col gap-6">
+        <ConnectionCards tests={tests.data} loading={tests.loading} />
+        {tests.error && <p className="text-destructive text-sm">{tests.error}</p>}
+
+        {mapping ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">차이 요약</CardTitle>
+              <CardDescription>
+                그룹 {mapping.source === mapping.target ? mapping.source : `${mapping.source} ↔ ${mapping.target}`} ·{" "}
+                {direction === "forward" ? "source → target" : "target → source (롤백)"} 기준
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>종류</TableHead>
+                    <TableHead className="text-right">대상에 없음</TableHead>
+                    <TableHead className="text-right">다름</TableHead>
+                    <TableHead className="text-right">대상에만</TableHead>
+                    <TableHead className="text-right">동일</TableHead>
+                    <TableHead className="text-right">동기화 가능</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {KINDS.map((kind) => (
+                    <KindRow key={kind} kind={kind} mapping={mappingIndex} direction={direction} round={round} />
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        ) : (
+          config && (
+            <p className="text-sm">
+              그룹 매핑이 없습니다.{" "}
+              <Link href="/settings" className="underline">
+                설정에서 추가
+              </Link>
+            </p>
+          )
+        )}
+      </div>
+    </>
+  );
+}
