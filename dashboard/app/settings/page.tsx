@@ -10,19 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/client";
 import {
-  SYNC_MODE_LABELS,
-  SYNC_MODES,
   type ConnectionTest,
   type GroupMapping,
   type Options,
   type PublicConfig,
   type Side,
-  type SyncMode,
 } from "@/lib/types";
 
 const SIDE_INFO: Record<Side, { title: string; description: string; placeholder: string }> = {
@@ -58,7 +54,8 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
         source: { url: urls.source, token: tokens.source },
         target: { url: urls.target, token: tokens.target },
         groupMappings: mappings,
-        options,
+        // 켬/끔·방향·주기는 상단 바가 관리하므로 최신 값을 그대로 둔다
+        options: { ...config.options, preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush },
       },
     });
     setTokens({ source: "", target: "" });
@@ -189,27 +186,6 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
           <CardTitle className="text-base">동기화 옵션</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <Label htmlFor="opt-syncMode">동기화 방향</Label>
-              <p className="text-muted-foreground mt-1 text-xs">
-                쓰기를 허용할 방향입니다. 끔으로 두면 어느 쪽에도 쓰지 않고 비교만 합니다. 허용하지 않은 방향은
-                서버가 실행을 거부합니다.
-              </p>
-            </div>
-            <Select value={options.syncMode} onValueChange={(v) => setOptions({ ...options, syncMode: v as SyncMode })}>
-              <SelectTrigger id="opt-syncMode" className="w-64 shrink-0">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SYNC_MODES.map((m) => (
-                  <SelectItem key={m} value={m}>
-                    {SYNC_MODE_LABELS[m]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
           {OPTION_INFO.map((o) => (
             <div key={o.key} className="flex items-start justify-between gap-4">
               <div>

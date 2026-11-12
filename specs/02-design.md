@@ -28,7 +28,7 @@ Next.js 서버 (route handler)
   "source": {"url": "http://localhost:8081", "token": "..."},
   "target": {"url": "http://localhost:8082", "token": "..."},
   "groupMappings": [{"source": "dx-demo", "target": "dx-demo"}],
-  "options": {"syncMode": "off", "allowForcePush": false, "preserveAuthor": true}
+  "options": {"syncEnabled": false, "direction": "forward", "intervalMinutes": 0, "allowForcePush": false, "preserveAuthor": true}
 }
 ```
 - 환경변수 `DX_SOURCE_URL`, `DX_SOURCE_TOKEN`, `DX_TARGET_URL`, `DX_TARGET_TOKEN`이 있으면 파일 값보다 우선한다.
@@ -96,10 +96,11 @@ type DiffItem = {
 | `/metadata` | 탭: 하위그룹·사용자·멤버·라벨·마일스톤·이슈·MR·변수 |
 | `/history` | 동기화 이력 |
 | `/settings` | 연결·그룹 매핑·옵션, 연결 테스트 |
-상단 바에 그룹 매핑 선택과 방향 전환(비교 기준)을 둔다. 역방향은 주황색으로 강조하고, 현재 방향의 동기화가 허용되지 않았으면 "비교만 · 동기화 꺼짐"을 표시한다.
+상단 바에 그룹 매핑 선택과 방향 전환(비교 기준)을 둔다. 역방향은 주황색으로 강조하고, 그 옆에 동기화 켬/끔 스위치와 실행 주기 입력(분, 0은 수동)을 둔다. 방향·켬/끔·주기는 바꾸는 즉시 서버 설정에 저장한다.
 
 ## 8. 안전장치
-- 동기화 방향 `syncMode`(`off` | `forward` | `reverse` | `both`)가 허용한 방향만 서버가 실행한다(화면 우회 방지). 기본값 `off`는 비교만 한다.
+- `syncEnabled`가 켜져 있을 때만 서버가 동기화를 실행한다(화면 우회 방지). 기본값은 꺼짐이며 이때는 비교만 한다. 방향은 상단에서 고른 값을 따른다.
+- 자동 동기화: 서버 기동 때(`instrumentation.ts`) 스케줄러(`lib/scheduler.ts`)를 시작한다. 30초마다 설정을 읽어, 켜져 있고 주기가 지났으면 모든 그룹 매핑을 권장 순서로 동기화한다. 실행이 겹치지 않게 하고, 바뀐 항목이 있거나 실패한 실행만 이력에 `trigger: "auto"`로 남긴다.
 - 강제 push는 `allowForcePush`가 켜져 있어야 한다.
 - 동기화 실행 전 확인 대화상자에 방향·쓰기 대상·건수를 보여준다.
 - git 인증은 URL이 아닌 `GIT_CONFIG_*` 환경변수 헤더로 넘겨 프로세스 목록·로그에 토큰이 남지 않게 한다.

@@ -60,20 +60,18 @@ export type GroupMapping = { source: string; target: string };
 
 export type SidePublic = { url: string; tokenSet: boolean; tokenHint: string; fromEnv: boolean };
 
-/** 동기화를 허용할 방향. off면 비교만 한다. */
-export const SYNC_MODES = ["off", "forward", "reverse", "both"] as const;
-export type SyncMode = (typeof SYNC_MODES)[number];
+export const MAX_INTERVAL_MINUTES = 1440;
 
-export const SYNC_MODE_LABELS: Record<SyncMode, string> = {
-  off: "끔 (비교만)",
-  forward: "source → target 만",
-  reverse: "target → source 만 (롤백)",
-  both: "양방향",
+export type Options = {
+  /** 꺼져 있으면 어느 방향으로도 쓰지 않고 비교만 한다 */
+  syncEnabled: boolean;
+  /** 화면에서 고른 방향. 자동 동기화도 이 방향으로 실행한다 */
+  direction: Direction;
+  /** 자동 동기화 주기(분). 0이면 버튼을 누를 때만 실행한다 */
+  intervalMinutes: number;
+  allowForcePush: boolean;
+  preserveAuthor: boolean;
 };
-
-export const syncAllowed = (mode: SyncMode, direction: Direction) => mode === "both" || mode === direction;
-
-export type Options = { syncMode: SyncMode; allowForcePush: boolean; preserveAuthor: boolean };
 
 export type PublicConfig = {
   source: SidePublic;
@@ -88,6 +86,8 @@ export type HistoryEntry = {
   direction: Direction;
   mapping: GroupMapping;
   kind: Kind;
+  /** 주기 실행이 남긴 기록에만 붙는다 */
+  trigger?: "auto";
   total: number;
   ok: number;
   failed: number;

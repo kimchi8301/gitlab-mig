@@ -22,7 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, useApi, type DiffResponse } from "@/lib/client";
 import { isActionable } from "@/lib/diff-core";
-import { KIND_LABELS, STATUS_LABELS, syncAllowed, type HistoryEntry, type Kind, type Status } from "@/lib/types";
+import { KIND_LABELS, STATUS_LABELS, type HistoryEntry, type Kind, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const STATUS_STYLE: Record<Status, string> = {
@@ -61,7 +61,7 @@ export function DiffView({ kind }: { kind: Kind }) {
   const picked = [...selected].filter((k) => actionableKeys.has(k));
   const visible = showSame ? items : items.filter((i) => i.status !== "same");
   const allPicked = actionable.length > 0 && picked.length === actionable.length;
-  const blocked = !config || !syncAllowed(config.options.syncMode, direction);
+  const blocked = !config?.options.syncEnabled;
 
   const toggle = (key: string, on: boolean) => {
     const next = new Set(selected);

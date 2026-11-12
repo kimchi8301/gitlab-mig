@@ -56,7 +56,9 @@ export default function HistoryPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="font-mono text-xs">{h.mapping.source}</TableCell>
-                    <TableCell>{KIND_LABELS[h.kind]}</TableCell>
+                    <TableCell>
+                      {KIND_LABELS[h.kind]} {h.trigger === "auto" && <Badge variant="outline">자동</Badge>}
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">{h.ok}</TableCell>
                     <TableCell className={`text-right tabular-nums ${h.failed ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
                       {h.failed}

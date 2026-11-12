@@ -111,26 +111,27 @@ console.log(`\n== 0. 설정 (run ${RUN})`);
   check("토큰 설정 여부 표시", body.source.tokenSet && body.target.tokenSet);
   const bad = await dash("PUT", "/api/settings", { ...body, source: { url: "ftp://x" }, target: { url: cfg.target.url } });
   check("잘못된 URL은 400", bad.status === 400, `status ${bad.status}`);
-  const kept = await setOptions({ syncMode: "off", allowForcePush: false });
+  const kept = await setOptions({ syncEnabled: false, allowForcePush: false });
   check("토큰을 비워 저장해도 기존 토큰 유지", kept.status === 200 && kept.body.source.tokenSet);
   const tests = (await dash("POST", "/api/settings/test")).body;
   check("연결 테스트 source", tests[0].ok && tests[0].isAdmin, tests[0].error);
   check("연결 테스트 target", tests[1].ok && tests[1].isAdmin, tests[1].error);
   const off = await sync("labels", "forward");
-  check("동기화 방향이 끔이면 정방향도 서버가 거부", off.status === 400, `status ${off.status}`);
-  check("끔이어도 비교는 가능", (await dash("GET", "/api/diff?kind=labels&mapping=0&direction=forward")).status === 200);
-  const badMode = await setOptions({ syncMode: "sideways" });
-  check("알 수 없는 동기화 방향은 400", badMode.status === 400, `status ${badMode.status}`);
+  check("동기화가 꺼져 있으면 정방향을 서버가 거부", off.status === 400, `status ${off.status}`);
+  const offReverse = await sync("labels", "reverse");
+  check("동기화가 꺼져 있으면 역방향도 서버가 거부", offReverse.status === 400, `status ${offReverse.status}`);
+  check("꺼져 있어도 비교는 가능", (await dash("GET", "/api/diff?kind=labels&mapping=0&direction=forward")).status === 200);
+  const badInterval = await setOptions({ intervalMinutes: 1.5 });
+  check("정수가 아닌 주기는 400", badInterval.status === 400, `status ${badInterval.status}`);
   const wrong = await dash("GET", "/api/diff?kind=nope&mapping=0&direction=forward");
   check("알 수 없는 종류는 400", wrong.status === 400);
 }
 
 // ── 1. 기준선: 양쪽을 먼저 맞춘다 ────────────────────────
 console.log("\n== 1. 기준선");
-await setOptions({ syncMode: "both" });
+await setOptions({ syncEnabled: true });
 await syncAll("forward", "기준선 정방향");
 await syncAll("reverse", "기준선 역방향");
-await setOptions({ syncMode: "forward" });
 await expectInSync("forward", "기준선");
 
 // ── 2. source 에 새 그룹·프로젝트와 내용 만들기 ──────────
@@ -296,12 +297,6 @@ console.log("\n== 8. source 에서 MR 병합 → 소스 싱크");
 // ── 9. 역방향(롤백) ──────────────────────────────────────
 console.log("\n== 9. 역방향 (target → source)");
 {
-  const denied = await sync("labels", "reverse");
-  check("역방향 미허용 시 서버가 거부", denied.status === 400, `status ${denied.status}`);
-  await setOptions({ syncMode: "reverse" });
-  const fwdDenied = await sync("labels", "forward");
-  check("역방향만 허용이면 정방향을 거부", fwdDenied.status === 400, `status ${fwdDenied.status}`);
-  await setOptions({ syncMode: "both" });
   await expectInSync("reverse", "역방향 시작 전");
 
   const tgtGroup = await gl("target", "GET", `/groups/${enc(`${ROOT.target}/${GROUP}`)}`);
@@ -339,6 +334,114 @@ console.log("\n== 9. 역방향 (target → source)");
   check("source 에 사용자 생성", (await gl("source", "GET", `/users?username=${dave}`)).length === 1);
 }
 
+// ── 9b. 역방향 전수: target 에서 새로 만든 것이 종류별로 source 에 생기는지 ──
+console.log("\n== 9b. 역방향 전수 (target 신규 → source)");
+{
+  const RB = `rb-${RUN}`;
+  const RBAPP = `${GROUP}/${RB}/svc-${RUN}`;
+  const erin = `erin-${RUN}`;
+  const tgtGroup = await gl("target", "GET", `/groups/${enc(`${ROOT.target}/${GROUP}`)}`);
+  const tgtErin = await gl("target", "POST", "/users", { username: erin, name: `Erin ${RUN}`, email: `${erin}@dx.example.com`, force_random_password: true, skip_confirmation: true });
+  await gl("target", "POST", `/users/${tgtErin.id}/keys`, { title: "rb-key", key: sshPublicKey() });
+  const tgtSub = await gl("target", "POST", "/groups", { name: `RB ${RUN}`, path: RB, parent_id: tgtGroup.id, description: "target 에서 만든 하위그룹" });
+  const tgtSvc = await gl("target", "POST", "/projects", { name: `svc-${RUN}`, path: `svc-${RUN}`, namespace_id: tgtSub.id, initialize_with_readme: true, description: "target 에서 만든 프로젝트" });
+  await gl("target", "POST", `/groups/${tgtSub.id}/members`, { user_id: tgtErin.id, access_level: 30 });
+  await gl("target", "POST", `/projects/${tgtSvc.id}/members`, { user_id: tgtErin.id, access_level: 40 });
+  await commit("target", RBAPP, "main", "svc.txt", "service");
+  await gl("target", "POST", `/projects/${tgtSvc.id}/repository/tags`, { tag_name: "v9.0", ref: "main", message: "target 태그" });
+  await gl("target", "POST", `/projects/${tgtSvc.id}/repository/branches`, { branch: "rb-feat", ref: "main" });
+  await commit("target", RBAPP, "rb-feat", "rb-feat.txt", "rollback feature");
+  await gl("target", "POST", `/projects/${tgtSvc.id}/labels`, { name: "rb-proj-label", color: "#0055aa", description: "target 라벨" });
+  await gl("target", "POST", `/groups/${tgtSub.id}/labels`, { name: "rb-group-label", color: "#aa5500" });
+  const tgtMs = await gl("target", "POST", `/projects/${tgtSvc.id}/milestones`, { title: "rb-m1", due_date: "2027-03-31", description: "target 마일스톤" });
+  const tgtIssue = await gl(
+    "target",
+    "POST",
+    `/projects/${tgtSvc.id}/issues`,
+    { title: "RB issue", description: "target 본문", labels: "rb-proj-label,rb-group-label", assignee_ids: [tgtErin.id], milestone_id: tgtMs.id, due_date: "2027-04-01" },
+    "alice",
+  );
+  await gl("target", "POST", `/projects/${tgtSvc.id}/issues/${tgtIssue.iid}/notes`, { body: "RB 댓글 1" }, "alice");
+  await gl("target", "POST", `/projects/${tgtSvc.id}/issues/${tgtIssue.iid}/notes`, { body: "RB 댓글 2" });
+  const tgtMr = await gl("target", "POST", `/projects/${tgtSvc.id}/merge_requests`, { source_branch: "rb-feat", target_branch: "main", title: "RB MR", description: "target MR 본문", labels: "rb-proj-label" });
+  await gl("target", "POST", `/projects/${tgtSvc.id}/merge_requests/${tgtMr.iid}/notes`, { body: "RB MR 댓글" });
+  await gl("target", "POST", `/projects/${tgtSvc.id}/variables`, { key: `RBP_${VAR}`, value: `rbsecret-${RUN}`, masked: true });
+  await gl("target", "POST", `/groups/${tgtSub.id}/variables`, { key: `RBG_${VAR}`, value: `rbgsecret-${RUN}` });
+
+  const before = Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await diff(k, "reverse")])));
+  check("역방향 비교: 사용자 누락 감지", before.users.items.find((i) => i.title.includes(erin))?.status === "missing");
+  check("역방향 비교: 하위그룹 누락 감지", before.groups.items.some((i) => i.title === `${GROUP}/${RB}` && i.status === "missing"), JSON.stringify(before.groups.items.filter((i) => i.title.includes(RB))));
+  check("역방향 비교: 프로젝트 누락 감지", (before.repos.items ?? []).some((i) => i.scope.includes(RB) && i.status === "missing"));
+  check("역방향 비교 응답에 변수 값 없음", !JSON.stringify(before.variables).includes(`rbsecret-${RUN}`));
+  const fwdBefore = await diff("groups", "forward");
+  check("정방향에서는 target 전용 하위그룹이 '대상에만'", fwdBefore.items.some((i) => i.title === `${GROUP}/${RB}` && i.status === "extra"));
+
+  await syncAll("reverse", "역방향 전수");
+  await expectInSync("reverse", "역방향 전수");
+  await expectInSync("forward", "역방향 전수 후 정방향");
+
+  // source 를 GitLab API 로 직접 조회해 실제로 만들어졌는지 본다
+  const sPath = enc(`${ROOT.source}/${RBAPP}`);
+  const srcErin = (await gl("source", "GET", `/users?username=${erin}`))[0];
+  check("source 사용자 생성", srcErin?.name === `Erin ${RUN}`, JSON.stringify(srcErin?.name));
+  const erinKeys = srcErin ? await gl("source", "GET", `/users/${srcErin.id}/keys`) : [];
+  check("source 사용자 SSH 키", erinKeys.some((k) => k.title === "rb-key"), JSON.stringify(erinKeys.map((k) => k.title)));
+  const srcSub = await gl("source", "GET", `/groups/${enc(`${ROOT.source}/${GROUP}/${RB}`)}`);
+  check("source 하위그룹 생성(이름·설명)", srcSub.name === `RB ${RUN}` && srcSub.description === "target 에서 만든 하위그룹", `${srcSub.name} / ${srcSub.description}`);
+  const srcSvc = await gl("source", "GET", `/projects/${sPath}`);
+  check("source 프로젝트 생성(설명)", srcSvc.description === "target 에서 만든 프로젝트", srcSvc.description);
+  for (const b of ["main", "rb-feat"]) {
+    check(`source 브랜치 ${b} 커밋 일치`, (await branchSha("source", RBAPP, b)) === (await branchSha("target", RBAPP, b)));
+  }
+  const [sTag, tTag] = await Promise.all(["source", "target"].map((side) => gl(side, "GET", `/projects/${projectPath(side, RBAPP)}/repository/tags/v9.0`)));
+  check("source 태그 v9.0 (커밋·메시지)", sTag.commit?.id === tTag.commit.id && sTag.message === "target 태그", `${sTag.commit?.id} ${sTag.message}`);
+  const gMembers = await gl("source", "GET", `/groups/${srcSub.id}/members`);
+  check("source 그룹 멤버(권한 30)", gMembers.some((m) => m.username === erin && m.access_level === 30), JSON.stringify(gMembers.map((m) => [m.username, m.access_level])));
+  const pMembers = await gl("source", "GET", `/projects/${srcSvc.id}/members`);
+  check("source 프로젝트 멤버(권한 40)", pMembers.some((m) => m.username === erin && m.access_level === 40), JSON.stringify(pMembers.map((m) => [m.username, m.access_level])));
+  const pLabels = await gl("source", "GET", `/projects/${srcSvc.id}/labels`);
+  const pl = pLabels.find((l) => l.name === "rb-proj-label");
+  check("source 프로젝트 라벨(색·설명)", pl?.color === "#0055aa" && pl.description === "target 라벨" && pl.is_project_label, JSON.stringify(pl));
+  const gLabels = await gl("source", "GET", `/groups/${srcSub.id}/labels`);
+  check("source 그룹 라벨(색)", gLabels.find((l) => l.name === "rb-group-label")?.color === "#aa5500");
+  const ms = (await gl("source", "GET", `/projects/${srcSvc.id}/milestones`)).find((m) => m.title === "rb-m1");
+  check("source 마일스톤(기한·설명)", ms?.due_date === "2027-03-31" && ms.description === "target 마일스톤", JSON.stringify(ms));
+  const sIssue = (await gl("source", "GET", `/projects/${srcSvc.id}/issues?search=${enc("RB issue")}`))[0];
+  check(
+    "source 이슈(작성자·본문·라벨·담당자·마일스톤·기한)",
+    sIssue?.author.username === "alice" && sIssue.description === "target 본문" && sIssue.labels.length === 2 && sIssue.assignees[0]?.username === erin && sIssue.milestone?.title === "rb-m1" && sIssue.due_date === "2027-04-01",
+    JSON.stringify(sIssue && [sIssue.author.username, sIssue.description, sIssue.labels, sIssue.assignees.map((a) => a.username), sIssue.milestone?.title, sIssue.due_date]),
+  );
+  const sNotes = sIssue ? (await gl("source", "GET", `/projects/${srcSvc.id}/issues/${sIssue.iid}/notes?sort=asc`)).filter((n) => !n.system) : [];
+  check("source 이슈 댓글 2건(순서·작성자)", sNotes.length === 2 && sNotes[0].body === "RB 댓글 1" && sNotes[0].author.username === "alice" && sNotes[1].body === "RB 댓글 2", JSON.stringify(sNotes.map((n) => [n.body, n.author.username])));
+  const sMr = (await gl("source", "GET", `/projects/${srcSvc.id}/merge_requests?source_branch=rb-feat`))[0];
+  check("source MR(제목·본문·라벨·상태)", sMr?.title === "RB MR" && sMr.description === "target MR 본문" && sMr.labels.join() === "rb-proj-label" && sMr.state === "opened", JSON.stringify(sMr && [sMr.title, sMr.description, sMr.labels, sMr.state]));
+  const sMrNotes = sMr ? (await gl("source", "GET", `/projects/${srcSvc.id}/merge_requests/${sMr.iid}/notes`)).filter((n) => !n.system) : [];
+  check("source MR 댓글 1건", sMrNotes.length === 1 && sMrNotes[0].body === "RB MR 댓글", JSON.stringify(sMrNotes.map((n) => n.body)));
+  const pVar = await gl("source", "GET", `/projects/${srcSvc.id}/variables/RBP_${VAR}`);
+  check("source 프로젝트 변수(값·masked)", pVar.value === `rbsecret-${RUN}` && pVar.masked === true, `masked ${pVar.masked}`);
+  const gVar = await gl("source", "GET", `/groups/${srcSub.id}/variables/RBG_${VAR}`);
+  check("source 그룹 변수(값)", gVar.value === `rbgsecret-${RUN}`);
+
+  // 같은 내용을 다시 돌려도 중복으로 만들지 않아야 한다
+  for (const kind of KINDS) {
+    const again = await sync(kind, "reverse");
+    check(`역방향 재실행 ${kind}: 할 일 0건`, again.status === 200 && again.body.total === 0, `total ${again.body.total}`);
+  }
+  const dupIssues = await gl("source", "GET", `/projects/${srcSvc.id}/issues`);
+  check("source 이슈 중복 없음", dupIssues.length === 1, `${dupIssues.length}건`);
+
+  // 역방향으로 만든 것을 source 에서 고치면 정방향으로 다시 target 에 간다 (왕복)
+  await gl("source", "PUT", `/projects/${srcSvc.id}/issues/${sIssue.iid}`, { title: "RB issue (source 수정)" });
+  await commit("source", RBAPP, "main", "round.txt", "round trip");
+  await syncAll("forward", "왕복 정방향");
+  const tIssue = await gl("target", "GET", `/projects/${tgtSvc.id}/issues/${tgtIssue.iid}`);
+  check("왕복: target 이슈 제목 반영", tIssue.title === "RB issue (source 수정)", tIssue.title);
+  check("왕복: target main 커밋 일치", (await branchSha("source", RBAPP, "main")) === (await branchSha("target", RBAPP, "main")));
+  await expectInSync("forward", "왕복 후 정방향");
+  await expectInSync("reverse", "왕복 후 역방향");
+}
+
 // ── 10. 분기된 브랜치와 강제 push ────────────────────────
 console.log("\n== 10. 분기 · 강제 push");
 {
@@ -348,12 +451,29 @@ console.log("\n== 10. 분기 · 강제 push");
   await commit("target", APP, "div", "div-tgt.txt", "target side");
   let item = find(await diff("repos", "forward"), "브랜치 div");
   check("분기 감지, 강제 push 꺼짐 → 동기화 불가", item?.status === "different" && !item.syncable && /분기/.test(item.note), JSON.stringify(item));
-  await setOptions({ syncMode: "both", allowForcePush: true });
+  await setOptions({ syncEnabled: true, allowForcePush: true });
   item = find(await diff("repos", "forward"), "브랜치 div");
   check("강제 push 켜짐 → 동기화 가능", item?.syncable === true, JSON.stringify(item));
   const { body } = await sync("repos", "forward", [item.key]);
   check("강제 push 성공", body.ok === 1 && body.failed === 0, JSON.stringify(body.results));
   check("분기 브랜치 커밋 일치", (await branchSha("source", APP, "div")) === (await branchSha("target", APP, "div")));
+}
+
+// ── 10b. 자동 동기화 ─────────────────────────────────────
+console.log("\n== 10b. 자동 동기화 (주기 1분)");
+{
+  const name = `auto-${RUN}`;
+  await gl("source", "POST", `/groups/${srcGroup.id}/labels`, { name, color: "#123456" });
+  await setOptions({ syncEnabled: true, direction: "forward", intervalMinutes: 1 });
+  let synced = false;
+  for (let i = 0; i < 72 && !synced; i++) {
+    await sleep(5000);
+    synced = find(await diff("labels", "forward"), name)?.status === "same";
+  }
+  check("버튼 없이 주기 실행으로 라벨 반영", synced);
+  const history = (await dash("GET", "/api/history")).body;
+  check("이력에 자동 실행 표시", history.some((h) => h.trigger === "auto" && h.kind === "labels"));
+  await setOptions({ syncEnabled: false, intervalMinutes: 0 });
 }
 
 // ── 11. 이력 · 설정 원복 ─────────────────────────────────
@@ -363,7 +483,7 @@ console.log("\n== 11. 이력 · 정리");
   check("이력에 양방향 기록", history.some((h) => h.direction === "forward") && history.some((h) => h.direction === "reverse"));
   check("이력에 변수 값 없음", !JSON.stringify(history).includes(`secret-${RUN}`));
   const restored = await setOptions({});
-  check("옵션 원복", restored.status === 200 && restored.body.options.syncMode === cfg.options.syncMode);
+  check("옵션 원복", restored.status === 200 && restored.body.options.syncEnabled === cfg.options.syncEnabled);
 }
 
 console.log(`\n결과: 통과 ${passed}건, 실패 ${failures.length}건`);

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { SYNC_MODES, type GroupMapping, type Options, type PublicConfig, type Side } from "./types";
+import { MAX_INTERVAL_MINUTES, type GroupMapping, type Options, type PublicConfig, type Side } from "./types";
 
-export const DATA_DIR = process.env.DX_DATA_DIR ?? path.join(process.cwd(), "data");
+export const DATA_DIR = process.env.DX_DATA_DIR ?? path.join(/* turbopackIgnore: true */ process.cwd(), "data");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
 
 export type Config = {
@@ -16,7 +16,7 @@ const DEFAULTS: Config = {
   source: { url: "", token: "" },
   target: { url: "", token: "" },
   groupMappings: [],
-  options: { syncMode: "off", allowForcePush: false, preserveAuthor: true },
+  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true },
 };
 
 const ENV: Record<Side, { url: string; token: string }> = {
@@ -72,13 +72,19 @@ export function saveConfig(input: ConfigInput): Config {
       .map((m) => ({ source: cleanPath(m.source), target: cleanPath(m.target) }))
       .filter((m) => m.source && m.target),
     options: {
-      syncMode: input.options.syncMode,
+      syncEnabled: !!input.options.syncEnabled,
+      direction: input.options.direction,
+      intervalMinutes: input.options.intervalMinutes,
       allowForcePush: !!input.options.allowForcePush,
       preserveAuthor: !!input.options.preserveAuthor,
     },
   };
-  if (!SYNC_MODES.includes(next.options.syncMode)) {
-    throw new Error(`동기화 방향은 ${SYNC_MODES.join(", ")} 중 하나여야 합니다.`);
+  if (next.options.direction !== "forward" && next.options.direction !== "reverse") {
+    throw new Error("방향은 forward 또는 reverse 여야 합니다.");
+  }
+  const interval = next.options.intervalMinutes;
+  if (!Number.isInteger(interval) || interval < 0 || interval > MAX_INTERVAL_MINUTES) {
+    throw new Error(`동기화 주기는 0~${MAX_INTERVAL_MINUTES} 사이의 정수(분)여야 합니다. 0은 수동입니다.`);
   }
   for (const side of ["source", "target"] as const) {
     if (next[side].url && !/^https?:\/\//.test(next[side].url)) {

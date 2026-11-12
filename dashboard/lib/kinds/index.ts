@@ -1,7 +1,7 @@
 import { UserError, type Ctx, type Entry, type KindModule } from "../context";
 import { isActionable } from "../diff-core";
 import { appendHistory } from "../history";
-import { syncAllowed, SYNC_MODE_LABELS, type DiffItem, type HistoryEntry, type Kind } from "../types";
+import { type DiffItem, type HistoryEntry, type Kind } from "../types";
 import { groups } from "./groups";
 import { issues } from "./issues";
 import { mrs } from "./mrs";
@@ -19,13 +19,10 @@ export async function runDiff(ctx: Ctx, kind: Kind): Promise<DiffItem[]> {
   return (await MODULES[kind].plan(ctx)).map((e) => e.item);
 }
 
-export async function runSync(ctx: Ctx, kind: Kind, keys?: string[]): Promise<HistoryEntry> {
-  const mode = ctx.cfg.options.syncMode;
-  if (!syncAllowed(mode, ctx.direction)) {
-    const wanted = ctx.direction === "forward" ? "source → target" : "target → source";
-    throw new UserError(
-      `${wanted} 동기화가 허용되지 않았습니다(현재 설정: ${SYNC_MODE_LABELS[mode]}). 설정의 동기화 방향을 바꾼 뒤 실행하세요.`,
-    );
+/** 동기화를 실행하고 이력에 남길 내용을 돌려준다 (기록은 호출자가 한다) */
+export async function execute(ctx: Ctx, kind: Kind, keys?: string[]) {
+  if (!ctx.cfg.options.syncEnabled) {
+    throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
   const mod = MODULES[kind];
   const wanted = keys ? new Set(keys) : null;
@@ -34,7 +31,7 @@ export async function runSync(ctx: Ctx, kind: Kind, keys?: string[]): Promise<Hi
   );
   const results = await mod.apply(ctx, chosen);
   const ok = results.filter((r) => r.ok).length;
-  return appendHistory({
+  return {
     direction: ctx.direction,
     mapping: ctx.mapping,
     kind,
@@ -42,5 +39,9 @@ export async function runSync(ctx: Ctx, kind: Kind, keys?: string[]): Promise<Hi
     ok,
     failed: results.length - ok,
     results,
-  });
+  };
+}
+
+export async function runSync(ctx: Ctx, kind: Kind, keys?: string[]): Promise<HistoryEntry> {
+  return appendHistory(await execute(ctx, kind, keys));
 }

@@ -3,11 +3,15 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, ArrowRight, GitBranch, History, LayoutDashboard, ListChecks, Settings } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { useAppState } from "@/components/app-state";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { syncAllowed, SYNC_MODE_LABELS } from "@/lib/types";
+import { Switch } from "@/components/ui/switch";
+import { MAX_INTERVAL_MINUTES } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -18,12 +22,43 @@ const NAV = [
   { href: "/settings", label: "설정", icon: Settings },
 ];
 
+function IntervalInput({ value, disabled, onCommit }: { value: number; disabled: boolean; onCommit(n: number): void }) {
+  const [text, setText] = useState(String(value));
+  const commit = () => {
+    const n = Number(text);
+    if (text.trim() === "" || !Number.isInteger(n) || n < 0 || n > MAX_INTERVAL_MINUTES) {
+      setText(String(value));
+      toast.error(`주기는 0~${MAX_INTERVAL_MINUTES} 사이의 정수(분)로 입력하세요. 0은 수동입니다.`);
+    } else if (n !== value) {
+      onCommit(n);
+    }
+  };
+  return (
+    <Input
+      id="sync-interval"
+      type="number"
+      inputMode="numeric"
+      min={0}
+      max={MAX_INTERVAL_MINUTES}
+      step={1}
+      className="h-7 w-16 px-2 text-xs"
+      value={text}
+      disabled={disabled}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+    />
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { config, mappingIndex, setMappingIndex, direction, setDirection } = useAppState();
+  const { config, updateOptions, mappingIndex, setMappingIndex, direction, setDirection } = useAppState();
   const reverse = direction === "reverse";
   const mappings = config?.groupMappings ?? [];
-  const compareOnly = !!config && !syncAllowed(config.options.syncMode, direction);
+  const syncEnabled = !!config?.options.syncEnabled;
+
+  const interval = config?.options.intervalMinutes ?? 0;
 
   return (
     <div className="flex min-h-screen">
@@ -77,15 +112,32 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="ml-auto flex items-center gap-2">
-            {compareOnly && (
-              <Link
-                href="/settings"
-                className="hover:bg-muted rounded-md border border-dashed px-2 py-1 text-xs"
-                title="설정의 동기화 방향에서 바꿀 수 있습니다"
+            <div className="flex items-center gap-2 rounded-md border px-2 py-1">
+              <Switch
+                id="sync-enabled"
+                checked={syncEnabled}
+                disabled={!config}
+                onCheckedChange={(on) => void updateOptions({ syncEnabled: on })}
+              />
+              <Label htmlFor="sync-enabled" className="text-xs font-normal">
+                {syncEnabled ? "동기화 켜짐" : "동기화 꺼짐 (비교만)"}
+              </Label>
+              <div
+                className="flex items-center gap-1 border-l pl-2 text-xs"
+                title="0이면 버튼을 누를 때만 실행합니다. 1 이상이면 동기화가 켜져 있는 동안 선택한 방향으로 모든 그룹 매핑을 자동 동기화합니다."
               >
-                비교만 · 동기화 꺼짐
-              </Link>
-            )}
+                <Label htmlFor="sync-interval" className="text-muted-foreground text-xs font-normal">
+                  주기
+                </Label>
+                <IntervalInput
+                  key={interval}
+                  value={interval}
+                  disabled={!config}
+                  onCommit={(n) => void updateOptions({ intervalMinutes: n })}
+                />
+                <span className="text-muted-foreground">{interval ? "분마다 자동" : "분 (수동)"}</span>
+              </div>
+            </div>
             <span className="text-muted-foreground text-xs">방향</span>
             <div className="flex rounded-md border p-0.5" role="group" aria-label="동기화 방향">
               <Button
@@ -111,17 +163,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {reverse && (
           <div className="border-b border-orange-200 bg-orange-50 px-6 py-2 text-sm text-orange-900 dark:border-orange-900 dark:bg-orange-950 dark:text-orange-200">
             역방향: target을 기준으로 source와 비교합니다.
-            {compareOnly ? (
-              <>
-                {" "}
-                지금은 비교만 가능합니다 (동기화 방향: {SYNC_MODE_LABELS[config!.options.syncMode]}).{" "}
-                <Link href="/settings" className="underline">
-                  설정에서 변경
-                </Link>
-              </>
-            ) : (
-              " 동기화하면 target의 내용을 source에 씁니다."
-            )}
+            {syncEnabled ? " 동기화하면 target의 내용을 source에 씁니다." : " 동기화가 꺼져 있어 비교만 합니다."}
           </div>
         )}
         <main className="flex-1 px-6 py-6">{children}</main>
