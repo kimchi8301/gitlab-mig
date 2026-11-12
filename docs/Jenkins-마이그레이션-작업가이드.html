@@ -1,0 +1,449 @@
+<title>Jenkins 마이그레이션 작업 가이드</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* 레이아웃: 왼쪽 고정 목차 + 본문 한 단. 좁은 화면에서는 목차가 위로 접힌다. */
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --fg: #1b2330;
+    --muted: #5b6676;
+    --line: #dde2e9;
+    --accent: #1f6f5c;
+    --accent-soft: #e3f1ed;
+    --warn: #8a5a00;
+    --warn-soft: #fbf0d9;
+    --code-bg: #eef1f5;
+    --new: #1d4f91;
+    --new-soft: #e4edf9;
+    --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3541;
+      --accent: #6fcdb4; --accent-soft: #17332d; --warn: #f0c36a; --warn-soft: #3a2e12;
+      --code-bg: #232b36; --new: #8fb9f2; --new-soft: #1a2c45; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3541;
+    --accent: #6fcdb4; --accent-soft: #17332d; --warn: #f0c36a; --warn-soft: #3a2e12;
+    --code-bg: #232b36; --new: #8fb9f2; --new-soft: #1a2c45; color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-body); font-size: 15px; line-height: 1.7;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 28px 64px;
+  }
+  .page { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; }
+  nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 20px); align-self: start; font-size: 13px; }
+  nav.toc strong { display: block; font-size: 11px; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  nav.toc a { display: block; padding: 4px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; }
+  nav.toc a:hover, nav.toc a:focus-visible { color: var(--fg); background: var(--code-bg); outline: none; }
+  nav.toc a.is-new { color: var(--new); font-weight: 600; }
+  main { min-width: 0; display: flex; flex-direction: column; gap: 36px; }
+
+  header.doc h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; font-weight: 700; text-wrap: balance; }
+  header.doc p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+
+  section { display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 20px; }
+  h2 { font-size: 20px; margin: 0; padding-bottom: 8px; border-bottom: 2px solid var(--line); font-weight: 700; text-wrap: balance; }
+  h3 { font-size: 16px; margin: 10px 0 0; font-weight: 600; }
+  h4 { font-size: 14.5px; margin: 6px 0 0; font-weight: 600; color: var(--muted); }
+  p { margin: 0; max-width: 74ch; }
+  ul, ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; max-width: 80ch; }
+  ul.check { list-style: none; padding-left: 0; }
+  ul.check li { padding-left: 24px; position: relative; }
+  ul.check li::before { content: ""; position: absolute; left: 0; top: .45em; width: 13px; height: 13px; border: 1.5px solid var(--muted); border-radius: 3px; }
+  a { color: var(--accent); }
+  code { font-family: var(--font-mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+  pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }
+  pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+
+  .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; font-size: 12.5px; color: var(--muted); background: var(--code-bg); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .ok, .chk, .tag-new { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: 3px; vertical-align: 1px; white-space: nowrap; }
+  .ok { background: var(--accent-soft); color: var(--accent); }
+  .chk { background: var(--warn-soft); color: var(--warn); }
+  .tag-new { background: var(--new-soft); color: var(--new); }
+  .note { background: var(--warn-soft); color: var(--fg); border-radius: 6px; padding: 10px 14px; font-size: 13.5px; }
+  .note strong { color: var(--warn); }
+  .added { background: var(--new-soft); border-radius: 6px; padding: 12px 16px; font-size: 14px; }
+  .added strong { color: var(--new); }
+
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .option { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .option h4 { margin: 0; color: var(--fg); font-size: 15px; }
+  .option .sub { font-size: 12.5px; color: var(--muted); }
+  .option dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; font-size: 13px; }
+  .option dt { color: var(--muted); white-space: nowrap; }
+  .option dd { margin: 0; }
+  .refs { font-size: 13.5px; }
+
+  @media (max-width: 860px) {
+    .page { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    nav.toc { position: static; border: 1px solid var(--line); border-radius: 6px; padding: 12px; background: var(--surface); }
+    nav.toc ol { flex-direction: row; flex-wrap: wrap; }
+    header.doc h1 { font-size: 23px; }
+  }
+</style>
+
+<div class="page">
+  <nav class="toc" aria-label="목차">
+    <strong>목차</strong>
+    <ol>
+      <li><a href="#s0">0. 결론</a></li>
+      <li><a href="#s1">1. 사전 확인</a></li>
+      <li><a href="#s2">2. 버전 격차</a></li>
+      <li><a href="#s3">3. AWS 타겟 준비</a></li>
+      <li><a href="#s4">4. 경로 A — 홈 복사 후 단계 업그레이드</a></li>
+      <li><a href="#s5">5. 경로 B — 신규 설치 + job 이전</a></li>
+      <li><a href="#s6">6. 경로 C — 플러그인 방식</a></li>
+      <li><a href="#s7">7. 검증</a></li>
+      <li><a href="#s8">8. 컷오버</a></li>
+      <li><a href="#s9">9. 롤백</a></li>
+      <li><a href="#s10">10. 작업 전 확인 필요</a></li>
+      <li><a href="#refs">참고 문서</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="doc">
+      <h1>Jenkins 온프레미스 → AWS 마이그레이션 작업 가이드 (온프레미스 무패치)</h1>
+      <p>기준: Jenkins 공식 문서 (2026-11-12 조회, 최신 LTS 2.580.2). 현재 소스는 2.346.x LTS 이하로 추정 · Tomcat 9.0.83 위 WAR 배포.</p>
+      <div class="legend">
+        <span><span class="ok">확인</span> 공식 문서·소스로 확인</span>
+        <span><span class="chk">미확인</span> 공식 문서에 없음 또는 추론, 리허설에서 확인</span>
+      </div>
+    </header>
+
+    <section id="s0">
+      <h2>0. 결론</h2>
+      <p>온프레미스 Jenkins는 <strong>읽기·복사만</strong> 하고, 업그레이드는 전부 AWS 쪽 복사본에서 한다. Jenkins의 상태는 <code>JENKINS_HOME</code> 디렉터리 하나에 모여 있어, 이 디렉터리를 복사하면 온프레미스에 아무것도 설치하지 않고 옮길 수 있다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>상황</th><th>권장 경로</th></tr></thead>
+          <tbody>
+            <tr><td>job이 많거나, 빌드 이력·빌드 번호·자격증명을 유지해야 함</td><td><strong>경로 A: 홈 복사 후 EC2에서 단계 업그레이드</strong> (권장)</td></tr>
+            <tr><td>job이 적고, 오래된 플러그인·설정을 이번에 정리하고 싶음</td><td><strong>경로 B: 최신 버전 신규 설치 + REST/CLI로 job 설정만 이전</strong></td></tr>
+            <tr><td>온프레미스에 플러그인을 설치해도 됨</td><td>경로 C: JCasC·ThinBackup (참고용, 무패치 조건과 맞지 않음)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><span class="ok">확인</span> 최신 LTS는 2.580.2 (2026-10-28). <strong>Java 21 또는 25 필수</strong></li>
+        <li><span class="ok">확인</span> Tomcat 9는 LTS 2.462.3까지만 쓸 수 있다. 2.479.1 이상은 Tomcat 10 이상이 필요하다</li>
+        <li><span class="ok">확인</span> 공식 권장 배포는 내장 Jetty(Winstone)이다. Tomcat은 정기 테스트가 없고 지원이 중단될 수 있다고 명시돼 있다 → <strong>AWS에서는 Tomcat을 쓰지 않고 OS 패키지로 설치</strong></li>
+        <li><span class="ok">확인</span> LTS를 건너뛰는 업그레이드는 금지가 아니다. 다만 중간 업그레이드 가이드를 모두 읽고, 코어 업그레이드 전후로 플러그인을 갱신하라고 한다</li>
+      </ul>
+      <div class="note"><strong>경로 A의 가장 강한 반론.</strong> 오래된 플러그인과 쓰지 않는 설정까지 그대로 가져온다. Java 8 → 21, <code>javax</code> → <code>jakarta</code>, Spring Security 6, Prototype.js·YUI 제거가 한꺼번에 겹쳐 구형·사내 플러그인이 깨질 수 있다. job이 수십 개 이하라면 경로 B가 실패 지점이 적다.</div>
+    </section>
+
+    <section id="s1">
+      <h2>1. 사전 확인 (온프레미스, 읽기 전용)</h2>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>항목</th><th>확인 방법</th><th>기록</th></tr></thead>
+          <tbody>
+            <tr><td>정확한 버전</td><td><code>$JENKINS_HOME/config.xml</code>의 <code>&lt;version&gt;</code>, 또는 화면 하단</td><td>2.346.x 이하 (추정)</td></tr>
+            <tr><td>JENKINS_HOME 위치</td><td><span class="ok">확인</span> 우선순위는 JNDI &gt; 시스템 프로퍼티 &gt; 환경변수, 기본값 <code>~/.jenkins</code>. Tomcat의 <code>bin/setenv.sh</code>(<code>-DJENKINS_HOME=</code>), <code>context.xml</code>, Tomcat 실행 계정 홈을 본다</td><td></td></tr>
+            <tr><td>Java 버전</td><td>Tomcat 실행 JVM (<code>ps -ef | grep catalina</code>)</td><td></td></tr>
+            <tr><td>컨텍스트 경로</td><td>접속 URL (<code>/jenkins</code> 등). 새 서버에서 같은 경로를 쓸지 결정</td><td></td></tr>
+            <tr><td>플러그인 목록·버전</td><td><code>$JENKINS_HOME/plugins/*.jpi|*.hpi</code>, 플러그인 관리 화면</td><td></td></tr>
+            <tr><td>사내·직접 만든 플러그인</td><td>업데이트 센터에 없는 플러그인 여부</td><td></td></tr>
+            <tr><td>job 수와 유형</td><td>Freestyle / Pipeline / <strong>Maven 프로젝트 유형</strong> 개수</td><td></td></tr>
+            <tr><td>홈 용량</td><td><code>du -sh $JENKINS_HOME</code>, <code>jobs/*/builds</code> 비중</td><td></td></tr>
+            <tr><td>인증</td><td>내장 사용자 DB / LDAP / 기타 (<code>config.xml</code>의 <code>securityRealm</code>)</td><td></td></tr>
+            <tr><td>에이전트</td><td>수, 접속 방식(SSH / 인바운드), 각 에이전트의 Java 버전</td><td></td></tr>
+            <tr><td>연동</td><td>GitLab 웹훅, Nexus URL(<code>settings.xml</code>), 배포 대상 서버, 메일·메신저 알림</td><td></td></tr>
+            <tr><td>빌드에 쓰는 JDK</td><td>Global Tool Configuration의 JDK·Maven·Gradle 설정</td><td></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>여기까지는 파일 읽기와 화면 조회만으로 끝난다. 온프레미스에 무엇도 설치·변경하지 않는다.</p>
+    </section>
+
+    <section id="s2">
+      <h2>2. 버전 격차 (2.346.x → 2.580.2)</h2>
+      <h3>2.1 Java</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Java</th><th>지원 시작 LTS</th><th>지원 종료 LTS</th></tr></thead>
+          <tbody>
+            <tr><td class="num">8</td><td class="num">2.60.1</td><td class="num">2.346.3</td></tr>
+            <tr><td class="num">11</td><td class="num">2.164.1</td><td class="num">2.462.3</td></tr>
+            <tr><td class="num">17</td><td class="num">2.346.1</td><td class="num">2.541.3</td></tr>
+            <tr><td class="num">21</td><td class="num">2.479.1</td><td>현재 지원</td></tr>
+            <tr><td class="num">25</td><td class="num">2.541.1</td><td>현재 지원</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><span class="ok">확인</span> 필수화 시점: Java 11은 2.361.1, Java 17은 2.479.1, Java 21은 2.555.1. 지원되지 않는 Java에서는 컨트롤러가 기동하지 않는다</li>
+        <li><span class="ok">확인</span> 같은 요구가 <strong>에이전트와 CLI에도 적용</strong>된다. 2.555.1부터 에이전트 JVM도 Java 21 또는 25여야 한다</li>
+        <li><span class="ok">확인</span> 빌드에 쓰는 JDK는 에이전트 JVM과 별개라 8/11/17을 계속 쓸 수 있다. 단 <strong>Maven Integration 플러그인(Maven 프로젝트 유형 job)은 빌드 JDK가 컨트롤러 Java 이상</strong>이어야 한다 → Java 8로 빌드하는 Maven 프로젝트 유형 job은 Freestyle이나 Pipeline으로 바꿔야 한다</li>
+      </ul>
+
+      <h3>2.2 서블릿 컨테이너</h3>
+      <ul>
+        <li><span class="ok">확인</span> Tomcat 9(Servlet 4.0, <code>javax.servlet</code>)는 2.462.3 이하에서만 동작</li>
+        <li><span class="ok">확인</span> 2.479.1 이상은 Jakarta EE 9 이상(<code>jakarta.servlet</code>), Tomcat 10 이상 필요</li>
+        <li><span class="ok">확인</span> WebSocket 에이전트 연결은 내장 Jetty에서만 구현돼 있다</li>
+      </ul>
+
+      <h3>2.3 구간별 주요 변경</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>LTS</th><th>영향이 큰 변경</th></tr></thead>
+          <tbody>
+            <tr><td class="num">2.361</td><td>Java 11 필수, Jetty 10, Java Web Start 제거, 최소 Remoting 4.2.1</td></tr>
+            <tr><td class="num">2.387</td><td>패키지 저장소 서명 키 변경, 최소 Remoting 4.7</td></tr>
+            <tr><td class="num">2.401</td><td>CLI 기본 모드가 WebSocket으로 변경</td></tr>
+            <tr><td class="num">2.414</td><td>로그인 페이지 개편 (Login Theme 플러그인 갱신 필요)</td></tr>
+            <tr><td class="num">2.426</td><td><strong>Prototype.js 제거</strong> (구형 플러그인 화면이 깨짐), System V init 스크립트 제거, RHEL 7 계열 지원 종료</td></tr>
+            <tr><td class="num">2.452</td><td>People 뷰 제거</td></tr>
+            <tr><td class="num">2.479</td><td><strong>Java 17 필수, Jakarta EE 9, Spring Security 6.</strong> LDAP·Reverse Proxy Auth·CAS·Windows Negotiate SSO 플러그인은 코어와 동시에 갱신</td></tr>
+            <tr><td class="num">2.492 / 2.504</td><td>YUI 비활성화 후 제거</td></tr>
+            <tr><td class="num">2.516</td><td>내장 사용자 DB 비밀번호 처리 방식 변경(jbcrypt 제거), 헤더 재설계</td></tr>
+            <tr><td class="num">2.541</td><td>코어 CSP 지원, RPM 저장소가 <code>rpm-stable</code>로 통합, 새 서명 키</td></tr>
+            <tr><td class="num">2.555</td><td><strong>Java 21 필수</strong></td></tr>
+            <tr><td class="num">2.580</td><td>분리(detached) 플러그인이 WAR에서 빠짐 → 업데이트 센터에 접근할 수 없으면 직접 넣어야 함</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="s3">
+      <h2>3. AWS 타겟 준비</h2>
+      <ol>
+        <li>EC2 생성. 홈 디렉터리는 별도 EBS 볼륨에 둔다 (단계마다 스냅샷을 찍기 위함)</li>
+        <li><span class="ok">확인</span> Java를 Jenkins보다 먼저 설치한다. 최종 버전용 Java 21과, 경로 A의 중간 단계용 Java 11·17을 함께 설치한다
+<pre><code># RHEL 계열 예시
+sudo dnf install -y fontconfig java-21-openjdk</code></pre></li>
+        <li><span class="ok">확인</span> 패키지 저장소 등록 후 설치. RHEL 계열은 <code>https://pkg.jenkins.io/rpm-stable/jenkins.repo</code>, Debian 계열 키는 <code>https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key</code></li>
+        <li>패키지 설치는 systemd 서비스와 <code>jenkins</code> 계정을 만든다. 기본 홈 경로는 <code>/var/lib/jenkins</code> <span class="chk">미확인</span> (문서에는 예시 경로로만 나옴, 설치 후 <code>systemctl cat jenkins</code>로 확인)</li>
+        <li>앞단에 ALB 또는 nginx를 두고 TLS를 처리한다. 기존 URL이 <code>/jenkins</code> 같은 컨텍스트 경로를 썼다면 같은 경로를 유지할지 정한다 <span class="chk">미확인</span> (systemd 설정의 prefix 옵션, 설치 후 확인)</li>
+        <li>네트워크: EC2 → 온프레미스(복사용 SSH, 경로 B는 Jenkins HTTP), EC2 → <code>updates.jenkins.io</code>·<code>get.jenkins.io</code>(플러그인·WAR 내려받기)</li>
+      </ol>
+      <div class="note"><strong>Amazon Linux.</strong> 공식 문서에 RPM 계열 예시로 언급되지만 지원되는 구체 버전은 <span class="chk">미확인</span>. 지원 등급이 분명한 배포판(64비트 deb/rpm 계열 중 공급사 지원 기간 내 버전)을 고르는 편이 안전하다.</div>
+    </section>
+
+    <section id="s4">
+      <h2>4. 경로 A — 홈 복사 후 EC2에서 단계 업그레이드 (권장)</h2>
+      <h3>4.1 전체 흐름</h3>
+<pre><code>[온프레미스] Jenkins 2.346.x / Tomcat 9   ← 변경 없음, 읽기만
+        │  rsync (JENKINS_HOME)
+        ▼
+[EC2] ① 원본과 같은 버전 WAR로 기동해 복사본 확인
+      ② 플러그인 갱신 → 코어 한 단계 올림 → 플러그인 갱신 (반복)
+      ③ 2.580.2 + Java 21, OS 패키지(내장 Jetty)로 전환
+        │
+        ▼ 컷오버: 온프레미스 빌드 정지 → 최종 복사 → 같은 절차 재실행 → URL 전환</code></pre>
+
+      <h3>4.2 홈 복사</h3>
+      <ul>
+        <li><span class="ok">확인</span> 공식 안내는 <code>$JENKINS_HOME</code> 전체 복사가 기본. 최소로는 <code>*.xml</code>, <code>jobs/</code>, <code>plugins/*.hpi|*.jpi</code></li>
+        <li><span class="ok">확인</span> 제외 가능: <code>workspace</code>, <code>war/</code>, <code>cache/</code>, <code>tools/</code>, 풀린 플러그인 디렉터리</li>
+        <li><span class="ok">확인</span> 자격증명 복호화 키는 <code>secrets/</code>에 있다. <code>secrets/</code> 전체와 <code>credentials.xml</code>을 반드시 함께 가져온다</li>
+        <li><span class="chk">미확인</span> 실행 중 복사의 안전성은 문서에 없다 → 빌드가 없는 시간에 복사하고, 컷오버 때는 빌드를 멈춘 뒤 최종 복사한다</li>
+      </ul>
+<pre><code># EC2에서 실행. 온프레미스에는 읽기 권한 계정만 필요
+rsync -a --delete \
+  --exclude 'workspace/' --exclude 'war/' --exclude 'cache/' --exclude 'tools/' \
+  &lt;readonly-user&gt;@&lt;onprem-host&gt;:&lt;JENKINS_HOME&gt;/ /data/jenkins-home/</code></pre>
+      <div class="note"><strong>secrets/ 는 자격증명 전체를 풀 수 있는 키다.</strong> 전송은 SSH로만 하고, EBS 암호화를 켜고, 복사본 디렉터리 권한을 Jenkins 실행 계정으로 제한한다. 리허설용 복사본도 끝나면 지운다.</div>
+
+      <h3>4.3 복사본 기동 전 격리</h3>
+      <p>복사본은 원본과 똑같은 job·트리거·자격증명을 가진다. 그대로 기동하면 예약 빌드가 돌고, 배포 job이 실제 서버에 배포하고, 에이전트에 접속을 시도한다.</p>
+      <ul>
+        <li>리허설 EC2의 아웃바운드를 막는다. 허용 대상은 <code>updates.jenkins.io</code>·<code>get.jenkins.io</code>뿐</li>
+        <li>기동 직후 빌드 대기 상태로 둔다. <span class="ok">확인</span> <code>POST /quietDown</code>이 2.346.3에 있다</li>
+        <li><span class="chk">미확인</span> 기동 시점에 트리거를 끄는 공식 시스템 프로퍼티는 찾지 못했다. <code>init.groovy.d</code> 훅 스크립트로 기동 직후 quiet down을 거는 방법은 리허설에서 확인한다</li>
+      </ul>
+
+      <h3>4.4 원본 버전으로 먼저 확인</h3>
+      <p><span class="ok">확인</span> 공식 복원 검증 방법과 같다. 원본과 같은 버전 WAR, 같은 Java로 띄워 job·자격증명·플러그인이 그대로 보이는지 확인한다.</p>
+<pre><code>export JENKINS_HOME=/data/jenkins-home
+&lt;java-11-home&gt;/bin/java -jar jenkins-2.346.3.war --httpPort=9999</code></pre>
+      <p>원본이 2.346.3보다 낮으면 먼저 그 버전 WAR로 확인한 뒤 2.346.3으로 올린다. 이전 LTS WAR는 <code>https://get.jenkins.io/war-stable/</code>에 있다.</p>
+
+      <h3>4.5 단계 업그레이드</h3>
+      <p>아래 정차 지점은 Java·서블릿 필수 요건이 바뀌는 경계에 맞춘 <strong>제안</strong>이다 (공식 문서가 지정한 경로는 아님). 각 단계는 그 구간의 Java로 <code>java -jar jenkins.war</code>를 직접 실행한다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>단계</th><th>코어</th><th>Java</th><th>이 단계에서 넘는 것</th></tr></thead>
+          <tbody>
+            <tr><td class="num">1</td><td class="num">2.346.3</td><td class="num">11</td><td>Java 8 → 11 전환 (코어는 그대로)</td></tr>
+            <tr><td class="num">2</td><td class="num">2.462.3</td><td class="num">11 → 17</td><td>Java 11 필수, Prototype.js 제거, Remoting 상향. <code>javax</code> 기반 마지막 LTS</td></tr>
+            <tr><td class="num">3</td><td class="num">2.479.x</td><td class="num">17</td><td>Jakarta EE 9, Spring Security 6. 인증 플러그인 동시 갱신</td></tr>
+            <tr><td class="num">4</td><td class="num">2.541.3</td><td class="num">17 → 21</td><td>YUI 제거, 비밀번호 처리 변경, CSP. Java 17을 지원하는 마지막 LTS</td></tr>
+            <tr><td class="num">5</td><td class="num">2.580.2</td><td class="num">21</td><td>Java 21 필수, detached 플러그인 분리</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>단계마다 같은 순서를 반복한다.</p>
+      <ol>
+        <li>Jenkins 정지 → EBS 스냅샷 (<span class="chk">미확인</span> 다운그레이드 지원 문구는 없고, 문서는 "되돌리려면 백업"만 안내한다)</li>
+        <li><span class="ok">확인</span> 현재 코어에서 플러그인을 먼저 최신으로 갱신</li>
+        <li>WAR 교체, 필요하면 Java 교체 후 기동</li>
+        <li><span class="ok">확인</span> 새 코어에서 플러그인을 다시 갱신</li>
+        <li>기동 로그의 플러그인 로드 실패, <strong>Manage Old Data</strong> 화면(제거된 플러그인의 잔여 설정), 관리 화면 경고 확인</li>
+        <li>대표 job 설정 화면이 열리는지 확인</li>
+      </ol>
+      <p><span class="ok">확인</span> 플러그인을 화면 없이 일괄로 받으려면 Plugin Installation Manager Tool을 쓴다. <code>latest</code>는 지정한 WAR 버전에 맞는 업데이트 센터를 기준으로 고른다.</p>
+<pre><code>java -jar jenkins-plugin-manager-*.jar \
+  --war jenkins-2.462.3.war \
+  --plugin-file plugins.txt \
+  --plugin-download-directory /data/plugins-next</code></pre>
+      <div class="note"><strong>이 도구는 대상 디렉터리를 지우고 다시 만든다.</strong> <code>$JENKINS_HOME/plugins</code>를 직접 가리키지 말고 별도 디렉터리에 받은 뒤 옮긴다.</div>
+
+      <h3>4.6 패키지 설치로 전환</h3>
+      <ol>
+        <li>2.580.2에서 정상 확인 후 Jenkins 정지</li>
+        <li>OS 패키지로 설치한 서비스의 홈 경로에 업그레이드된 홈을 둔다 (볼륨 마운트 또는 복사)</li>
+        <li>소유자를 <code>jenkins</code> 계정으로 변경 후 <code>systemctl start jenkins</code></li>
+        <li>업데이트 센터에 없는 사내 플러그인은 Java 21·Jakarta 기준으로 다시 빌드해야 한다. 안 되면 해당 기능을 대체한다</li>
+      </ol>
+    </section>
+
+    <section id="s5">
+      <h2>5. 경로 B — 최신 버전 신규 설치 + job 설정만 이전</h2>
+      <p>AWS에 2.580.2를 빈 상태로 설치하고, 온프레미스에서는 REST/CLI로 설정 XML만 읽어 온다. 온프레미스에는 관리자 API 토큰 하나만 있으면 된다.</p>
+      <div class="options">
+        <div class="option">
+          <h4>옮겨지는 것</h4>
+          <dl>
+            <dt>job</dt><dd><span class="ok">확인</span> <code>get-job</code> / <code>create-job</code>, <code>GET /job/&lt;name&gt;/config.xml</code></dd>
+            <dt>뷰</dt><dd><span class="ok">확인</span> <code>get-view</code> / <code>create-view</code></dd>
+            <dt>노드</dt><dd><span class="ok">확인</span> <code>get-node</code> / <code>create-node</code></dd>
+          </dl>
+          <div class="sub">2.346.3 소스에서 해당 CLI 명령과 엔드포인트 존재 확인</div>
+        </div>
+        <div class="option">
+          <h4>옮겨지지 않는 것</h4>
+          <dl>
+            <dt>자격증명</dt><dd>새로 등록</dd>
+            <dt>빌드 이력</dt><dd>소실, 빌드 번호는 1부터</dd>
+            <dt>전역 설정</dt><dd>인증·도구·알림 등 직접 재설정</dd>
+            <dt>플러그인</dt><dd>목록을 보고 최신으로 새로 설치</dd>
+          </dl>
+        </div>
+      </div>
+      <h3>5.1 절차</h3>
+      <ol>
+        <li>온프레미스 플러그인 목록을 뽑아, 현재도 유지되는 플러그인만 새 서버에 최신으로 설치한다</li>
+        <li>전역 설정(인증, 도구, 자격증명, 알림)을 새 서버에서 직접 구성한다. 자격증명 ID는 기존과 같게 만들어야 job이 그대로 참조한다</li>
+        <li>각 서버에서 자기 버전의 CLI를 받는다 (<code>&lt;JENKINS_URL&gt;/jnlpJars/jenkins-cli.jar</code>). <span class="ok">확인</span> 2.401부터 CLI 기본 모드가 WebSocket이라, Tomcat 위 구버전에는 <code>-http</code>를 붙인다</li>
+        <li>job을 하나씩 옮긴다. 토큰은 명령줄에 쓰지 않고 권한을 제한한 파일로 넘긴다
+<pre><code>java -jar cli-src.jar -s http://&lt;onprem&gt;/jenkins -http -auth @src.auth get-job "&lt;job&gt;" &gt; job.xml
+java -jar cli-tgt.jar -s https://&lt;aws-jenkins&gt; -auth @tgt.auth create-job "&lt;job&gt;" &lt; job.xml</code></pre></li>
+        <li>옮긴 job의 설정 화면을 열어 저장이 되는지, 시험 빌드가 도는지 확인한다</li>
+      </ol>
+      <ul>
+        <li><span class="chk">미확인</span> 폴더(Folders 플러그인) 안의 job이 같은 방식으로 생성되는지. 폴더를 먼저 만들고 <code>폴더/job</code> 경로로 시도해 확인한다</li>
+        <li><span class="chk">미확인</span> 구버전 플러그인이 만든 job XML을 최신 플러그인이 그대로 읽는지는 플러그인마다 다르다</li>
+        <li><span class="chk">미확인</span> 절충안: 새 서버에 <code>secrets/</code>와 <code>credentials.xml</code>만 복사해 자격증명을 유지하는 방법. 구조상 가능해 보이나 공식 절차가 아니다</li>
+        <li><span class="ok">확인</span> 빌드 번호를 이어 가려면 Next Build Number 플러그인으로 올릴 수 있다 (최근 빌드보다 큰 값만 가능)</li>
+      </ul>
+    </section>
+
+    <section id="s6">
+      <h2>6. 경로 C — 플러그인 방식 (참고)</h2>
+      <p>두 방법 모두 온프레미스에 플러그인을 설치해야 해서 무패치 조건과 맞지 않는다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>방법</th><th>확인된 제약</th></tr></thead>
+          <tbody>
+            <tr><td>JCasC export</td><td><span class="ok">확인</span> export 결과가 그대로 적용된다는 보장이 없음. job은 export되지 않음. 시크릿은 암호화된 채 나와 다른 인스턴스에서 복원되지 않음. 최신판은 2.541.1 이상 요구 (2.346용 구버전은 <span class="chk">미확인</span>)</td></tr>
+            <tr><td>ThinBackup</td><td><span class="ok">확인</span> 기본값으로는 <code>secrets</code>, 플러그인 바이너리, 빌드 결과, <code>nextBuildNumber</code>가 빠짐. 최신판은 2.541.3 요구</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>이관이 끝난 뒤 새 서버의 설정을 코드로 관리하는 용도로는 JCasC를 검토할 만하다.</p>
+    </section>
+
+    <section id="s7">
+      <h2>7. 검증</h2>
+      <ul class="check">
+        <li>job·뷰·폴더 수가 온프레미스와 같다</li>
+        <li>기동 로그에 플러그인 로드 실패가 없다. Manage Old Data 항목을 검토했다</li>
+        <li>자격증명이 복호화된다 (자격증명을 쓰는 job의 시험 빌드로 확인)</li>
+        <li>로그인: 내장 사용자, LDAP 계정 각각 (2.479 Spring Security 6, 2.516 비밀번호 처리 변경 영향)</li>
+        <li>유형별 대표 job 빌드: Freestyle, Pipeline, Maven 프로젝트 유형</li>
+        <li>Java 8로 빌드하는 job이 도구 설정의 JDK 8로 정상 빌드된다</li>
+        <li>에이전트가 Java 21로 붙는다 (SSH, 인바운드 각각)</li>
+        <li>GitLab 웹훅 → 빌드 시작, 빌드 결과 → GitLab 상태 반영</li>
+        <li>Nexus 받기·올리기, 배포 job의 대상 서버 접근</li>
+        <li>화면이 깨진 플러그인이 없다 (Prototype.js·YUI 제거 영향)</li>
+        <li>경로 A: 빌드 이력이 보이고, 다음 빌드 번호가 이어진다</li>
+      </ul>
+    </section>
+
+    <section id="s8">
+      <h2>8. 컷오버</h2>
+      <ol>
+        <li>리허설에서 4.4~4.6 전체 소요 시간을 재고, 명령을 스크립트로 묶어 둔다</li>
+        <li>온프레미스 빌드를 멈춘다. <span class="ok">확인</span> <code>POST /quietDown</code>으로 새 빌드를 막고 진행 중 빌드가 끝나기를 기다린다 (설정 변경이 아니라 <code>/cancelQuietDown</code>으로 바로 풀린다)</li>
+        <li>경로 A: 최종 rsync → 같은 업그레이드 절차를 다시 실행. 경로 B: 리허설 이후 바뀐 job만 다시 옮긴다</li>
+        <li>새 서버의 Jenkins URL 설정을 새 주소로 바꾼다 <span class="chk">미확인</span> (시스템 설정의 Jenkins Location, 절차 문서는 찾지 못함)</li>
+        <li>에이전트: Java 21 설치, 접속 URL 변경. <span class="chk">미확인</span> 인바운드 에이전트 secret은 <code>secrets/</code>를 복사하고 노드 이름이 같으면 유지된다 (소스 기반 추론)</li>
+        <li><span class="ok">확인</span> GitLab 웹훅 URL을 새 주소로 변경 (<code>https://&lt;JENKINS_URL&gt;/project/&lt;JOB&gt;</code> 형식). GitLab·Nexus도 함께 옮긴다면 job 안의 저장소·Nexus 주소도 바꾼다</li>
+        <li>DNS 전환 또는 사용자 공지</li>
+      </ol>
+      <div class="note"><strong>양쪽에서 동시에 빌드가 돌지 않게 한다.</strong> 같은 job이 두 곳에서 실행되면 배포가 두 번 나가거나 같은 버전의 산출물을 Nexus에 중복으로 올린다. 컷오버 후 온프레미스는 quiet down 상태로 유지한다.</div>
+    </section>
+
+    <section id="s9">
+      <h2>9. 롤백</h2>
+      <ul>
+        <li>온프레미스는 변경하지 않았으므로 그대로 남아 있다. <code>/cancelQuietDown</code>으로 빌드를 다시 열고, 웹훅·DNS·에이전트 URL을 되돌리면 된다</li>
+        <li>컷오버 이후 AWS에서 돈 빌드의 이력은 온프레미스로 되돌릴 수 없다. 버전이 달라 홈을 역방향으로 복사할 수 없기 때문이다</li>
+        <li>에이전트에 Java 21을 추가로 설치했더라도 기존 Java를 지우지 않으면 구버전 컨트롤러로 다시 붙을 수 있다 <span class="chk">미확인</span> (리허설에서 확인)</li>
+        <li>롤백 판단 시한을 미리 정한다. 병행 기간이 길수록 AWS 쪽에만 쌓인 이력·설정 변경이 늘어난다</li>
+      </ul>
+    </section>
+
+    <section id="s10">
+      <h2>10. 작업 전 확인 필요</h2>
+      <ul class="check">
+        <li>온프레미스의 정확한 버전 (<code>config.xml</code>의 <code>&lt;version&gt;</code>). 2.346.x 이하라는 것은 추정이다</li>
+        <li>플러그인 중 업데이트 센터에서 내려갔거나 유지보수가 끊긴 것, 사내에서 만든 것</li>
+        <li>Maven 프로젝트 유형 job 수와 각 job의 빌드 JDK</li>
+        <li>에이전트 OS가 Java 21을 설치할 수 있는 버전인지</li>
+        <li>복사본 기동 시 트리거를 확실히 막는 방법 (4.3)</li>
+        <li>홈 용량과 온프레미스 → AWS 전송 시간</li>
+        <li>최신 LTS의 최소 Remoting 버전 (2.479 기준 3107까지만 확인)</li>
+        <li>EC2 OS 선택과 그 OS의 Jenkins 지원 등급</li>
+        <li>경로 선택: job 수, 이력 보존 필요 여부, 정리 의지에 따라 A 또는 B</li>
+      </ul>
+    </section>
+
+    <section id="refs">
+      <h2>참고 문서</h2>
+      <ul class="refs">
+        <li><a href="https://www.jenkins.io/changelog-stable/">LTS 변경 로그</a> · <a href="https://get.jenkins.io/war-stable/">LTS WAR 저장소</a></li>
+        <li><a href="https://www.jenkins.io/doc/book/platform-information/support-policy-java/">Java 지원 정책</a></li>
+        <li><a href="https://www.jenkins.io/doc/book/platform-information/support-policy-servlet-containers/">서블릿 컨테이너 지원 정책</a></li>
+        <li><a href="https://www.jenkins.io/doc/upgrade-guide/">LTS 업그레이드 가이드</a> (버전별: <code>/2.361/</code>, <code>/2.479/</code>, <code>/2.555/</code> 등)</li>
+        <li><a href="https://www.jenkins.io/doc/book/system-administration/backing-up/">백업·복원</a></li>
+        <li><a href="https://www.jenkins.io/doc/developer/security/secrets/">시크릿 저장 방식</a></li>
+        <li><a href="https://www.jenkins.io/doc/book/installing/linux/">Linux 설치</a> · <a href="https://www.jenkins.io/doc/book/platform-information/support-policy-linux/">Linux 지원 정책</a></li>
+        <li><a href="https://www.jenkins.io/doc/book/managing/system-properties/">시스템 프로퍼티 (JENKINS_HOME)</a></li>
+        <li><a href="https://www.jenkins.io/doc/book/using/remote-access-api/">원격 접근 API</a> · <a href="https://www.jenkins.io/doc/book/managing/plugins/">플러그인 관리</a></li>
+        <li><a href="https://github.com/jenkinsci/plugin-installation-manager-tool">Plugin Installation Manager Tool</a></li>
+        <li><a href="https://github.com/jenkinsci/configuration-as-code-plugin/blob/master/docs/features/configExport.md">JCasC export</a> · <a href="https://plugins.jenkins.io/thinbackup/">ThinBackup</a> · <a href="https://plugins.jenkins.io/gitlab-plugin/">GitLab 플러그인</a></li>
+      </ul>
+    </section>
+  </main>
+</div>
