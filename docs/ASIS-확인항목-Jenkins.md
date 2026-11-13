@@ -66,7 +66,7 @@ find "$JH/jobs" -name config.xml -not -path '*/builds/*' \
 | GitLab 주소 | `grep -rhoE '(git@\|https?://)[^<" ]+' $JH/jobs --include=config.xml \| sed -E 's#(://\|@)([^/:]+).*#\2#' \| sort \| uniq -c` ⚠️ | 컷오버 때 바꿀 저장소 주소 형태(SSH/HTTP)와 개수 |
 | GitLab 연결 설정 | `ls $JH/*gitlab*`, 시스템 설정 화면 | GitLab 플러그인을 쓰면 새 GitLab 토큰으로 재등록 |
 | 웹훅(들어오는 쪽) | [GitLab 문서](ASIS-확인항목-GitLab.md) 스크립트의 "웹훅 대상 호스트별" | 새 Jenkins 주소로 target GitLab 에 훅 재등록 |
-| Nexus 주소 | `grep -rl 'nexus' $JH/*.xml $JH/jobs --include=config.xml`, 빌드 계정의 `~/.m2/settings.xml`, Config File Provider 의 `$JH/org.jenkinsci.plugins.configfiles.GlobalConfigFiles.xml` | 컷오버 때 바꿀 URL 목록 → [Nexus 문서](ASIS-확인항목-Nexus.md) 1.4 |
+| Nexus 주소 | `grep -rhoE 'https?://[^<" ]*nexus[^<" ]*' $JH/*.xml $JH/jobs --include=config.xml \| sort \| uniq -c` ⚠️, 빌드 계정의 `~/.m2/settings.xml`, Config File Provider 의 `$JH/org.jenkinsci.plugins.configfiles.GlobalConfigFiles.xml` | 컷오버 때 바꿀 URL 목록 → [Nexus 문서](ASIS-확인항목-Nexus.md) 1.4 |
 | 배포 대상 | job 의 SSH·스크립트 단계, Publish Over SSH 설정 | 새 Jenkins·에이전트에서 대상 서버로 가는 방화벽 요청 |
 | 알림 | 메일·메신저 설정 | 새 서버에서 SMTP·웹훅 경로 확인 |
 

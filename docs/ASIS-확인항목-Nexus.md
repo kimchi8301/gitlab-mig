@@ -85,7 +85,7 @@ HOME_DIR=<-Dkaraf.home 값>   # 예: /opt/nexus-3.18.1-01 (폴더 이름에 버�
 | 로컬 응답 | `curl -sI http://localhost:<포트>/`, `curl -s http://localhost:<포트>/service/rest/swagger.json \| head -c 300` | 200 이면 계정 없이도 REST 목록 확인 가능 |
 | 앞단 프록시 | `sudo nginx -T 2>/dev/null \| grep -E 'server_name\|proxy_pass'`, `grep -rE 'ServerName\|ProxyPass' /etc/httpd /etc/apache2 2>/dev/null` | `server_name` 이 사용자들이 쓰는 도메인 |
 | HTTPS 직접 제공 | `grep -n 'jetty-https' $DATA/etc/nexus.properties`, `ls $HOME_DIR/etc/ssl $DATA/etc/ssl 2>/dev/null` | 인증서의 CN 이 도메인. 3.26.0 을 넘는 업그레이드 때 설정 위치 확인 📄 |
-| 사용처에서 역추적 | Jenkins 서버에서 `grep -rhoE 'https?://[^<" ]*nexus[^<" ]*' $JH/*.xml ~/.m2/settings.xml \| sort \| uniq -c` | 빌드가 실제로 쓰는 주소. 가장 확실함 |
+| 사용처에서 역추적 | 빌드 설정에 적힌 Nexus 주소 → [Jenkins 문서](ASIS-확인항목-Jenkins.md) 1.4 의 "Nexus 주소" 항목 결과를 가져옴 | 빌드가 실제로 쓰는 주소. 가장 확실함 |
 | 리포지토리 주소 형태 | 아래 요청 로그의 `/repository/<이름>/` | 주소 + 이 경로가 빌드 설정의 URL |
 
 **버전·에디션·기동 정보**
