@@ -36,6 +36,15 @@ DX_SOURCE_URL  DX_SOURCE_TOKEN  DX_TARGET_URL  DX_TARGET_TOKEN
 사용자 → 그룹 → 소스 → 멤버 → 라벨 → 마일스톤 → 이슈 → MR → CI/CD 변수.
 앞 단계가 안 된 항목은 화면 비고란에 사유가 표시됩니다(예: "대상에 브랜치 없음: 소스 싱크 먼저").
 
+## 사용자와 LDAP/AD 연동
+
+사용자 동기화는 이름·상태·SSH 키와 함께 인증 연동 정보(관리자 화면의 Identities)와 외부 사용자 표시를 옮깁니다.
+
+- LDAP/AD 연동은 provider(LDAP 서버 ID, 예: `ldapmain`)와 DN 을 그대로 대상에 넣습니다. 같은 provider 는 값을 바꾸고, 다른 provider 는 추가하며, 대상에만 있는 연동은 지우지 않습니다. 그룹 SAML·SCIM 연동은 옮기지 않습니다.
+- target 의 `gitlab.rb` LDAP 서버 ID 를 source 와 같게 맞추세요. 다르면 옮긴 연동이 로그인에 쓰이지 않고, 첫 LDAP 로그인 때 GitLab 이 LDAP 메일 주소로 기존 계정을 찾아 다시 연결합니다. LDAP 설정 자체는 이 도구가 옮기지 않습니다.
+- source 에서 `ldap_blocked` 인 사용자는 target 에 `blocked` 로 만듭니다. target 에서 `ldap_blocked` 인 사용자는 이 도구가 풀지 않고 "상태 전환 미지원"으로 표시합니다(LDAP 에서 다시 활성화하면 GitLab 이 풉니다).
+- 최근 활동일(Last activity)·로그인 시각·가입일은 GitLab API 로 지정할 수 없어 옮기지 못합니다. 새로 만든 사용자의 활동일은 비어 있다가, "작성자 유지"로 그 사용자 명의의 이슈·MR·댓글을 만들면 그날로 기록됩니다.
+
 ## 동기화 켬/끔과 주기
 
 상단 바에서 바로 바꾸며, 바꾸는 즉시 저장됩니다.

@@ -2,7 +2,18 @@ import { eachEntry, type KindModule } from "../context";
 import { fieldChanges, pairByKey, statusOf } from "../diff-core";
 import { mapLimit, type GitLab } from "../gitlab";
 
-type User = { id: number; username: string; name: string; email?: string; state: string; bot?: boolean };
+type Identity = { provider: string; extern_uid: string; saml_provider_id?: number | null };
+type User = {
+  id: number;
+  username: string;
+  name: string;
+  email?: string;
+  state: string;
+  bot?: boolean;
+  /** 관리자 토큰으로 조회할 때만 온다 */
+  external?: boolean;
+  identities?: Identity[];
+};
 type SshKey = { title: string; key: string; expires_at: string | null };
 type Payload = { origin?: User; dest?: User; missingKeys: SshKey[] };
 
@@ -35,6 +46,17 @@ function keysOf(gl: GitLab, id: number): Promise<SshKey[]> {
 
 const forgetKeys = (gl: GitLab, id: number) => keyCache.delete(`${gl.side}:${gl.url}:${id}`);
 
+/**
+ * 인스턴스 단위 인증 연동(LDAP/AD, OmniAuth). LDAP은 provider가 `ldapmain` 같은 서버 ID, extern_uid가 DN이다.
+ * 그룹 SAML·SCIM 연동은 대상 그룹의 설정에 묶여 있어 옮기지 않는다.
+ */
+const linked = (u: User) =>
+  (u.identities ?? []).filter((i) => !i.saml_provider_id && !i.provider.startsWith("group_"));
+
+// LDAP에서 비활성화된 사용자는 ldap_blocked 로 나온다. 대상에서는 차단(blocked)으로 맞추고,
+// 대상에 LDAP이 연결되면 GitLab이 로그인·동기화 때 스스로 ldap_blocked 로 바꾼다.
+const stateOf = (u: User) => (u.state === "ldap_blocked" ? "blocked" : u.state);
+
 /** 원본 상태로 맞추는 API 동작. 지원하지 않는 전환이면 null */
 function stateAction(from: string, to: string): string | null {
   if (to === "blocked") return "block";
@@ -47,7 +69,13 @@ export const users: KindModule<Payload> = {
   async plan(ctx) {
     const [origin, dest] = await Promise.all([humans(ctx.origin), humans(ctx.dest)]);
     const keyOf = (u: User) => (u.email || u.username).toLowerCase();
-    const fields = (u: User) => ({ username: u.username, name: u.name, state: u.state });
+    const fields = (u: User) => ({
+      username: u.username,
+      name: u.name,
+      state: stateOf(u),
+      "외부 사용자": !!u.external,
+      ...Object.fromEntries(linked(u).map((i) => [`인증 연동(${i.provider})`, i.extern_uid])),
+    });
     return mapLimit(pairByKey(origin, dest, keyOf), 8, async (p) => {
       const changes = p.origin && p.dest ? fieldChanges(fields(p.origin), fields(p.dest)) : [];
       let missingKeys: SshKey[] = [];
@@ -62,9 +90,15 @@ export const users: KindModule<Payload> = {
       }
       const status = statusOf(p, changes);
       const badState =
-        p.origin && p.dest && p.origin.state !== p.dest.state && !stateAction(p.dest.state, p.origin.state)
-          ? `상태 전환 미지원: ${p.dest.state} → ${p.origin.state}`
+        p.origin && p.dest && stateOf(p.origin) !== stateOf(p.dest) && !stateAction(p.dest.state, stateOf(p.origin))
+          ? `상태 전환 미지원: ${p.dest.state} → ${p.origin.state}` +
+            (p.dest.state === "ldap_blocked" ? " (LDAP에서 사용자를 다시 활성화하면 풀린다)" : "")
           : undefined;
+      const links = p.origin ? linked(p.origin).length : 0;
+      const extras = [
+        status === "missing" && missingKeys.length ? `SSH 키 ${missingKeys.length}개 포함` : "",
+        status === "missing" && links ? `인증 연동 ${links}개 포함` : "",
+      ].filter(Boolean);
       const u = (p.origin ?? p.dest)!;
       return {
         item: {
@@ -74,7 +108,7 @@ export const users: KindModule<Payload> = {
           status,
           changes,
           syncable: status !== "extra" && !badState,
-          note: badState ?? (status === "missing" && missingKeys.length ? `SSH 키 ${missingKeys.length}개 포함` : undefined),
+          note: badState ?? (extras.join(", ") || undefined),
         },
         payload: { origin: p.origin, dest: p.dest, missingKeys },
         snap: p.origin && { origin: fields(p.origin), dest: p.dest && fields(p.dest) },
@@ -84,24 +118,35 @@ export const users: KindModule<Payload> = {
   apply(ctx, entries) {
     return eachEntry(entries, async ({ payload: p }) => {
       const o = p.origin!;
+      const want = linked(o);
+      const have = new Map(p.dest ? linked(p.dest).map((i) => [i.provider, i.extern_uid]) : []);
       let id = p.dest?.id;
-      let destState = p.dest?.state ?? "active";
+      let destState = p.dest ? stateOf(p.dest) : "active";
       if (!p.dest) {
-        // 비밀번호는 서버가 임의로 만든다. 사용자는 '비밀번호 찾기'로 재설정한다.
+        // 비밀번호는 서버가 임의로 만든다. LDAP 연동 사용자는 LDAP으로, 그 외에는 '비밀번호 찾기'로 로그인한다.
         const created = await ctx.dest.post<User>("/users", {
           email: o.email,
           username: o.username,
           name: o.name,
+          external: !!o.external,
           force_random_password: true,
           skip_confirmation: true,
+          // 만들 때는 연동을 하나만 받는다. 나머지는 아래에서 붙인다
+          ...(want[0] && { provider: want[0].provider, extern_uid: want[0].extern_uid }),
         });
         id = created.id;
-        destState = created.state;
-      } else if (o.username !== p.dest.username || o.name !== p.dest.name) {
-        await ctx.dest.put(`/users/${id}`, { username: o.username, name: o.name });
+        destState = stateOf(created);
+        if (want[0]) have.set(want[0].provider, want[0].extern_uid);
+      } else if (o.username !== p.dest.username || o.name !== p.dest.name || !!o.external !== !!p.dest.external) {
+        await ctx.dest.put(`/users/${id}`, { username: o.username, name: o.name, external: !!o.external });
       }
-      if (o.state !== destState) {
-        const action = stateAction(destState, o.state);
+      // 같은 provider는 값이 바뀌고, 다른 provider는 추가된다 (대상에만 있는 연동은 지우지 않는다)
+      const changed = want.filter((i) => have.get(i.provider) !== i.extern_uid);
+      for (const i of changed) {
+        await ctx.dest.put(`/users/${id}`, { provider: i.provider, extern_uid: i.extern_uid });
+      }
+      if (stateOf(o) !== destState) {
+        const action = stateAction(destState, stateOf(o));
         if (action) await ctx.dest.post(`/users/${id}/${action}`);
       }
       if (p.missingKeys.length) forgetKeys(ctx.dest, id!);
@@ -109,7 +154,8 @@ export const users: KindModule<Payload> = {
         await ctx.dest.post(`/users/${id}/keys`, { title: k.title, key: k.key, expires_at: k.expires_at ?? undefined });
       }
       const keys = p.missingKeys.length ? ` + SSH 키 ${p.missingKeys.length}개` : "";
-      return (p.dest ? "갱신" : "생성") + keys;
+      const ids = (p.dest ? changed : want).length;
+      return (p.dest ? "갱신" : "생성") + keys + (ids ? ` + 인증 연동 ${ids}개` : "");
     });
   },
 };

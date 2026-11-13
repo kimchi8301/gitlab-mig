@@ -54,7 +54,7 @@ type DiffItem = {
 |------|------|-----------|-----------|--------|
 | repos | 그룹 내 프로젝트의 브랜치·태그 (`git ls-remote`로 조회) | 프로젝트 상대경로 + ref | 커밋 SHA (주석 태그는 태그 객체 SHA) | git fetch(origin) → push(dest). 프로젝트·하위그룹 없으면 생성 |
 | groups | 루트 그룹과 하위그룹 | 상대 경로 | name, description, visibility | 생성/갱신 |
-| users | 인스턴스(봇·내부·root 제외) | 이메일(없으면 username) | name, state, SSH 키 | 생성(임의 비밀번호)·차단 상태·키 추가 |
+| users | 인스턴스(봇·내부·root 제외) | 이메일(없으면 username) | name, state, 외부 사용자(external), 인증 연동(identities: provider + extern_uid), SSH 키 | 생성(임의 비밀번호)·차단 상태·외부 사용자 표시·연동 추가/교체·키 추가. LDAP/AD 연동은 provider(`ldapmain` 등 서버 ID)와 DN 을 그대로 옮긴다. 그룹 SAML·SCIM 연동은 제외, 대상에만 있는 연동은 지우지 않는다. `ldap_blocked` 는 `blocked` 로 맞춘다 |
 | members | 그룹·프로젝트 직접 멤버 | 범위 + username | access_level, expires_at | 추가/갱신 |
 | labels | 그룹·프로젝트 라벨 | 범위 + name | color, description | 생성/갱신 |
 | milestones | 그룹·프로젝트 | 범위 + title | description, start/due date, state | 생성/갱신 |

@@ -163,6 +163,9 @@ const srcCarol = await gl("source", "POST", "/users", {
   email: `${carol}@dx.example.com`,
   force_random_password: true,
   skip_confirmation: true,
+  // AD(LDAP) 연동 사용자: provider 는 LDAP 서버 ID, extern_uid 는 DN
+  provider: "ldapmain",
+  extern_uid: `CN=${carol},OU=Dev,DC=corp,DC=example,DC=com`,
 });
 await gl("source", "POST", `/users/${srcCarol.id}/keys`, { title: "laptop", key: sshPublicKey() });
 const alice = (await gl("source", "GET", "/users?username=alice"))[0];
@@ -225,6 +228,36 @@ console.log("\n== 4. 선택 동기화");
   const tgtCarol = (await gl("target", "GET", `/users?username=${carol}`))[0];
   const keys = tgtCarol ? await gl("target", "GET", `/users/${tgtCarol.id}/keys`) : [];
   check("사용자·SSH 키 생성", !!tgtCarol && keys.length === 1);
+  const dn = `cn=${carol},ou=dev,dc=corp,dc=example,dc=com`;
+  const ldapOf = async (side) => {
+    const u = (await gl(side, "GET", `/users?username=${carol}`))[0];
+    return { external: u.external, dn: u.identities.find((i) => i.provider === "ldapmain")?.extern_uid, count: u.identities.length };
+  };
+  check("LDAP 연동(provider·DN) 함께 생성", (await ldapOf("target")).dn === dn, JSON.stringify(await ldapOf("target")));
+
+  // DN 변경(AD에서 OU 이동)·외부 사용자 표시·두 번째 연동 추가가 반영되는지
+  const moved = `cn=${carol},ou=ops,dc=corp,dc=example,dc=com`;
+  await gl("source", "PUT", `/users/${srcCarol.id}`, { provider: "ldapmain", extern_uid: moved, external: true });
+  await gl("source", "PUT", `/users/${srcCarol.id}`, { provider: "ldapsecondary", extern_uid: `cn=${carol},dc=second` });
+  // 대상에만 있는 연동은 지우지 않는다
+  await gl("target", "PUT", `/users/${tgtCarol.id}`, { provider: "github", extern_uid: `gh-${RUN}` });
+  const item = (await diff("users", "forward")).items.find((i) => i.key === key);
+  const fields = item.changes.map((c) => c.field);
+  check(
+    "LDAP DN·외부 사용자·추가 연동 차이 감지",
+    item.status === "different" && ["인증 연동(ldapmain)", "인증 연동(ldapsecondary)", "외부 사용자"].every((f) => fields.includes(f)),
+    JSON.stringify(item.changes),
+  );
+  const again = await sync("users", "forward", [key]);
+  const after = await ldapOf("target");
+  check("LDAP DN 교체·연동 추가·외부 사용자 반영", again.body.ok === 1 && after.dn === moved && after.external === true && after.count === 3, JSON.stringify(after));
+  check("연동 반영 후 사용자 차이 없음", (await diff("users", "forward")).items.find((i) => i.key === key).status === "same");
+  // 대상에만 둔 연동은 역방향에서는 차이로 잡히므로 지운다
+  await gl("target", "DELETE", `/users/${tgtCarol.id}/identities/github`);
+  // 외부 사용자는 뒤 단계(멤버·이슈)에 영향을 주지 않게 되돌린다
+  await gl("source", "PUT", `/users/${srcCarol.id}`, { external: false });
+  await sync("users", "forward", [key]);
+  check("외부 사용자 해제 반영", (await ldapOf("target")).external === false);
 }
 
 // ── 5. 전체 동기화 후 재비교 ─────────────────────────────
@@ -376,7 +409,7 @@ console.log("\n== 9b. 역방향 전수 (target 신규 → source)");
   const RBAPP = `${GROUP}/${RB}/svc-${RUN}`;
   const erin = `erin-${RUN}`;
   const tgtGroup = await gl("target", "GET", `/groups/${enc(`${ROOT.target}/${GROUP}`)}`);
-  const tgtErin = await gl("target", "POST", "/users", { username: erin, name: `Erin ${RUN}`, email: `${erin}@dx.example.com`, force_random_password: true, skip_confirmation: true });
+  const tgtErin = await gl("target", "POST", "/users", { username: erin, name: `Erin ${RUN}`, email: `${erin}@dx.example.com`, force_random_password: true, skip_confirmation: true, provider: "ldapmain", extern_uid: `cn=${erin},ou=dev,dc=corp,dc=example,dc=com` });
   await gl("target", "POST", `/users/${tgtErin.id}/keys`, { title: "rb-key", key: sshPublicKey() });
   const tgtSub = await gl("target", "POST", "/groups", { name: `RB ${RUN}`, path: RB, parent_id: tgtGroup.id, description: "target 에서 만든 하위그룹" });
   const tgtSvc = await gl("target", "POST", "/projects", { name: `svc-${RUN}`, path: `svc-${RUN}`, namespace_id: tgtSub.id, initialize_with_readme: true, description: "target 에서 만든 프로젝트" });
@@ -421,6 +454,7 @@ console.log("\n== 9b. 역방향 전수 (target 신규 → source)");
   check("source 사용자 생성", srcErin?.name === `Erin ${RUN}`, JSON.stringify(srcErin?.name));
   const erinKeys = srcErin ? await gl("source", "GET", `/users/${srcErin.id}/keys`) : [];
   check("source 사용자 SSH 키", erinKeys.some((k) => k.title === "rb-key"), JSON.stringify(erinKeys.map((k) => k.title)));
+  check("source 사용자 LDAP 연동(역방향)", srcErin?.identities?.some((i) => i.provider === "ldapmain" && i.extern_uid === `cn=${erin},ou=dev,dc=corp,dc=example,dc=com`), JSON.stringify(srcErin?.identities));
   const srcSub = await gl("source", "GET", `/groups/${enc(`${ROOT.source}/${GROUP}/${RB}`)}`);
   check("source 하위그룹 생성(이름·설명)", srcSub.name === `RB ${RUN}` && srcSub.description === "target 에서 만든 하위그룹", `${srcSub.name} / ${srcSub.description}`);
   const srcSvc = await gl("source", "GET", `/projects/${sPath}`);
