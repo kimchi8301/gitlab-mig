@@ -40,7 +40,7 @@ target 에 같은 AD 를 같은 서버 ID 로 등록해야 옮긴 사용자가 �
 `gitlab.rb` 를 볼 때는 비밀번호가 화면에 나오지 않게 가린다.
 
 ```bash
-sudo grep -n -A25 "ldap_servers" /etc/gitlab/gitlab.rb | sed -E "s/(password['\"]?[[:space:]]*(=>|:)).*/ <가림>/"
+sudo grep -n -A25 "ldap_servers" /etc/gitlab/gitlab.rb | sed -E "s/(password['\"]?[[:space:]]*(=>|:)).*/\1 <가림>/"
 ```
 
 ### 1.3 데이터 규모
