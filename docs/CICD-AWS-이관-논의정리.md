@@ -154,6 +154,8 @@
 
 ## 6. 남은 결정·확인 사항
 
+AS-IS 서버에서 확인할 항목과 결과별 방안: [GitLab](ASIS-확인항목-GitLab.md) · [Nexus](ASIS-확인항목-Nexus.md) · [Jenkins](ASIS-확인항목-Jenkins.md)
+
 - [ ] Nexus 현재 버전, DB 종류(OrientDB/H2/PostgreSQL), 에디션(CE/Pro)
 - [ ] GitLab 라이선스 티어 및 LDAP 그룹 동기화 포함 여부
 - [ ] GitLab HA 필요 여부 (단일 노드 vs 3K 구성)
