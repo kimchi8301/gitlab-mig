@@ -88,6 +88,104 @@ find "$JH/jobs" -name config.xml -not -path '*/builds/*' \
 | 에이전트 Java | 각 에이전트에서 `java -version` | 최신 LTS 는 에이전트도 Java 21 이상 필요 📄 → OS 가 설치 가능한지 확인 |
 | 에이전트 디스크 | 각 에이전트 `df -h`, 워크스페이스·`.m2` 크기 | 디스크 풀 원인 확인, 빌드 분리 근거 |
 
+### 1.7 화면 접속 없이 서버 셸에서 확인
+
+사이트 주소나 관리자 계정이 없어도 파일·프로세스·로그로 확인할 수 있는 것들이다. 전부 읽기 전용이며 ⚠️ 현장 Jenkins 로 검증하지 않았다.
+먼저 경로 두 개를 잡는다.
+
+```bash
+ps -ef | grep [c]atalina        # 실행 계정, java 경로, -Dcatalina.base, -DJENKINS_HOME, JVM 옵션
+CB=<-Dcatalina.base 값>          # Tomcat 경로
+JH=<JENKINS_HOME>               # 1.1 의 순서로 찾은 값
+```
+
+**접속 주소 찾기**
+
+| 항목 | 확인 방법 | 결과에 따른 방안 |
+|---|---|---|
+| Tomcat 포트 | `grep -n '<Connector' $CB/conf/server.xml`, `sudo ss -lntp \| grep java` | HTTP 포트(기본 8080)와 AJP 사용 여부. AJP 면 앞단에 Apache 가 있음 |
+| 컨텍스트 경로 | `ls $CB/webapps`, `ls $CB/conf/Catalina/localhost` | `jenkins.war` 면 `/jenkins`, `ROOT.war` 면 `/` |
+| Jenkins 가 아는 자기 주소 | `grep -o '<jenkinsUrl>[^<]*' $JH/jenkins.model.JenkinsLocationConfiguration.xml` | 사용자·웹훅이 쓰는 주소. 가장 확실함 |
+| 로컬 응답·버전 | `curl -sI http://localhost:<포트>/<컨텍스트>/login \| grep -iE 'HTTP/\|X-Jenkins'` | `X-Jenkins` 헤더가 정확한 버전 |
+| 앞단 프록시 | `sudo nginx -T 2>/dev/null \| grep -E 'server_name\|proxy_pass'`, `grep -rE 'ServerName\|ProxyPass\|JkMount' /etc/httpd /etc/apache2 2>/dev/null` | 도메인과 HTTPS 종단 위치 → 새 서버의 프록시·인증서 준비 |
+| 서버 주소 | `hostname -f`, `ip -4 addr` | `http://<IP>:<포트>/<컨텍스트>/` 로 사내 PC 에서 접속 시도 |
+
+**Tomcat·JVM**
+
+| 항목 | 확인 방법 | 결과에 따른 방안 |
+|---|---|---|
+| Tomcat 버전 | `$CB/bin/version.sh` (없으면 `CATALINA_HOME/bin`) | 9.0.83 확인. AWS 에서는 Tomcat 을 쓰지 않으므로 설정 이전 대상만 추림 |
+| war 버전 | `unzip -p $CB/webapps/jenkins.war META-INF/MANIFEST.MF \| grep Jenkins-Version` | `config.xml` 의 버전과 다르면 war 만 바꾼 이력이 있음 |
+| JVM 옵션 | `cat $CB/bin/setenv.sh`, `ps` 출력의 `-Xmx`, `-D…` | 힙 크기 → EC2 사양. `-Dhudson.…`·`-Djenkins.…` 옵션은 새 서버에 옮길 대상 |
+| 같은 Tomcat 의 다른 앱 | `ls $CB/webapps` | 다른 war 가 함께 있으면 그 앱의 이전 계획이 따로 필요 |
+| JNDI·컨텍스트 설정 | `cat $CB/conf/context.xml $CB/conf/Catalina/localhost/*.xml 2>/dev/null` | `JENKINS_HOME` 을 여기서 주는 경우가 있음 📄 |
+| 기동 방식 | `systemctl cat tomcat 2>/dev/null`, `ls /etc/init.d \| grep -i tomcat` | 정지·재기동 절차와 실행 계정 |
+| 가동 기간 | `ps -o lstart= -p <PID>` | 마지막 재기동 시점 |
+
+**사용 현황 (파일로 판단)**
+
+```bash
+# 최근 30일 동안 빌드가 있었던 job 과 횟수
+find "$JH/jobs" -path '*/builds/*' -name build.xml -mtime -30 \
+  | sed -E 's#/builds/[^/]+/build.xml##' | sort | uniq -c | sort -rn | head -30
+
+# 1년 넘게 빌드가 없는 job 수 (옮기지 않을 후보)
+for d in "$JH"/jobs/*/; do
+  [ -z "$(find "$d" -name build.xml -mtime -365 -print -quit)" ] && echo "$d"
+done | wc -l
+
+# 꺼 둔 job
+grep -rl --include=config.xml '<disabled>true</disabled>' "$JH/jobs" | grep -v '/builds/' | wc -l
+
+# 요일·시간대별 빌드 수 (배포 시간대 확인)
+find "$JH/jobs" -path '*/builds/*' -name build.xml -mtime -30 -printf '%Ta %TH\n' | sort | uniq -c
+
+# 최근 실패 빌드
+grep -rl --include=build.xml '<result>FAILURE</result>' "$JH/jobs" | xargs ls -t 2>/dev/null | head
+
+# 용량 상위 job, 워크스페이스
+du -s "$JH"/jobs/* 2>/dev/null | sort -rn | head -20
+du -sh "$JH/workspace" 2>/dev/null
+```
+
+| 결과 | 방안 |
+|---|---|
+| 최근 30일 빌드가 있는 job 이 일부뿐 | 그 job 만 먼저 옮기고 검증. 경로 B 의 작업량 산정 기준 |
+| 1년 넘게 안 돈 job·꺼 둔 job 다수 | 담당자 확인 후 이전 대상에서 제외 |
+| 빌드가 월·수·금 점심에 몰림 | 컷오버·복사 시간은 그 시간대를 피함 |
+| 몇 개 job 이 용량 대부분 | 그 job 의 보관 개수부터 정함 |
+
+**로그**
+
+| 항목 | 확인 방법 | 결과에 따른 방안 |
+|---|---|---|
+| 기동 오류·플러그인 실패 | `grep -nE 'SEVERE\|Failed Loading plugin\|Failed to load' $CB/logs/catalina.out \| tail -30` | 지금도 로드에 실패하는 플러그인은 업그레이드 전에 제거 대상 |
+| 접속 로그 유무 | `ls -lt $CB/logs/localhost_access_log* \| head -3` | 없으면 아래 세 항목은 건너뜀 |
+| 요청을 보내는 곳 | `awk '{print $1}' $CB/logs/localhost_access_log.<날짜>.txt \| sort \| uniq -c \| sort -rn \| head` | 사용자 PC 대역, GitLab 서버 IP 식별 |
+| 들어오는 웹훅 | `grep -E '"POST [^ ]*/(project\|gitlab\|generic-webhook-trigger\|git/notifyCommit)' <접속 로그> \| awk '{print $1, $7}' \| sort \| uniq -c` | GitLab 이 호출하는 주소 목록 → target GitLab 에 새 주소로 재등록 |
+| 원격 호출(API·CLI) | `grep -E '/(buildWithParameters\|build\|cli)[ ?]' <접속 로그> \| awk '{print $1}' \| sort \| uniq -c` | 스크립트로 빌드를 거는 외부 시스템 → 주소·토큰 변경 공지 대상 |
+| 에이전트 접속 상태 | `ls -lt $JH/logs/slaves 2>/dev/null \| head`, 각 폴더의 `slave.log` 끝부분 | 끊긴 채 방치된 에이전트는 이전 대상에서 제외 |
+| 로그 크기 | `du -sh $CB/logs $JH/logs` | 디스크 풀의 원인일 수 있음 → 새 서버에 로그 순환 설정 |
+
+**그 밖의 파일**
+
+| 항목 | 확인 방법 | 결과에 따른 방안 |
+|---|---|---|
+| 기동 시 스크립트 | `ls $JH/init.groovy.d 2>/dev/null` | 있으면 내용을 읽고 새 버전에서도 동작하는지 검토 |
+| 대기 중인 빌드 | `ls -l $JH/queue.xml 2>/dev/null` | 복사 시점에 대기 작업이 있으면 복사본 기동 때 실행될 수 있음 |
+| 고정된 플러그인 | `ls $JH/plugins/*.pinned 2>/dev/null` | 코어에 묶인 버전을 덮어쓴 흔적 → 업그레이드 때 수동 처리 |
+| 전역 설정 파일 | `ls $JH/*.xml` | 플러그인별 설정 목록. 경로 B 에서 다시 입력할 항목 |
+| 사용자 정의 콘텐츠 | `ls $JH/userContent $JH/fingerprints 2>/dev/null \| head` | `userContent` 를 배포 스크립트 보관에 쓰면 함께 복사 |
+| 백업 흔적 | `sudo crontab -l -u <실행 계정>`, `ls /etc/cron.d`, ThinBackup 설정 `ls $JH/thinBackup.xml` | 기존 백업이 있으면 그 사본으로 리허설 가능 |
+| 빌드 계정의 도구 | 실행 계정의 `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.npmrc`, `~/.ssh/config` (내용 중 비밀번호는 가림) | Nexus·GitLab 주소와 접속 방식 확인 |
+| SSH 키 | `ls -l ~<실행 계정>/.ssh` (키 내용은 열지 않음) | 배포 대상 서버·GitLab 에 등록된 키 → 새 서버에서 재사용 또는 재발급 결정 |
+
+**하지 않는 것**
+
+- 스크립트 콘솔 실행, `jenkins-cli` 로 설정 변경, 설정 화면에서 저장
+- `credentials.xml`·`secrets/` 내용 열람이나 복사(승인 전)
+- Tomcat 재기동, `workspace`·`builds` 정리
+
 ---
 
 ## 2. 결과 기록
