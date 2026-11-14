@@ -220,7 +220,60 @@ du -sh "$JH/workspace" 2>/dev/null
 
 ---
 
-## 4. 미확인·주의
+## 4. job 스크립트 교체 검토 (2.346.x → 최신 LTS 2.580.x)
+
+결론: **job 스크립트·설정의 대량 교체는 필요 없다.** 실제 작업은 Java 런타임 전환, 플러그인 버전 정렬, 일부 설정 정리에 있다. 아래는 공식 문서 기준 조사 결과다.
+표기: 📄 공식 문서 확인 / 🔸 추정(간접 근거) / ⚠️ job별 실제 검증 필요
+
+### 4.1 교체 불필요
+
+| 대상 | 근거 |
+|---|---|
+| Pipeline(Groovy) 문법·DSL·`Jenkinsfile` 구조 | 번들 Groovy 가 계속 2.4.21 로 유지됨(Groovy 2→4 전환 트래커가 아직 미해결) → 문법 변경 없음 🔸. 2.361·2.555·2.580 업그레이드 가이드에 Pipeline step 제거·DSL 변경 공지 없음 📄 |
+| CPS·`@NonCPS`·샌드박스 동작 | workflow-cps 문서상 동작 변경·deprecation 없음 📄 |
+| Freestyle `config.xml`·코어 빌드 스텝(Execute shell, Invoke Maven) | job 설정은 XStream 하위 호환으로 구버전 XML 을 그대로 읽음. 코어 번들 빌더는 클래스 경로가 유지됨 📄🔸 |
+| 빌드 대상 JDK(Java 8) 유지 | 컨트롤러 JVM 이 Java 21 이어도, 빌드는 Global Tool Configuration 에 등록한 JDK 8 로 따로 할 수 있음(공식 지원) 📄 |
+| Tomcat → OS 패키지(내장 Jetty) 이전 | job 은 `JENKINS_HOME` 에 있어 컨테이너와 무관. 내장 Jetty 가 공식 권장 배포 📄 |
+| `Jenkinsfile`(SCM) vs inline 스크립트 | 같은 Pipeline 엔진·같은 Groovy → 마이그레이션 관점 문법 차이 없음 📄 |
+
+### 4.2 교체가 아니라 반드시 해야 하는 것 (스크립트 밖)
+
+| 작업 | 내용 |
+|---|---|
+| Java 런타임 단계 상승 📄 | 2.346(Java 8) → **2.361**(Java 11+) → **2.479**(Java 17+) → **2.555**(Java 21·25 필수, 17 제거) → 2.580. 컨트롤러·에이전트 양쪽. 한 번에 못 건너뜀 |
+| 에이전트 JVM 교체 📄 | 에이전트 remoting 실행용 Java 를 21·25 로 올림. 빌드용 JDK 8 은 Tool 로 병행 설치(에이전트 OS 에 둘 다 설치) |
+| 플러그인 전수 갱신 📄 | 각 단계 전후로 모든 플러그인을 호환 버전으로. 특히 Pipeline: Groovy, Script Security 를 가이드가 지정한 버전 이상으로 |
+| JCasC 쓰는 경우 📄 | 2.555 부터 기본 crumb issuer 가 바뀌어, JCasC 의 `crumbIssuer` 섹션을 지우지 않으면 기동 실패 |
+| 오프라인 설치 시 📄 | 2.580.1 에서 bouncycastle API 등 9개 플러그인이 war 에서 분리 → 업데이트 센터 접근 불가면 수동 설치 |
+
+### 4.3 job별로 실제 확인할 것
+
+| 점검 | 방법 |
+|---|---|
+| 구형 플러그인이 쓰는 빌드 스텝 ⚠️ | Invoke Gradle, Publish over SSH 등 코어 밖 스텝은 그 플러그인이 최신 코어(jakarta)에서 로드되는지 확인. 로드 실패하면 그 스텝을 쓰는 job 이 깨짐 |
+| Maven project 타입(maven2-moduleset) ⚠️ | Maven Integration 플러그인은 유지보수 중이라 당장 동작하나 레거시 → 중장기 Pipeline·Freestyle 전환 검토 |
+| Groovy 2.4.21 + 신형 JDK ⚠️ | 대표 job 몇 개를 최신 LTS + Java 21 환경에서 실제 실행해 보고 전체 승격 |
+| 스크립트 승인 재요청 ⚠️ | script-security 갱신 후 inline 스크립트가 승인을 재요청할 수 있음 → 승인 목록 백업·재승인 절차 준비 |
+| Groovy 2.5+ 전용 문법·`@Grab` ⚠️ | 번들이 2.4.21 이라, 2.5+ 문법을 가정한 스크립트가 있으면 동작 안 함 → 해당 패턴 스캔 |
+
+### 4.4 판단
+
+- job 이 많아도 "스크립트를 하나씩 고쳐야 하는" 작업은 아니다. 양이 많다고 교체 비용이 선형으로 늘지 않음
+- 핵심은 ① 단계적 업그레이드(2.479 → 2.555 → 2.580), ② 플러그인 호환 버전 확보, ③ 에이전트 Java 정비. 이 셋이 끝나면 대부분의 job 은 그대로 돈다
+- 경로 선택과 무관하게 적용됨: 경로 A(홈 복사)는 이 단계들을 복사본에서 밟고, 경로 B(신규 설치)는 job 설정만 옮긴 뒤 같은 플러그인·Java 를 맞춤
+- 가장 강한 반론: "번들 Groovy 2.4.21 유지"의 근거가 미해결 트래커라는 간접 증거라, 최신 코어가 Groovy 를 올렸을 가능성을 완전히 배제하려면 대표 job 실제 실행 검증(4.3)이 반드시 필요하다
+
+### 4.5 참고 (공식 문서)
+
+- [LTS Upgrade Guide 2.361](https://www.jenkins.io/doc/upgrade-guide/2.361/) · [2.479](https://www.jenkins.io/doc/upgrade-guide/2.479/) · [2.555](https://www.jenkins.io/doc/upgrade-guide/2.555/) · [2.580](https://www.jenkins.io/doc/upgrade-guide/2.580/)
+- [Java support policy](https://www.jenkins.io/doc/book/platform-information/support-policy-java/)
+- [Managing tools (JDK 분리)](https://www.jenkins.io/doc/book/managing/tools/)
+- [Pipeline: Groovy (workflow-cps)](https://plugins.jenkins.io/workflow-cps/)
+- [Script approval](https://www.jenkins.io/doc/book/managing/script-approval/)
+
+---
+
+## 5. 미확인·주의
 
 - ⚠️ 복사본을 EC2 에서 처음 띄울 때 주기 실행·웹훅으로 실제 배포가 돌 수 있음 → 띄우기 전에 트리거를 막는 방법을 정함(작업가이드 4.3)
 - ⚠️ `credentials.xml`, `secrets/` 는 열람·복사 범위를 승인받고 다룸. 문서와 메신저에 내용을 남기지 않음
