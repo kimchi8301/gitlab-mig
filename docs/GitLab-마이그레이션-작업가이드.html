@@ -234,7 +234,16 @@ sudo gitlab-rake gitlab:ldap:check</code></pre>
       </div>
       <ul>
         <li>Sidekiq은 import 권장 구성을 따른다 <span class="ok">확인</span>. 양쪽 <code>/tmp</code>에 여유 공간이 있어야 한다</li>
-        <li>target의 대시보드 토큰 사용자가 보호 브랜치에 push할 수 있는지 리허설에서 확인한다 <span class="chk">미확인</span> (로컬 시험은 통과)</li>
+        <li><span class="ok">확인</span> 대시보드 토큰 사용자(관리자)의 보호 브랜치 push (2026-11-16 로컬 EE 19.5.4)
+          <ul>
+            <li>push 허용 <strong>Maintainers</strong>: 빨리감기 push 성공</li>
+            <li>push 허용 <strong>No one</strong>: 실패 <code>[remote rejected] (pre-receive hook declined)</code>. 관리자도 예외가 아니다 (API 커밋도 403 "You are not allowed to push into this branch")</li>
+            <li>강제 push 금지(<code>allow_force_push=false</code>) 브랜치: 대시보드 "강제 push 허용"을 켜도 같은 메시지로 실패. 그 브랜치의 "Allowed to force push"를 켜면 성공 (<code>forced update</code>)</li>
+          </ul>
+        </li>
+        <li>→ target 보호 브랜치의 push 허용은 <strong>Maintainers 이상</strong>으로 둔다. "No one" 브랜치는 동기화 기간 동안 Maintainers로 바꾸거나, 그 브랜치는 대시보드 결과에서 실패로 확인하고 따로 맞춘다</li>
+        <li>→ 분기된 보호 브랜치를 덮어쓸 때는 대시보드 옵션과 함께 target 그 브랜치의 강제 push 허용을 잠시 켜고, 끝나면 둘 다 끈다</li>
+        <li>direct transfer는 보호 브랜치 설정도 옮긴다 <span class="ok">확인</span> (entity stats <code>protected_branches</code> imported). source에 "No one" 브랜치가 있으면 target에도 그대로 생긴다 → 2장 사전 확인 때 목록을 뽑아 둔다</li>
       </ul>
       <h3>3.4 싱크 대시보드 서버</h3>
       <ul>
@@ -302,13 +311,30 @@ EOF</code></pre>
       <ul>
         <li>웨이브의 그룹을 <code>entities</code> 배열에 함께 넣는다. 새 이관 요청은 사용자당 분당 6회 제한 <span class="ok">확인</span></li>
         <li><code>destination_namespace: ""</code>는 target에 최상위 그룹으로 만든다(Self-Managed) <span class="ok">확인</span></li>
-        <li>같은 경로로 다시 이관할 때의 동작은 문서에 없다 <span class="chk">미확인</span> → 재시도는 9장 롤백처럼 target 그룹을 지운 뒤 하거나, 실패 항목만 대시보드로 보정한다</li>
+        <li><span class="ok">확인</span> 같은 경로로 다시 이관하면 요청 단계에서 거부된다 (HTTP 422 <code>Import failed. '&lt;path&gt;' already exists. Change the destination and try again.</code>). 그룹(<code>group_entity</code>)·프로젝트(<code>project_entity</code>) 모두 같고, 덮어쓰기·병합은 없다</li>
+      </ul>
+      <h4>재시도 방법 (2026-11-16 로컬 CE 17.1.2 → EE 19.5.4 확인)</h4>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>상황</th><th>방법</th><th>placeholder</th></tr></thead>
+          <tbody>
+            <tr><td>프로젝트 하나만 다시</td><td>target 프로젝트 삭제 → <code>project_entity</code>, <code>destination_namespace</code>=target 그룹 경로, 같은 <code>destination_slug</code></td><td>같은 최상위 그룹의 기존 placeholder를 다시 씀 → 재할당을 다시 하지 않아도 됨</td></tr>
+            <tr><td>그룹 전체 다시</td><td>target 최상위 그룹 삭제 → 같은 <code>destination_slug</code>로 <code>group_entity</code></td><td><strong>새 placeholder가 생김</strong>(username 뒤에 숫자) → 6.4 CSV 재할당을 다시 함</td></tr>
+            <tr><td>다른 경로로 시험 이관</td><td>새 <code>destination_slug</code></td><td>그 최상위 그룹용 새 placeholder</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>target(19.5)의 삭제는 지연 삭제다. 지우면 경로가 <code>&lt;path&gt;-deletion_scheduled-&lt;id&gt;</code>로 바뀌므로 <strong>삭제 직후 같은 경로로 바로 다시 이관할 수 있다</strong></li>
+        <li>프로젝트·하위 그룹은 한 번 더 <code>DELETE …?permanently_remove=true&amp;full_path=&lt;바뀐 경로&gt;</code>로 바로 지운다. <strong>최상위 그룹은 API로 바로 지울 수 없다</strong> ("`permanently_remove` option is only available for subgroups.") → 지연 삭제 기간 동안 용량을 차지하므로 디스크 여유를 본다</li>
+        <li>그룹을 지워도 placeholder 사용자 계정은 남는다. 재시도를 마치면 Admin &gt; Users에서 쓰지 않는 placeholder를 정리한다</li>
       </ul>
       <h3>6.3 상태와 실패 확인</h3>
 <pre><code>curl -sS -H "PRIVATE-TOKEN: $TGT_TOKEN" "$TGT/api/v4/bulk_imports/&lt;id&gt;/entities"
 curl -sS -H "PRIVATE-TOKEN: $TGT_TOKEN" "$TGT/api/v4/bulk_imports/&lt;id&gt;/entities/&lt;entity_id&gt;/failures"</code></pre>
       <ul>
         <li>모든 entity가 <code>finished</code>이고 failures가 비어야 다음 단계로 간다</li>
+        <li><span class="ok">확인</span> entity 응답의 <code>has_failures</code>와 <code>stats</code>(relation별 <code>source</code>/<code>fetched</code>/<code>imported</code> 건수)로 빠진 relation을 먼저 본다. 실패가 없으면 failures는 <code>[]</code></li>
         <li>실패가 relation 단위(예: 특정 MR)면 대시보드 비교로 빠진 항목을 채운다. 저장소 자체가 실패하면 그 프로젝트를 다시 이관한다</li>
       </ul>
       <h3>6.4 placeholder 재할당</h3>
@@ -402,7 +428,8 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
           <thead><tr><th>시점</th><th>할 일</th></tr></thead>
           <tbody>
             <tr><td>6.3 완료 후</td><td>대시보드 repos <strong>전체 비교 → 동기화</strong>로 이관 중 생긴 차이를 먼저 맞춘다 → <code>WAVE_GROUPS</code>에 그룹 추가 → <code>systemctl restart gitlab-dx-relay</code></td></tr>
-            <tr><td>동기화 중</td><td>대시보드 주기 동기화(예: 10분)도 켠다. 훅이 놓친 push와 이슈·MR 변경을 맞춘다</td></tr>
+            <tr><td>동기화 중</td><td>대시보드 주기 동기화(예: 10분)도 <strong>반드시</strong> 켠다. 훅이 놓친 push(7.5 유실 항목)와 이슈·MR 변경을 맞춘다</td></tr>
+            <tr><td>relay 재시작·중단 뒤 (<code>WAVE_GROUPS</code> 변경, 배포, 장애)</td><td>대시보드 repos <strong>전체 비교</strong> → "없음"·"빨리감기 가능" 항목 동기화. 재시작 순간 묶음 대기 중이던 이벤트는 되살릴 수 없다 (7.5)</td></tr>
             <tr><td>9장 컷오버</td><td>최종 동기화 후 <code>WAVE_GROUPS</code>에서 그룹 제거 → 재시작</td></tr>
             <tr><td>마지막 웨이브 후</td><td>source 시스템 훅 삭제, relay 중지·비활성화, <code>relay.env</code> 삭제</td></tr>
           </tbody>
@@ -418,12 +445,15 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
             <tr><td>브랜치에 새 커밋 (빨리감기)</td><td>바로 반영</td></tr>
             <tr><td>새 브랜치·새 태그</td><td>바로 반영</td></tr>
             <tr><td>웨이브 그룹에 새 프로젝트를 만들고 push</td><td>target에 빈 프로젝트 생성 후 전체 ref push (이슈·MR은 대시보드 주기 동기화)</td></tr>
-            <tr><td>강제 push, 태그 이동</td><td>반영하지 않음. 대시보드에 "분기됨"으로 남고, 확인 후 강제 push 허용을 켠 수동 실행으로 맞춘다</td></tr>
+            <tr><td>강제 push, 태그 이동</td><td>반영하지 않음. 대시보드에 "분기됨"으로 남고, 확인 후 강제 push 허용을 켠 수동 실행으로 맞춘다. 보호 브랜치는 target 브랜치의 강제 push 허용도 켜야 한다 (3.3)</td></tr>
             <tr><td>target에서도 같은 브랜치에 push가 있었음</td><td>분기 → 반영하지 않음 (위와 같음)</td></tr>
             <tr><td>브랜치·태그 삭제</td><td>반영하지 않음 (relay 로그에 "삭제는 전파하지 않음"). 필요하면 target에서 직접 삭제</td></tr>
             <tr><td>한 번에 4개 이상 ref push</td><td><span class="ok">확인</span> <code>push_event_hooks_limit</code>(기본 3)을 넘으면 push 훅이 오지 않는다. <span class="ok">확인</span> 17.1.2에서 브랜치 5개를 한 번에 push하면 <code>repository_update</code> 1건으로 5개가 모두 와서 반영됨</td></tr>
             <tr><td>대시보드 동기화 스위치가 꺼져 있던 동안의 push</td><td>relay 로그에 400 "동기화가 꺼져 있습니다", 다시 보내지 않음 → 스위치를 켠 뒤 주기 동기화나 수동 전체 동기화가 맞춘다</td></tr>
-            <tr><td>relay·대시보드가 내려가 있던 동안의 push</td><td>훅은 재시도되지 않는다 <span class="ok">확인</span> → 주기 동기화가 맞춘다</td></tr>
+            <tr><td>relay·대시보드가 내려가 있던 동안의 push</td><td>훅은 재시도되지 않는다 <span class="ok">확인</span> 17.1.2 훅 로그에 "Connection refused"만 남고 relay를 다시 띄워도 오지 않음. 훅은 꺼지지 않음 → 주기 동기화가 맞춘다</td></tr>
+            <tr><td>relay가 묶음 대기(3초) 중 재시작·종료</td><td><strong>유실</strong> <span class="ok">확인</span> relay가 받자마자 200을 돌려주므로 GitLab은 성공으로 기록하고 다시 보내지 않는다. 대기 이벤트는 메모리에만 있다 → 7.4 "relay 재시작 뒤" 수동 전체 비교</td></tr>
+            <tr><td>대시보드 동기화 실행 중 relay 종료</td><td><span class="ok">확인</span> 이미 보낸 요청은 대시보드가 끝까지 실행하고 이력에 남긴다. 실행 중에 relay가 새로 받아 쌓아 둔 키는 <strong>유실</strong></td></tr>
+            <tr><td>유실된 브랜치에 나중에 다시 push</td><td><span class="ok">확인</span> 그 push로 최신 커밋까지 빨리감기되어 유실분도 함께 반영. 그 뒤 push가 없는 새 브랜치·태그는 주기·수동 동기화 전까지 target에 없다</td></tr>
           </tbody>
         </table>
       </div>
@@ -455,6 +485,20 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
             <tr><td>웨이브 밖 프로젝트(개인 네임스페이스) push</td><td>relay에서 버림, 요청 없음</td></tr>
             <tr><td>대시보드 스위치 끔</td><td>400, target 변화 없음</td></tr>
             <tr><td>토큰 없는 요청</td><td>401</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><span class="ok">확인</span> 2026-11-16 추가 시험 (같은 로컬 환경, relay는 강제 종료 <code>taskkill /F</code>로 중단)</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>시나리오</th><th>결과</th></tr></thead>
+          <tbody>
+            <tr><td>target main 보호(push Maintainers) + source 커밋 → 대시보드 repos 동기화</td><td>성공</td></tr>
+            <tr><td>target main 보호(push No one) + source 커밋</td><td>실패 <code>[remote rejected] (pre-receive hook declined)</code>, target 변화 없음</td></tr>
+            <tr><td>보호 브랜치(<code>allow_force_push=false</code>) 분기 + 대시보드 강제 push 허용 켬</td><td>같은 메시지로 실패. 브랜치 강제 push 허용을 켜면 <code>forced update</code> 성공</td></tr>
+            <tr><td>"수신" 로그 1초 뒤(묶음 대기 중) relay 종료 → 재시작 후 2분 대기</td><td>GitLab 훅 로그 200, 재전송 없음, target 변화 없음 → 유실</td></tr>
+            <tr><td>relay 종료 상태에서 push → 재시작 후 대기</td><td>훅 로그 "Connection refused", 재전송 없음 → 유실</td></tr>
+            <tr><td>대시보드 동기화 실행 중(main) 새 브랜치 push 수신 → relay 종료</td><td>main은 반영·이력 기록, 새 브랜치는 유실 → 대시보드 비교 "없음" → 선택 동기화로 반영</td></tr>
           </tbody>
         </table>
       </div>
@@ -500,7 +544,7 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
     <section id="s10">
       <h2>10. 롤백 (웨이브 단위)</h2>
       <ul>
-        <li><strong>컷오버 전</strong>: source는 그대로 운영 중이다. <code>WAVE_GROUPS</code>에서 그룹을 빼고 target 그룹을 지우면 끝난다</li>
+        <li><strong>컷오버 전</strong>: source는 그대로 운영 중이다. <code>WAVE_GROUPS</code>에서 그룹을 빼고 target 그룹을 지우면 끝난다 (최상위 그룹은 지연 삭제로 남는다, 6.2 재시도 방법)</li>
         <li><strong>컷오버 후</strong>: 대시보드 방향을 target → source로 바꿔 수동 동기화(소스·이슈·MR) → source 보관 해제 → 사용자 remote·Jenkins URL·웹훅을 되돌린다</li>
         <li>역방향은 자동 실행되지 않는다(대시보드 규칙). 롤백 판단 시한을 웨이브마다 정한다. 늦을수록 target에만 쌓인 변경이 늘어난다</li>
         <li>역방향으로 옮길 수 없는 것: placeholder 재할당 이력, target에서 새로 만든 웹훅·토큰, target에서만 쓴 기능(17.1.2에 없는 기능)의 데이터</li>
@@ -515,8 +559,6 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
         <li>source → 대시보드 EC2 3200 경로(VPN), target → source 443 경로</li>
         <li>source 관리자 설정 변경 승인: direct transfer 허용, 시스템 훅, 컷오버 보관</li>
         <li>가장 큰 프로젝트가 다운로드·압축 해제 제한 안에 드는지</li>
-        <li>target 대시보드 토큰 사용자가 보호 브랜치에 push 가능한지</li>
-        <li>같은 경로로 direct transfer를 다시 실행할 때의 동작</li>
         <li>LFS·패키지·컨테이너 이미지 존재 여부와 별도 이관 계획</li>
       </ul>
     </section>
