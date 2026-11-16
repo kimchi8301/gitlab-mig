@@ -94,5 +94,6 @@ components/     화면 컴포넌트 (ui/ 는 shadcn/ui)
 lib/            설정, GitLab REST 클라이언트, 비교 코어, git 실행
 lib/kinds/      종류별 비교·동기화 (repos, groups, users, members, labels, milestones, issues, mrs, variables)
 scripts/e2e.mjs 통합 테스트
+scripts/push-relay.mjs source 시스템 훅(push) → 소스 동기화 중계 (docs/GitLab-마이그레이션-작업가이드.html 7장)
 data/           설정·이력·git 캐시 (git 제외)
 ```

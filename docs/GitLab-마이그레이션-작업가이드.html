@@ -1,0 +1,520 @@
+<title>GitLab 마이그레이션 작업 가이드</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* 레이아웃: 왼쪽 고정 목차 + 본문 한 단. 좁은 화면에서는 목차가 위로 접힌다. */
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --fg: #1b2330;
+    --muted: #5b6676;
+    --line: #dde2e9;
+    --accent: #1f6f5c;
+    --accent-soft: #e3f1ed;
+    --warn: #8a5a00;
+    --warn-soft: #fbf0d9;
+    --code-bg: #eef1f5;
+    --new: #1d4f91;
+    --new-soft: #e4edf9;
+    --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3541;
+      --accent: #6fcdb4; --accent-soft: #17332d; --warn: #f0c36a; --warn-soft: #3a2e12;
+      --code-bg: #232b36; --new: #8fb9f2; --new-soft: #1a2c45; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3541;
+    --accent: #6fcdb4; --accent-soft: #17332d; --warn: #f0c36a; --warn-soft: #3a2e12;
+    --code-bg: #232b36; --new: #8fb9f2; --new-soft: #1a2c45; color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-body); font-size: 15px; line-height: 1.7;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 28px 64px;
+  }
+  .page { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; }
+  nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 20px); align-self: start; font-size: 13px; }
+  nav.toc strong { display: block; font-size: 11px; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  nav.toc a { display: block; padding: 4px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; }
+  nav.toc a:hover, nav.toc a:focus-visible { color: var(--fg); background: var(--code-bg); outline: none; }
+  nav.toc a.is-new { color: var(--new); font-weight: 600; }
+  main { min-width: 0; display: flex; flex-direction: column; gap: 36px; }
+
+  header.doc h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; font-weight: 700; text-wrap: balance; }
+  header.doc p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+
+  section { display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 20px; }
+  h2 { font-size: 20px; margin: 0; padding-bottom: 8px; border-bottom: 2px solid var(--line); font-weight: 700; text-wrap: balance; }
+  h3 { font-size: 16px; margin: 10px 0 0; font-weight: 600; }
+  h4 { font-size: 14.5px; margin: 6px 0 0; font-weight: 600; color: var(--muted); }
+  p { margin: 0; max-width: 74ch; }
+  ul, ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; max-width: 80ch; }
+  ul.check { list-style: none; padding-left: 0; }
+  ul.check li { padding-left: 24px; position: relative; }
+  ul.check li::before { content: ""; position: absolute; left: 0; top: .45em; width: 13px; height: 13px; border: 1.5px solid var(--muted); border-radius: 3px; }
+  a { color: var(--accent); }
+  code { font-family: var(--font-mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+  pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }
+  pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+
+  .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; font-size: 12.5px; color: var(--muted); background: var(--code-bg); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .ok, .chk, .tag-new { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: 3px; vertical-align: 1px; white-space: nowrap; }
+  .ok { background: var(--accent-soft); color: var(--accent); }
+  .chk { background: var(--warn-soft); color: var(--warn); }
+  .tag-new { background: var(--new-soft); color: var(--new); }
+  .note { background: var(--warn-soft); color: var(--fg); border-radius: 6px; padding: 10px 14px; font-size: 13.5px; }
+  .note strong { color: var(--warn); }
+  .added { background: var(--new-soft); border-radius: 6px; padding: 12px 16px; font-size: 14px; }
+  .added strong { color: var(--new); }
+
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .option { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .option h4 { margin: 0; color: var(--fg); font-size: 15px; }
+  .option .sub { font-size: 12.5px; color: var(--muted); }
+  .option dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; font-size: 13px; }
+  .option dt { color: var(--muted); white-space: nowrap; }
+  .option dd { margin: 0; }
+  .refs { font-size: 13.5px; }
+
+  @media (max-width: 860px) {
+    .page { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    nav.toc { position: static; border: 1px solid var(--line); border-radius: 6px; padding: 12px; background: var(--surface); }
+    nav.toc ol { flex-direction: row; flex-wrap: wrap; }
+    header.doc h1 { font-size: 23px; }
+  }
+</style>
+
+<div class="page">
+  <nav class="toc" aria-label="목차">
+    <strong>목차</strong>
+    <ol>
+      <li><a href="#s0">0. 결론</a></li>
+      <li><a href="#s1">1. 버전 조합</a></li>
+      <li><a href="#s2">2. 사전 확인</a></li>
+      <li><a href="#s3">3. target 준비</a></li>
+      <li><a href="#s4">4. source 설정</a></li>
+      <li><a href="#s5">5. 웨이브 구성</a></li>
+      <li><a href="#s6">6. 웨이브 이관</a></li>
+      <li><a href="#s7" class="is-new">7. push 이벤트 훅</a></li>
+      <li><a href="#s8">8. 검증</a></li>
+      <li><a href="#s9">9. 웨이브 컷오버</a></li>
+      <li><a href="#s10">10. 롤백</a></li>
+      <li><a href="#s11">11. 작업 전 확인 필요</a></li>
+      <li><a href="#refs">참고 문서</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="doc">
+      <h1>GitLab 온프레미스 → AWS 마이그레이션 작업 가이드 (source 무패치, direct transfer, 웨이브별 push 훅)</h1>
+      <p>기준: GitLab 공식 문서 (2026-11-16 조회). source는 CE 17.1.2(추정) · Omnibus · AD/LDAP. target은 AWS 단일 AZ EC2의 최신 버전(로컬 시험 EE 19.5.4).</p>
+      <div class="legend">
+        <span><span class="ok">확인</span> 공식 문서·로컬 시험으로 확인</span>
+        <span><span class="chk">미확인</span> 공식 문서에 없음 또는 추론, 리허설에서 확인</span>
+        <span><span class="tag-new">승인</span> source 설정 변경(패치 아님), 변경 승인 후 실행</span>
+      </div>
+    </header>
+
+    <section id="s0">
+      <h2>0. 결론</h2>
+      <p><strong>source GitLab은 버전을 올리지 않는다. target에 최신 버전을 새로 설치하고, 그룹을 웨이브로 묶어 direct transfer(직접 전송)로 옮긴다.</strong> 웨이브가 이관된 뒤 컷오버까지 source에 들어오는 push는 시스템 훅 → push-relay → 싱크 대시보드 경로로 target에 바로 반영한다. 이슈·MR·멤버 등 나머지 차이는 대시보드가 맞춘다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>대상</th><th>처리</th></tr></thead>
+          <tbody>
+            <tr><td>그룹·하위 그룹·프로젝트(저장소, LFS, 위키, 이슈, MR, 라벨, 마일스톤, 릴리스, 보호 브랜치, 업로드)</td><td><strong>direct transfer</strong> (6장)</td></tr>
+            <tr><td>사용자·LDAP 연동</td><td>이관 전에 대시보드 사용자 동기화로 먼저 만든다. direct transfer는 사용자를 만들지 않는다</td></tr>
+            <tr><td>기여자(작성자) 연결</td><td>placeholder 사용자로 들어온 뒤 CSV로 실제 사용자에 재할당 (6.4)</td></tr>
+            <tr><td>CI/CD 변수, 웹훅, 배포 키·토큰, push 미러, 패키지, 컨테이너 이미지</td><td>direct transfer 범위 밖. 변수는 대시보드, 웹훅은 컷오버 때 새 Jenkins 주소로 재등록, 키·토큰은 재발급</td></tr>
+            <tr><td>이관 후 source에 들어오는 push</td><td><strong>시스템 훅 → push-relay → 대시보드 repos 동기화</strong> (7장). 웨이브에 든 그룹만</td></tr>
+            <tr><td>이관 후 source에 생기는 이슈·MR·멤버 변경</td><td>대시보드 주기 동기화 (켬/끔·주기는 상단 바)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>그룹 웹훅은 Premium 기능이라 CE인 source에서 쓸 수 없다 <span class="ok">확인</span> → 인스턴스 전체 push를 받는 <strong>시스템 훅(Free)</strong>을 쓰고, 웨이브 그룹 필터는 push-relay가 한다</li>
+        <li>push 미러를 쓰지 않는 이유: 프로젝트마다 target 토큰을 source DB에 넣어야 하고(170개), 반영이 최대 5분 늦으며 <span class="ok">확인</span>, 분기된 브랜치를 덮어쓰거나(기본) 실패로만 남긴다. 대시보드 경로는 분기·강제 push 판정을 이미 갖고 있다</li>
+        <li>source에서 바꾸는 것은 관리자 설정 세 가지뿐이다: direct transfer 허용, 시스템 훅 등록, 컷오버 때 프로젝트 보관(archive) <span class="tag-new">승인</span></li>
+      </ul>
+      <div class="note"><strong>가장 강한 반론.</strong> 공식 문서는 source가 target보다 <strong>마이너 버전 2개를 넘게 뒤지면 안 된다</strong>고 한다(1장). 17.1.2 → 최신은 이 조건을 벗어나므로, 로컬 시험 성공만으로는 지원 범위 밖이다. 웨이브마다 8장 검증을 빠뜨리지 않는 것이 이 방식의 전제다.</div>
+    </section>
+
+    <section id="s1">
+      <h2>1. 버전 조합</h2>
+      <ul>
+        <li><span class="ok">확인</span> "source와 destination 버전이 다르면 source는 destination보다 마이너 버전 2개를 넘게 앞서지 않은(earlier) 버전이어야 한다." 두 인스턴스 모두 16.8 이상을 권장한다</li>
+        <li><span class="ok">확인</span> 옮겨지는 항목은 <strong>destination 버전</strong>이 정한다</li>
+        <li>로컬 시험: source CE 17.1.2 → target EE 19.5.4 direct transfer 성공, 대시보드 e2e 368건 통과 (<code>specs/04-test-report.md</code>)</li>
+      </ul>
+      <div class="options">
+        <div class="option">
+          <h4>A. target 최신 설치 (기본안)</h4>
+          <div class="sub">로컬 시험과 같은 조합</div>
+          <dl>
+            <dt>장점</dt><dd>이관 후 target 업그레이드 없음. 대시보드 시험 버전과 같음</dd>
+            <dt>제약</dt><dd>공식 지원 범위 밖. 실패 시 GitLab 지원 근거 없음</dd>
+            <dt>대응</dt><dd>웨이브마다 8장 검증, 실패 항목은 대시보드로 보정</dd>
+          </dl>
+        </div>
+        <div class="option">
+          <h4>B. target 17.3.x 설치 → 마지막 웨이브 후 업그레이드</h4>
+          <div class="sub">source를 건드리지 않고 지원 조건을 맞추는 방법</div>
+          <dl>
+            <dt>장점</dt><dd>공식 지원 조건 충족</dd>
+            <dt>제약</dt><dd>운영 중 target을 업그레이드 경로의 필수 정지 버전마다 올려야 함. 대시보드는 17.3에서 시험하지 않았음</dd>
+            <dt>추가</dt><dd>17.7 이전에는 placeholder 매핑이 기본 꺼짐 → 6.4 절차가 달라짐</dd>
+          </dl>
+        </div>
+      </div>
+      <p>이 문서는 A를 기준으로 쓴다. B를 고르면 3장의 설치 버전과 6.4만 바뀐다.</p>
+    </section>
+
+    <section id="s2">
+      <h2>2. 사전 확인 (source, 읽기 전용)</h2>
+      <p>명령과 수집 스크립트는 <a href="ASIS-확인항목-GitLab.md">ASIS-확인항목-GitLab.md</a>에 있다. 이 가이드에서 쓰는 값만 추린다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>항목</th><th>쓰는 곳</th></tr></thead>
+          <tbody>
+            <tr><td>정확한 버전·에디션 (<code>gitlab-rake gitlab:env:info</code>)</td><td>1장 버전 조합</td></tr>
+            <tr><td>LDAP 서버 ID, provider별 사용자 수</td><td>3.2 target LDAP 등록</td></tr>
+            <tr><td>그룹 트리·프로젝트 수·저장소 용량·LFS</td><td>5장 웨이브 나누기, 3.3 크기 제한</td></tr>
+            <tr><td>가장 큰 프로젝트의 저장소·MR 규모</td><td>3.3 다운로드·압축 해제 제한</td></tr>
+            <tr><td>웹훅 대상 호스트, 시스템 훅, push 미러</td><td>7장(기존 훅과 겹치지 않게), 9장 웹훅 재등록</td></tr>
+            <tr><td>배포 키·배포 토큰·CI 변수</td><td>6.5 수동 이관 목록</td></tr>
+            <tr><td>direct transfer 허용 여부, API 속도 제한</td><td>4.1</td></tr>
+            <tr><td><code>push_event_hooks_limit</code> 값 (기본 3)</td><td>7.5 한 번에 여러 ref를 push할 때</td></tr>
+          </tbody>
+        </table>
+      </div>
+<pre><code># push_event_hooks_limit 확인 (조회만)
+sudo gitlab-rails runner 'puts Gitlab::CurrentSettings.push_event_hooks_limit'</code></pre>
+    </section>
+
+    <section id="s3">
+      <h2>3. target 준비 (AWS)</h2>
+      <h3>3.1 설치</h3>
+      <ul>
+        <li>단일 AZ EC2 1대에 Omnibus 설치, 1K 레퍼런스 아키텍처 (논의정리 2.4). 저장소는 EBS gp3 + 스냅샷, LFS·업로드·아티팩트는 S3</li>
+        <li><code>external_url</code>은 컷오버 전까지 임시 도메인으로 둔다. 마지막 웨이브가 끝나면 기존 도메인으로 바꿀지 9.3에서 정한다</li>
+        <li>네트워크: target → source 443(direct transfer가 source API를 부름), target → AD 389/636, source → target 쪽 push-relay 포트(7장)</li>
+      </ul>
+      <h3>3.2 LDAP</h3>
+      <p>source와 <strong>같은 LDAP 서버 ID</strong>로 등록한다. 다르면 대시보드가 옮긴 연동이 로그인에 쓰이지 않는다.</p>
+<pre><code>sudo gitlab-ctl reconfigure
+sudo gitlab-rake gitlab:ldap:check</code></pre>
+      <h3>3.3 관리자 설정 (target)</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>설정 (Admin &gt; Settings)</th><th>값</th><th>근거</th></tr></thead>
+          <tbody>
+            <tr><td>General &gt; Import and export &gt; direct transfer 허용</td><td>켬</td><td><span class="ok">확인</span> Self-Managed 기본 꺼짐. 양쪽 모두 켜야 함</td></tr>
+            <tr><td>Maximum download file size (MiB)</td><td>가장 큰 relation 기준. 기본 5 GiB</td><td><span class="ok">확인</span> 넘으면 그룹 이관 실패</td></tr>
+            <tr><td>Maximum decompressed file size for archives from imports (MiB)</td><td>기본값 확인 후 필요 시 증가</td><td><span class="chk">미확인</span> 공식 문서에 10 GiB / 25 GiB 두 값이 있음 → 설치 후 화면 값 확인</td></tr>
+            <tr><td>Skip confirmation when administrators reassign placeholder users</td><td>켬</td><td><span class="ok">확인</span> 18.6 GA. <strong>사용자 가장(impersonation)이 켜져 있어야 함</strong></td></tr>
+            <tr><td>Allow contribution mapping to administrators</td><td>관리자 명의 기여가 있으면 켬</td><td><span class="ok">확인</span> 기본 꺼짐</td></tr>
+            <tr><td>기본 브랜치 보호</td><td>source와 같은 수준</td><td><span class="ok">확인</span> destination 기본값 때문에 브랜치가 보호로 바뀔 수 있음</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>Sidekiq은 import 권장 구성을 따른다 <span class="ok">확인</span>. 양쪽 <code>/tmp</code>에 여유 공간이 있어야 한다</li>
+        <li>target의 대시보드 토큰 사용자가 보호 브랜치에 push할 수 있는지 리허설에서 확인한다 <span class="chk">미확인</span> (로컬 시험은 통과)</li>
+      </ul>
+      <h3>3.4 싱크 대시보드 서버</h3>
+      <ul>
+        <li>target과 같은 VPC의 작은 EC2(또는 target EC2)에 <code>dashboard/</code>를 설치한다. 대시보드는 <code>127.0.0.1:3100</code>에만 열린다</li>
+        <li>설정 화면: source·target URL, 관리자 토큰(<code>api</code>+<code>sudo</code>), 그룹 매핑. 토큰은 <code>data/config.json</code> 또는 환경변수로만 둔다</li>
+        <li>옵션: <strong>강제 push 허용은 끈다</strong>(7장 훅이 분기된 브랜치를 덮어쓰지 않게)</li>
+      </ul>
+    </section>
+
+    <section id="s4">
+      <h2>4. source 설정 (패치 없음)</h2>
+      <p>버전·패키지·<code>gitlab.rb</code>는 바꾸지 않는다. 관리자 화면·API 설정만 바꾸며, 모두 되돌릴 수 있다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>시점</th><th>변경</th><th>되돌리기</th></tr></thead>
+          <tbody>
+            <tr><td>첫 웨이브 전</td><td><span class="tag-new">승인</span> Admin &gt; Settings &gt; General &gt; Import and export에서 direct transfer 허용</td><td>마지막 웨이브 후 끔</td></tr>
+            <tr><td>첫 웨이브 전</td><td><span class="tag-new">승인</span> 이관용 관리자 PAT 발급 (<code>api</code> 범위). 대시보드용은 <code>api</code>+<code>sudo</code></td><td>이관 종료 후 폐기</td></tr>
+            <tr><td>첫 웨이브 이관 완료 후</td><td><span class="tag-new">승인</span> 시스템 훅 1개 등록 (7.3)</td><td>마지막 웨이브 컷오버 후 삭제</td></tr>
+            <tr><td>웨이브 컷오버</td><td><span class="tag-new">승인</span> 해당 그룹 프로젝트 보관(archive) (9.1)</td><td>롤백 시 보관 해제</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><span class="ok">확인</span> source 그룹의 "프로젝트 생성 최소 역할"이 "No one"이면 프로젝트 포함 이관이 안 된다. 해당 그룹이 있으면 그 그룹만 설정을 바꾼다</li>
+        <li><span class="ok">확인</span> direct transfer는 source를 읽기만 한다(새 사본 생성). 다만 이관이 시작된 뒤 source에서 바꾼 내용은 옮겨지지 않을 수 있다 → 6.2 동안은 해당 그룹 작업을 멈추게 공지한다</li>
+      </ul>
+    </section>
+
+    <section id="s5">
+      <h2>5. 웨이브 구성</h2>
+      <ul>
+        <li>단위: <strong>최상위 그룹</strong>. 대시보드 그룹 매핑, placeholder 재할당(최상위 그룹 Owner), 7장 훅 필터가 모두 최상위 그룹 기준이다</li>
+        <li>약 30개 그룹을 웨이브 1~6으로 나눈다. 웨이브 1은 작고 활동이 적은 그룹, 마지막은 Jenkins job이 많이 걸린 그룹</li>
+        <li>같은 웨이브에는 서로 참조(서브모듈, 다른 그룹 프로젝트를 받는 Jenkins job, 그룹 공유)가 있는 그룹을 함께 넣는다</li>
+        <li>웨이브별 기록: 그룹 목록, 프로젝트 수·용량, 연결된 Jenkins job, 담당자, 이관일, 컷오버일, 롤백 판단 시한</li>
+      </ul>
+      <p>웨이브 상태: <strong>이관 전 → 이관 중(6.2) → 동기화 중(7장 훅 켬) → 전환 완료(9장) → (롤백)</strong></p>
+    </section>
+
+    <section id="s6">
+      <h2>6. 웨이브 이관</h2>
+      <h3>6.1 사용자 먼저</h3>
+      <ol>
+        <li>대시보드에 웨이브 그룹 매핑을 추가하고 <strong>사용자</strong> 비교 → 동기화 (LDAP provider·DN 포함)</li>
+        <li>LDAP 계정 1개로 target 로그인 확인. 연동 없는 로컬 계정은 비밀번호 재설정 안내</li>
+      </ol>
+      <h3>6.2 direct transfer 실행</h3>
+      <p>target에서 API로 실행한다(화면에서도 가능). 관리자는 API로 하면 source 그룹 Owner 역할 없이도 된다 <span class="ok">확인</span>.</p>
+<pre><code># 토큰은 환경변수로만 다룬다. 기록·메신저에 남기지 않는다
+# SRC_TOKEN: source 관리자 PAT(api) / TGT_TOKEN: target 관리자 PAT(api)
+TGT=https://&lt;target&gt;
+curl -sS -X POST "$TGT/api/v4/bulk_imports" \
+  -H "PRIVATE-TOKEN: $TGT_TOKEN" -H "Content-Type: application/json" \
+  -d @- &lt;&lt;EOF
+{
+  "configuration": { "url": "https://&lt;source&gt;", "access_token": "$SRC_TOKEN" },
+  "entities": [
+    { "source_type": "group_entity", "source_full_path": "&lt;group&gt;",
+      "destination_slug": "&lt;group&gt;", "destination_namespace": "",
+      "migrate_projects": true, "migrate_memberships": true }
+  ]
+}
+EOF</code></pre>
+      <ul>
+        <li>웨이브의 그룹을 <code>entities</code> 배열에 함께 넣는다. 새 이관 요청은 사용자당 분당 6회 제한 <span class="ok">확인</span></li>
+        <li><code>destination_namespace: ""</code>는 target에 최상위 그룹으로 만든다(Self-Managed) <span class="ok">확인</span></li>
+        <li>같은 경로로 다시 이관할 때의 동작은 문서에 없다 <span class="chk">미확인</span> → 재시도는 9장 롤백처럼 target 그룹을 지운 뒤 하거나, 실패 항목만 대시보드로 보정한다</li>
+      </ul>
+      <h3>6.3 상태와 실패 확인</h3>
+<pre><code>curl -sS -H "PRIVATE-TOKEN: $TGT_TOKEN" "$TGT/api/v4/bulk_imports/&lt;id&gt;/entities"
+curl -sS -H "PRIVATE-TOKEN: $TGT_TOKEN" "$TGT/api/v4/bulk_imports/&lt;id&gt;/entities/&lt;entity_id&gt;/failures"</code></pre>
+      <ul>
+        <li>모든 entity가 <code>finished</code>이고 failures가 비어야 다음 단계로 간다</li>
+        <li>실패가 relation 단위(예: 특정 MR)면 대시보드 비교로 빠진 항목을 채운다. 저장소 자체가 실패하면 그 프로젝트를 다시 이관한다</li>
+      </ul>
+      <h3>6.4 placeholder 재할당</h3>
+      <ol>
+        <li><span class="ok">확인</span> 최신 버전은 기여·멤버십을 먼저 placeholder 사용자에 연결한다(18.4 GA)</li>
+        <li>target 최상위 그룹 &gt; Manage &gt; Members &gt; Placeholders &gt; <strong>Reassign with CSV</strong>: 템플릿을 받아 GitLab username을 채워 올린다 (6.1에서 username이 같게 만들어져 있음)</li>
+        <li>3.3의 "Skip confirmation…"이 켜져 있으면 사용자 수락 없이 바로 재할당된다. 꺼져 있으면 각 사용자가 "Approve reassignment"를 눌러야 한다</li>
+        <li><span class="ok">확인</span> 재할당은 되돌릴 수 없다. 같은 최상위 그룹으로 다시 이관하면 한 번 수락된 매핑은 자동으로 적용된다</li>
+      </ol>
+      <h3>6.5 direct transfer가 옮기지 않는 것</h3>
+      <ul class="check">
+        <li>CI/CD 변수 → 대시보드 "CI/CD 변수"</li>
+        <li>프로젝트·그룹 웹훅 → 9.2에서 새 Jenkins 주소로 재등록</li>
+        <li>배포 키·배포 토큰·PAT → target에서 재발급 후 사용처(Jenkins 자격증명) 교체</li>
+        <li>push 미러, 패키지, 컨테이너 이미지, 환경, MR 승인 규칙, 연결된 이슈 → 해당 데이터가 있으면 별도 처리</li>
+        <li>서버 훅(<code>custom_hooks</code>) → 파일로 직접 복사</li>
+      </ul>
+    </section>
+
+    <section id="s7">
+      <h2>7. push 이벤트 훅 (웨이브 그룹만)</h2>
+      <div class="added"><strong>목적.</strong> 웨이브가 이관된 뒤 컷오버 전까지, 그 그룹 프로젝트에 source에서 commit/push가 생기면 target에 같은 브랜치·태그를 몇 초 안에 반영한다.</div>
+      <h3>7.1 구조</h3>
+<pre><code>[source GitLab 17.1.2]  개발자 push
+        │  시스템 훅 (push / tag push / repository update, X-Gitlab-Token)
+        ▼  VPN·사설 경로
+[대시보드 EC2] push-relay :3200    dashboard/scripts/push-relay.mjs
+        │  ① WAVE_GROUPS 에 든 그룹인지 확인 → 아니면 버림
+        │  ② 대시보드 그룹 매핑에서 매핑 번호 찾기
+        │  ③ 3초 동안 모은 브랜치·태그 키로 요청
+        ▼  127.0.0.1
+[싱크 대시보드] POST /api/sync  kind=repos, source → target, keys=[바뀐 ref]
+        │  git ls-remote 로 비교 → 빨리감기·신규만 push (분기는 건너뜀)
+        ▼
+[target GitLab]</code></pre>
+      <ul>
+        <li>git push는 대시보드가 한다 → 분기·태그 이동 판정, 동시 실행 직렬화, 이력 기록이 화면에서 보는 것과 같다</li>
+        <li>훅은 source에 <strong>하나만</strong> 등록한다. 웨이브 추가·제외는 push-relay의 <code>WAVE_GROUPS</code>만 바꾼다 → source 설정을 웨이브마다 바꾸지 않는다</li>
+      </ul>
+
+      <h3>7.2 push-relay 설치 (대시보드 EC2)</h3>
+      <ol>
+        <li>환경 파일 <code>/etc/gitlab-dx/relay.env</code> (root 소유, 권한 600). <code>RELAY_TOKEN</code>은 시스템 훅의 Secret token과 같은 값이다
+<pre><code>sudo install -d -m 700 /etc/gitlab-dx
+sudo install -m 600 /dev/null /etc/gitlab-dx/relay.env
+{ echo "RELAY_TOKEN=$(openssl rand -hex 32)"
+  echo "WAVE_GROUPS=&lt;wave1-group-a&gt;,&lt;wave1-group-b&gt;"
+  echo "RELAY_PORT=3200"
+  echo "DASHBOARD_URL=http://127.0.0.1:3100"; } | sudo tee /etc/gitlab-dx/relay.env &gt;/dev/null</code></pre></li>
+        <li>systemd 단위 (<code>/etc/systemd/system/gitlab-dx-relay.service</code>)
+<pre><code>[Unit]
+Description=gitlab-dx push relay
+After=network-online.target
+
+[Service]
+User=gitlabdx
+WorkingDirectory=/opt/gitlab-dx/dashboard
+EnvironmentFile=/etc/gitlab-dx/relay.env
+ExecStart=/usr/bin/node scripts/push-relay.mjs
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+<pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now gitlab-dx-relay
+journalctl -u gitlab-dx-relay -f</code></pre></li>
+        <li>보안 그룹: 3200 인바운드는 <strong>source GitLab 서버 IP만</strong> 허용. 대시보드 3100은 열지 않는다</li>
+        <li>대시보드에서 <strong>동기화 스위치를 켠다</strong>. 꺼져 있으면 대시보드가 쓰기를 거부하고 relay 로그에 400이 남는다</li>
+      </ol>
+      <div class="note"><strong>Secret token은 평문 헤더로 간다.</strong> <span class="ok">확인</span> 사설 경로(VPN)만 쓰고, 가능하면 relay 앞에 TLS(nginx·내부 ALB)를 두고 훅의 SSL 검증을 켠다. source 17.1.2는 서명 토큰(19.0+)을 지원하지 않는다.</div>
+
+      <h3>7.3 source 시스템 훅 등록 <span class="tag-new">승인</span></h3>
+      <p>첫 웨이브의 6장이 끝난 뒤 한 번만 등록한다. 화면: Admin &gt; System hooks. API로 하면 다음과 같다.</p>
+<pre><code># SRC_TOKEN: source 관리자 PAT, RELAY_TOKEN: 7.2 relay.env 의 값. 둘 다 환경변수로만
+SRC=https://&lt;source&gt;
+curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
+  --data-urlencode "url=https://&lt;relay-host&gt;:3200/hook" \
+  --data-urlencode "token=$RELAY_TOKEN" \
+  -d push_events=true -d tag_push_events=true -d repository_update_events=true \
+  -d merge_requests_events=false -d enable_ssl_verification=true</code></pre>
+      <ul>
+        <li><span class="ok">확인</span> 시스템 훅은 Free 티어이며 인스턴스의 모든 프로젝트 push에 대해 호출된다. 헤더는 <code>X-Gitlab-Token</code>, <code>X-Gitlab-Event: System Hook</code></li>
+        <li><span class="ok">확인</span> 시스템 훅은 기본적으로 사설 네트워크 주소로도 보낼 수 있다 ("Allow requests to the local network from system hooks")</li>
+        <li>등록 직후 화면의 <strong>Test → Push events</strong>로 보내고 relay 로그에 "수신"이 찍히는지 본다. 웨이브 밖 프로젝트로 시험하면 로그 없이 버려진다</li>
+        <li><span class="chk">미확인</span> 위 파라미터는 최신 API 문서 기준이다. 17.1.2에서 같은 이름으로 받는지는 로컬 17.1.2로 먼저 확인한다</li>
+      </ul>
+
+      <h3>7.4 웨이브 켜기·끄기</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>시점</th><th>할 일</th></tr></thead>
+          <tbody>
+            <tr><td>6.3 완료 후</td><td>대시보드 repos <strong>전체 비교 → 동기화</strong>로 이관 중 생긴 차이를 먼저 맞춘다 → <code>WAVE_GROUPS</code>에 그룹 추가 → <code>systemctl restart gitlab-dx-relay</code></td></tr>
+            <tr><td>동기화 중</td><td>대시보드 주기 동기화(예: 10분)도 켠다. 훅이 놓친 push와 이슈·MR 변경을 맞춘다</td></tr>
+            <tr><td>9장 컷오버</td><td>최종 동기화 후 <code>WAVE_GROUPS</code>에서 그룹 제거 → 재시작</td></tr>
+            <tr><td>마지막 웨이브 후</td><td>source 시스템 훅 삭제, relay 중지·비활성화, <code>relay.env</code> 삭제</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note"><strong>6.2가 끝나기 전에 그룹을 넣지 않는다.</strong> target에 아직 없는 프로젝트로 push가 오면 relay가 대시보드에 "프로젝트 생성"까지 요청하므로, 이관 중인 프로젝트와 같은 경로에 빈 프로젝트가 먼저 생길 수 있다.</div>
+
+      <h3>7.5 반영 범위와 한계</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>source에서 일어난 일</th><th>target 반영</th></tr></thead>
+          <tbody>
+            <tr><td>브랜치에 새 커밋 (빨리감기)</td><td>바로 반영</td></tr>
+            <tr><td>새 브랜치·새 태그</td><td>바로 반영</td></tr>
+            <tr><td>웨이브 그룹에 새 프로젝트를 만들고 push</td><td>target에 빈 프로젝트 생성 후 전체 ref push (이슈·MR은 대시보드 주기 동기화)</td></tr>
+            <tr><td>강제 push, 태그 이동</td><td>반영하지 않음. 대시보드에 "분기됨"으로 남고, 확인 후 강제 push 허용을 켠 수동 실행으로 맞춘다</td></tr>
+            <tr><td>target에서도 같은 브랜치에 push가 있었음</td><td>분기 → 반영하지 않음 (위와 같음)</td></tr>
+            <tr><td>브랜치·태그 삭제</td><td>반영하지 않음 (relay 로그에 "삭제는 전파하지 않음"). 필요하면 target에서 직접 삭제</td></tr>
+            <tr><td>한 번에 4개 이상 ref push</td><td><span class="ok">확인</span> <code>push_event_hooks_limit</code>(기본 3)을 넘으면 push 훅이 오지 않는다. <code>repository_update</code>로 오는지는 <span class="chk">미확인</span> → 주기 동기화가 맞춘다</td></tr>
+            <tr><td>relay·대시보드가 내려가 있던 동안의 push</td><td>훅은 재시도되지 않는다 <span class="ok">확인</span> → 주기 동기화가 맞춘다</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>대시보드는 한 번에 하나만 실행한다. 전체 동기화가 도는 동안 온 훅은 그 뒤에 처리된다</li>
+        <li>한 번의 요청은 그 매핑의 모든 프로젝트를 <code>git ls-remote</code>로 비교한 뒤 요청한 키만 쓴다. 그룹당 프로젝트 수(평균 약 6개)에서는 수 초 수준 <span class="chk">미확인</span> (리허설에서 측정)</li>
+      </ul>
+
+      <h3>7.6 훅 검증</h3>
+      <ul class="check">
+        <li>웨이브 그룹 프로젝트에 시험 브랜치 push → relay 로그 "수신"·"동기화 … 성공 1" → target에 같은 커밋</li>
+        <li>시험 태그 push → target에 같은 태그</li>
+        <li>웨이브 밖 그룹 push → relay 로그 없음, target 변화 없음</li>
+        <li>target에서 같은 브랜치에 커밋 후 source push → 반영 안 됨, 대시보드에 "분기됨"</li>
+        <li>잘못된 토큰으로 호출 → 401</li>
+        <li>대시보드 동기화 스위치 끔 → relay 로그에 400, target 변화 없음</li>
+        <li>대시보드 이력 화면에 해당 실행이 남는다</li>
+      </ul>
+      <p>relay 단독 동작(토큰 검사, 웨이브 필터, 키 변환, 매핑 선택, 삭제 제외, 묶음 전송)은 가짜 대시보드로 시험함 <span class="ok">확인</span>. 실제 source·target 연동은 리허설에서 위 목록으로 확인한다.</p>
+    </section>
+
+    <section id="s8">
+      <h2>8. 검증 (웨이브마다)</h2>
+      <ul class="check">
+        <li>6.3 entity 전부 <code>finished</code>, failures 0</li>
+        <li>대시보드 전 종류 비교: 사용자 → 그룹 → 소스 → 멤버 → 라벨 → 마일스톤 → 이슈 → MR → CI/CD 변수에서 "차이"가 설명되는 것만 남음</li>
+        <li>프로젝트 수, 브랜치·태그 수, LFS 객체가 source와 같음</li>
+        <li>위키·릴리스·스니펫이 있는 프로젝트 표본 확인 (대시보드 동기화 대상 아님)</li>
+        <li>placeholder "Awaiting reassignment" 0건</li>
+        <li>LDAP 사용자 로그인, clone·push (HTTPS·SSH)</li>
+        <li>보호 브랜치·기본 브랜치가 source와 같음 (3.3 기본 브랜치 보호 영향)</li>
+        <li>7.6 훅 검증</li>
+      </ul>
+    </section>
+
+    <section id="s9">
+      <h2>9. 웨이브 컷오버</h2>
+      <h3>9.1 순서</h3>
+      <ol>
+        <li>공지한 시각에 source의 해당 그룹 프로젝트를 <strong>보관(archive)</strong> 한다 <span class="tag-new">승인</span>. 보관된 프로젝트는 읽기 전용이 된다</li>
+        <li>대시보드 전 종류 최종 비교 → 동기화. "분기됨"·충돌 항목은 담당자 확인 후 처리</li>
+        <li><code>WAVE_GROUPS</code>에서 그룹 제거 → relay 재시작</li>
+        <li>사용자 안내: <code>git remote set-url origin https://&lt;target&gt;/&lt;path&gt;.git</code> (SSH도 같음)</li>
+      </ol>
+      <h3>9.2 연동 전환</h3>
+      <ul>
+        <li>Jenkins job의 저장소 URL·자격증명을 target으로 바꾼다 (Jenkins 가이드 10장)</li>
+        <li>target 프로젝트에 Jenkins 웹훅을 새 Jenkins 주소로 등록한다. source 쪽 웹훅은 보관으로 더 호출되지 않는다</li>
+        <li>배포 토큰·키를 쓰던 곳을 재발급 값으로 바꾼다</li>
+      </ul>
+      <h3>9.3 마지막 웨이브 뒤</h3>
+      <ul>
+        <li>source 시스템 훅 삭제, direct transfer 허용 끔, 이관용 PAT 폐기</li>
+        <li>기존 도메인을 target으로 옮길지 결정. 옮기면 SSH 호스트 키 경고를 피하려면 source 키를 target에 복사한다 (ASIS 확인항목 1.4)</li>
+      </ul>
+    </section>
+
+    <section id="s10">
+      <h2>10. 롤백 (웨이브 단위)</h2>
+      <ul>
+        <li><strong>컷오버 전</strong>: source는 그대로 운영 중이다. <code>WAVE_GROUPS</code>에서 그룹을 빼고 target 그룹을 지우면 끝난다</li>
+        <li><strong>컷오버 후</strong>: 대시보드 방향을 target → source로 바꿔 수동 동기화(소스·이슈·MR) → source 보관 해제 → 사용자 remote·Jenkins URL·웹훅을 되돌린다</li>
+        <li>역방향은 자동 실행되지 않는다(대시보드 규칙). 롤백 판단 시한을 웨이브마다 정한다. 늦을수록 target에만 쌓인 변경이 늘어난다</li>
+        <li>역방향으로 옮길 수 없는 것: placeholder 재할당 이력, target에서 새로 만든 웹훅·토큰, target에서만 쓴 기능(17.1.2에 없는 기능)의 데이터</li>
+      </ul>
+    </section>
+
+    <section id="s11">
+      <h2>11. 작업 전 확인 필요</h2>
+      <ul class="check">
+        <li>버전 조합 A/B 결정 (1장). A면 지원 범위 밖이라는 점을 고객과 합의</li>
+        <li>source 실제 버전·에디션, LDAP 서버 ID (추정값 17.1.2 CE 확정)</li>
+        <li>source → 대시보드 EC2 3200 경로(VPN), target → source 443 경로</li>
+        <li>source 관리자 설정 변경 승인: direct transfer 허용, 시스템 훅, 컷오버 보관</li>
+        <li>17.1.2에서 시스템 훅 API 파라미터·<code>repository_update</code> 페이로드 형식 (로컬 17.1.2로 확인)</li>
+        <li>가장 큰 프로젝트가 다운로드·압축 해제 제한 안에 드는지</li>
+        <li>target 대시보드 토큰 사용자가 보호 브랜치에 push 가능한지</li>
+        <li>같은 경로로 direct transfer를 다시 실행할 때의 동작</li>
+        <li>LFS·패키지·컨테이너 이미지 존재 여부와 별도 이관 계획</li>
+      </ul>
+    </section>
+
+    <section id="refs">
+      <h2>참고 문서</h2>
+      <ul class="refs">
+        <li><a href="https://docs.gitlab.com/user/group/import/">Migrate groups and projects by using direct transfer</a> · <a href="https://docs.gitlab.com/user/group/import/direct_transfer_migrations/">Direct transfer migrations</a> · <a href="https://docs.gitlab.com/user/group/import/migrated_items/">Migrated items</a></li>
+        <li><a href="https://docs.gitlab.com/api/bulk_imports/">Group and project migration by direct transfer API</a></li>
+        <li><a href="https://docs.gitlab.com/user/import/mapping/reassignment/">Reassign contributions and memberships</a> · <a href="https://docs.gitlab.com/administration/settings/import_and_export_settings/">Import and export settings</a> · <a href="https://docs.gitlab.com/administration/instance_limits/#direct-transfer-migration">Instance limits: direct transfer</a></li>
+        <li><a href="https://docs.gitlab.com/administration/system_hooks/">System hooks</a> · <a href="https://docs.gitlab.com/api/system_hooks/">System hooks API</a> · <a href="https://docs.gitlab.com/user/project/integrations/webhook_events/">Webhook events</a> · <a href="https://docs.gitlab.com/user/project/integrations/webhooks/">Webhooks</a></li>
+        <li><a href="https://docs.gitlab.com/security/webhooks/">Filtering outbound requests</a> · <a href="https://docs.gitlab.com/user/project/repository/mirror/push/">Push mirroring</a></li>
+        <li>내부: <a href="ASIS-확인항목-GitLab.md">ASIS-확인항목-GitLab.md</a> · <a href="CICD-AWS-이관-논의정리.md">CICD-AWS-이관-논의정리.md</a> · <a href="Jenkins-마이그레이션-작업가이드.html">Jenkins 가이드</a> · <a href="../dashboard/README.md">대시보드 README</a></li>
+      </ul>
+    </section>
+  </main>
+</div>
