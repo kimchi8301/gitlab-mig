@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft, ArrowRight, GitBranch, History, LayoutDashboard, ListChecks, Loader2, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, GitBranch, History, KeyRound, LayoutDashboard, ListChecks, Loader2, Settings } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAppState } from "@/components/app-state";
@@ -19,6 +19,7 @@ const NAV = [
   { href: "/", label: "개요", icon: LayoutDashboard },
   { href: "/repos", label: "소스 싱크", icon: GitBranch },
   { href: "/metadata", label: "메타데이터", icon: ListChecks },
+  { href: "/tokens", label: "토큰 현황", icon: KeyRound },
   { href: "/history", label: "이력", icon: History },
   { href: "/settings", label: "설정", icon: Settings },
 ];

@@ -98,6 +98,40 @@ export type HistoryEntry = {
   results: SyncResult[];
 };
 
+/** 토큰 현황(읽기 전용). 토큰 값 자체는 API가 돌려주지 않아 포함하지 않는다. */
+export type TokenOwner = { id: number; username: string; name: string; state: string; bot: boolean };
+
+export type PatRow = {
+  id: number;
+  name: string;
+  scopes: string[];
+  active: boolean;
+  revoked: boolean;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string | null;
+  user_id: number;
+};
+
+export type DeployTokenRow = {
+  id: number;
+  name: string;
+  username: string;
+  scopes: string[];
+  expires_at: string | null;
+  revoked: boolean;
+  expired: boolean;
+};
+
+export type TokenReport = {
+  side: Side;
+  url: string;
+  generatedAt: string;
+  personal: PatRow[];
+  deploy: DeployTokenRow[];
+  owners: Record<number, TokenOwner>;
+};
+
 export type ConnectionTest = {
   side: Side;
   url: string;
