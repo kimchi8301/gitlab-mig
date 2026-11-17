@@ -1,8 +1,0 @@
-00-preflight	OK	11s
-01-install	OK	8s
-02-db	OK	2s
-03-start-init	OK	47s
-04-config	OK	5s
-05-copy	OK	13s
-06-verify	OK	6s
-02-db	OK	2s
