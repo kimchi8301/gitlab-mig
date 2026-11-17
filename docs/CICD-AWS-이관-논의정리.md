@@ -10,12 +10,13 @@
 | 영역 | 결정·권장안 |
 |---|---|
 | GitLab 버전 차이 | 17 → 최신 Direct Transfer 테스트 성공. 문서상 버전 차이 제약은 이번 테스트에서 문제 없었음 |
-| GitLab 롤백 대비 동기화 | 기성 툴 대신 **커스텀 싱크 대시보드 개발** (웨이브 1~6, 그룹 대 그룹) |
-| CI/CD 도구 배치 | **GitLab·Jenkins·Nexus 모두 단일 AZ(가용영역)의 EC2에 설치** (결정) |
+| GitLab 롤백 대비 동기화 | 기성 툴 대신 **커스텀 싱크 대시보드 개발** (웨이브 1~9, 그룹 대 그룹) |
+| GitLab 오픈 방식·도메인 | 권장: **일괄(빅뱅) 오픈 + 기존 도메인 재사용** → Jenkins 잡 수정 최소화. 11/20 고객 합의 필요 (작업절차계획서 3장) |
+| CI/CD 도구 배치 | **GitLab·Jenkins·Nexus 모두 단일 AZ(가용영역)의 EC2에 설치** (결정). GitLab·Nexus 1대, Jenkins는 환경별 3대(dev·stg·prod) |
 | GitLab AWS 구성 | **단일 노드(1K 레퍼런스 아키텍처) + S3 + 스냅샷**. HA(고가용성)·3K 구성은 하지 않음 |
 | AD 연동 | LDAP(디렉터리 인증 프로토콜)로 연동 가능. 그룹 동기화는 유료 기능 |
 | Jenkins 부하·디스크 풀 | **빌드와 실행 분리** + 산출물 Nexus 보관이 핵심 |
-| 배포 방식 | 서비스당 EC2 2대(Multi-AZ) + **인플레이스 롤링**, CodeDeploy 위임 |
+| 배포 방식 | 서비스당 EC2 2대(Multi-AZ) + **블루그린**, **Jenkins 배포 잡 하나로 일원화** (green EC2 생성 → SSM 배포 → 헬스체크 → 전환 → blue 삭제). CodeDeploy 미사용 |
 | 롤백 | Nexus 버전별 산출물 재배포. 초기엔 AMI(서버 이미지) 백업 병행 |
 | Nexus | 버전·DB 확인 후 경로 확정 → 별도 문서 `Nexus-마이그레이션-작업가이드.md` |
 
@@ -38,7 +39,7 @@
   - 동기화 방향 선택: 단방향 / 양방향
   - MR·이슈: 차이점 표시 → 선택 시 API로 전송
   - 사용자: 변경된 사용자만 표시
-  - 단위: 웨이브 1~6, 그룹 대 그룹 (신규 그룹 영향 적음)
+  - 단위: 웨이브 1~9, 그룹 대 그룹 (신규 그룹 영향 적음)
 - 설계 시 미리 정할 사항
   - 양방향 충돌 규칙: 자동 덮어쓰기 금지, 충돌 상태로 표시
   - 사용자 매핑 키: 인스턴스 간 ID가 다르므로 이메일 또는 username 사용
@@ -67,7 +68,7 @@
 
 ### 3.1 현황
 - 구조: 마스터 + 각 서비스 서버에 에이전트 설치
-- 배포: 월·수·금 점심 수동 배포 → 에이전트가 GitLab에서 소스 받아 빌드·배포
+- 배포: 월·수·금 점심 수동 배포, 서버 한 대씩 수동 롤링 → 에이전트가 GitLab에서 소스 받아 빌드·배포
 - 증상: 배포 시 서비스 다운, 디스크 풀, 부하
 - 고객 요구: Jenkins 유지 + EC2 배포 (리호스트)
 
@@ -92,20 +93,28 @@
 - 오토스케일링 시 기동 지연 대응: 골든 AMI 또는 런치 템플릿 + 산출물 다운로드, 웜 풀(Warm Pool), 점심 예약 스케일링
 
 ### 3.5 배포 전략
-- Jenkins 자체에는 롤링·블루그린 기능이 없음 → 파이프라인 스크립트 또는 **AWS CodeDeploy에 위임**
-- **권장: 인플레이스 롤링(In-place rolling)**
-  - 전제: 서비스당 EC2 **상시 2대 이상** (기존부터 운영 중인 2대)
-  - 순서: A를 ALB(로드밸런서)에서 제외(드레이닝) → 산출물 교체·기동 → 헬스체크 → 복귀 → B 동일 반복
-  - 추가 서버 비용 없음
-  - 주의: 배포 중 신·구 버전 혼재 → DB 스키마·API 하위 호환 필요. 1대 제외 중 나머지가 피크 감당 가능해야 함
-- 대안
-  - 블루그린: 신규 EC2 기동 후 대상 그룹 전환, 이상 없으면 기존 제거. 롤백이 즉시지만 비용 증가
-  - 단일 서버 내 블루그린: 포트 2개(예: 8080/8081) 교대 사용. 메모리 여유 필요
-- ⚠️ CodeDeploy 블루그린의 오토스케일링 그룹 필요 여부 등 세부 조건은 설계 시 확인
+- Jenkins 자체에는 롤링·블루그린 기능이 없음 → **Jenkins 배포 잡(별도 잡) 하나가 스크립트로 수행**. CodeDeploy는 미사용
+- **결정: 블루그린(Blue/Green)**
+  - 순서: green EC2 생성(런치 템플릿, 비동기) → Nexus 산출물 배포(SSM) → green 헬스체크(ALB 대상 상태) → 운영 트래픽 green 전환 → 관찰 후 blue 삭제
+  - 장점: 신·구 버전 혼재 없음, blue 삭제 전까지 즉시 롤백
+  - 비용: 배포 중에만 EC2가 2배. OZ·JEUS 라이선스가 동시 기동을 허용해야 함
+- 대안 (라이선스상 green 동시 기동이 불가할 때): 인플레이스 롤링
+  - 순서: A를 ALB에서 제외(드레이닝) → 산출물 교체·기동 → 헬스체크 → 복귀 → B 동일 반복
+  - 주의: 배포 중 신·구 버전 혼재 → DB 스키마·API 하위 호환 필요
+
+### 3.5.1 배포 잡 구성 (SSM)
+- 잡 분리: 빌드 잡(빌드 → Nexus 업로드) 완료 후 배포 잡 호출. 배포 잡 파라미터: 서비스명, 환경, 배포 버전
+- SSH 미사용 → 키 배포·22번 포트 개방 불필요, 실행 이력은 SSM에 남음
+- 서비스 EC2: SSM Agent 설치(골든 AMI 포함), 인스턴스 프로파일에 `AmazonSSMManagedInstanceCore` ✅
+- Jenkins prod 역할: `ec2:RunInstances`·`iam:PassRole`(green 프로파일 한정)·`ec2:CreateTags`·`ec2:Describe*`, `ssm:SendCommand`·`ssm:GetCommandInvocation`, `elasticloadbalancing:RegisterTargets`·`DeregisterTargets`·`ModifyListener`·`DescribeTargetHealth`, 태그 조건부 `ec2:TerminateInstances`
+- Private 서브넷 VPC 엔드포인트: `ssm`, `ssmmessages`, `ec2messages`, `s3`(게이트웨이) ✅. NAT가 없으면 `ec2`·`elasticloadbalancing`·`sts` 추가 (⚠️ 미확인)
+- 명령 출력: 콘솔 표시 대신 S3(`--output-s3-bucket-name`) 또는 CloudWatch Logs로 저장 ✅
+- 환경별 컨트롤러로 자격증명 분리: dev·stg 컨트롤러에는 prod 역할·자격증명을 두지 않음
 
 ### 3.6 롤백
-- Nexus에 버전별 산출물 보관 + "배포 버전" 파라미터 잡으로 이전 버전 재배포 (재빌드 불필요)
-- CodeDeploy: 실패·CloudWatch 알람 시 자동 롤백 설정 가능
+- blue 삭제 전: 대상 그룹을 blue로 되돌림 (즉시)
+- blue 삭제 후: Nexus에 버전별 산출물 보관 + 같은 배포 잡에 "배포 버전" 파라미터로 이전 버전 재배포 (재빌드 불필요)
+- 헬스체크 실패 시 잡이 전환 전에 중단하고 green을 삭제 → 운영 영향 없음
 - AMI 백업
   - 초기 전환 기간: 교체 전 AMI 생성, 최근 3개만 수명 주기 정책으로 보관
   - 서버 설정이 코드화되면 AMI 제외, 산출물 버전만으로 롤백
@@ -161,7 +170,9 @@ AS-IS 서버에서 확인할 항목과 결과별 방안: [GitLab](ASIS-확인항
 - [ ] Nexus 현재 버전, DB 종류(OrientDB/H2/PostgreSQL), 에디션(CE/Pro)
 - [ ] GitLab 라이선스 티어 및 LDAP 그룹 동기화 포함 여부
 - [x] GitLab HA 필요 여부 → 단일 AZ 단일 노드로 결정 (Jenkins·Nexus도 단일 AZ EC2)
-- [ ] 서비스별 EC2 2대 운영 가능 여부 (라이선스 협상 결과 연동)
+- [ ] GitLab 오픈 방식(빅뱅/웨이브별)·도메인(재사용/신규) 결정 (11/20)
+- [ ] 웨이브1 대상(약 17개, 독립 DB 우선)·DBA 전환 일정 협의
+- [ ] 서비스별 EC2 2대 운영·블루그린 동시 기동 가능 여부 (라이선스 협상 결과 연동)
 - [ ] OZ·JEUS 벤더 클라우드 라이선스 조건
 - [ ] 싱크 대시보드 화면 구성·API 흐름 설계 (추후 요청 예정)
 
@@ -170,3 +181,7 @@ AS-IS 서버에서 확인할 항목과 결과별 방안: [GitLab](ASIS-확인항
 ## 참고 (공식 문서)
 - [GitLab Reference architecture: up to 20 RPS or 1,000 users](https://docs.gitlab.com/administration/reference_architectures/1k_users/)
 - [GitLab Reference architectures](https://docs.gitlab.com/administration/reference_architectures/)
+- [Systems Manager VPC 엔드포인트](https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-create-vpc.html)
+- [Systems Manager 인스턴스 권한](https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-instance-permissions.html)
+- [SendCommand API](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_SendCommand.html)
+- [EC2 iam:PassRole](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/permission-to-pass-iam-roles.html)

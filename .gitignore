@@ -2,3 +2,10 @@
 .env
 .src_token
 .tgt_token
+
+# 마이그레이션 로컬 검증 산출물(키·비밀값·바이너리·로그)
+docs/migration-scripts/**/local-test/work/
+docs/migration-scripts/**/local-test/cache/
+docs/migration-scripts/**/local-test/.secrets.env
+docs/migration-scripts/**/local-test/*.log
+docs/migration-scripts/**/local-test/*.out

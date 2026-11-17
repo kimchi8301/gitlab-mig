@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CI/CD AWS 이관 작업절차 계획서</title>
+<style>
+:root{
+  --bg:#f7f8fa; --card:#ffffff; --text:#1f2328; --muted:#5b6470; --line:#dde1e6;
+  --accent:#2f6feb; --accent-soft:#e8f0fe; --warn:#b54708; --warn-soft:#fff4e5;
+  --ok:#1a7f37; --bar:#2f6feb; --bar2:#8250df; --bar3:#1a7f37;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0d1117; --card:#161b22; --text:#e6edf3; --muted:#9198a1; --line:#30363d;
+    --accent:#58a6ff; --accent-soft:#1c2b44; --warn:#f0a35e; --warn-soft:#3a2613;
+    --ok:#3fb950; --bar:#58a6ff; --bar2:#a371f7; --bar3:#3fb950;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0d1117; --card:#161b22; --text:#e6edf3; --muted:#9198a1; --line:#30363d;
+  --accent:#58a6ff; --accent-soft:#1c2b44; --warn:#f0a35e; --warn-soft:#3a2613;
+  --ok:#3fb950; --bar:#58a6ff; --bar2:#a371f7; --bar3:#3fb950;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 "Pretendard","Malgun Gothic",system-ui,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:26px;margin:0 0 4px}
+h2{font-size:19px;margin:36px 0 12px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+h3{font-size:16px;margin:20px 0 8px}
+.sub{color:var(--muted);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi b{display:block;font-size:20px;color:var(--accent)}
+.kpi span{color:var(--muted);font-size:13px}
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card);font-size:14px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--accent-soft);white-space:nowrap}
+td.c{text-align:center;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--accent-soft);color:var(--accent);margin-right:4px}
+.warn{background:var(--warn-soft);border-left:4px solid var(--warn);padding:10px 14px;border-radius:6px;margin:12px 0}
+ol,ul{margin:6px 0;padding-left:22px}
+li{margin:2px 0}
+.gantt{display:grid;grid-template-columns:170px repeat(9,1fr);font-size:12px;min-width:740px}
+.gantt div{border-bottom:1px solid var(--line);padding:5px 4px;min-height:28px}
+.gantt .h{font-weight:600;color:var(--muted);text-align:center}
+.gantt .n{font-weight:600}
+.b{border-radius:4px;background:var(--bar);margin:3px 1px}
+.b2{background:var(--bar2)} .b3{background:var(--bar3)}
+.fz{background:repeating-linear-gradient(45deg,transparent 0 4px,var(--line) 4px 8px)}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}
+.flow span{background:var(--accent-soft);border:1px solid var(--line);border-radius:6px;padding:4px 10px}
+.flow i{color:var(--muted);font-style:normal}
+.small{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>CI/CD AWS 이관 작업절차 계획서</h1>
+<p class="sub">온프레미스 GitLab · Jenkins · Nexus → AWS | 기간 2026-11-16 ~ 2027-01-15 (9주) | 범위: 도구 이관 + 웨이브1 | 작성 2026-11-17</p>
+
+<div class="grid">
+  <div class="card kpi"><b>11/20</b><span>오픈 방식·도메인 결정 · 자원 요청</span></div>
+  <div class="card kpi"><b>12/02</b><span>AWS 자원 생성 완료 (Cloud Atch)</span></div>
+  <div class="card kpi"><b>12/15 · 12/17</b><span>GitLab 오픈 · Nexus 운영 전환</span></div>
+  <div class="card kpi"><b>1/15</b><span>웨이브1(약 17개) 전환 · 완료 보고</span></div>
+</div>
+
+<h2>1. 범위와 원칙</h2>
+<div class="card">
+<ul>
+  <li><b>범위</b>: AWS 자원 구성 → GitLab·Nexus·Jenkins 신규 구축·이관 → 웨이브1(약 17개) 운영 전환. 웨이브는 1~9까지 있고, 웨이브2~9는 1/15 이후 별도 일정</li>
+  <li><b>구성</b>: GitLab 1대, Nexus 1대, Jenkins는 환경별 3대(dev·stg·prod). 모두 단일 AZ(가용영역) EC2</li>
+  <li><b>제외</b>: 앱 DB(오라클) 이관, OZ·JEUS 라이선스 협상 (선행조건으로만 관리)</li>
+  <li><b>빌드·실행 분리</b>: 빌드는 전용 에이전트, 산출물은 Nexus에 버전별 보관, 서비스 EC2는 받아서 기동만</li>
+  <li><b>배포 방식</b>: 기존 배포 방식을 유지하고 잡만 신규 Jenkins로 이전. 배포 방식 개선은 별도 검토 (본 계획 제외)</li>
+  <li><b>롤백 가능 상태 유지</b>: 전환 후에도 AS-IS를 남기고, GitLab은 싱크 대시보드로 역동기화, 앱은 Nexus 이전 버전 재배포</li>
+  <li><b>변경 동결</b>: 12/24~1/1 운영 전환 없음, 월·수·금 점심 배포 시간대 작업 회피</li>
+</ul>
+</div>
+
+<h2>2. 전체 일정</h2>
+<div class="card tbl">
+<div class="gantt">
+  <div class="h"></div><div class="h">W1<br>11/16</div><div class="h">W2<br>11/23</div><div class="h">W3<br>11/30</div><div class="h">W4<br>12/7</div><div class="h">W5<br>12/14</div><div class="h">W6<br>12/21</div><div class="h">W7<br>12/28</div><div class="h">W8<br>1/4</div><div class="h">W9<br>1/11</div>
+
+  <div class="n">1. 착수·분석·설계</div><div class="b"></div><div class="b"></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+  <div class="n">2. AWS 자원 (Cloud Atch)</div><div></div><div class="b"></div><div class="b"></div><div></div><div></div><div></div><div></div><div></div><div></div>
+  <div class="n">3. GitLab 구축·이관</div><div></div><div></div><div class="b"></div><div class="b"></div><div class="b"></div><div></div><div></div><div></div><div></div>
+  <div class="n">4. Nexus 구축·이관</div><div></div><div></div><div class="b"></div><div class="b"></div><div class="b"></div><div></div><div></div><div></div><div></div>
+  <div class="n">5. Jenkins 구축·이관</div><div></div><div></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div>
+  <div class="n">6. 웨이브1 (약 17개)</div><div></div><div></div><div></div><div></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div>
+  <div class="n">완료 보고</div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div class="b b3"></div>
+  <div class="n small">변경 동결</div><div></div><div></div><div></div><div></div><div></div><div class="fz"></div><div class="fz"></div><div></div><div></div>
+</div>
+<p class="small">GitLab·Nexus 운영 전환은 동결(12/24~1/1) 전 W5에 끝낸다. 동결 음영은 12/24부터이며 12/21~12/23은 prod Jenkins 준비에 쓴다. 웨이브1은 W5부터 dev 준비를 시작하고, 동결 기간에는 dev·stg 작업만 한다. 운영 전환은 1/5(화)·1/7(목)·1/12(화) 3회로 나눈다</p>
+</div>
+
+<h2>3. 사전 결정 사항 (11/20까지)</h2>
+<div class="card tbl">
+<table>
+<tr><th>항목</th><th>방안 A</th><th>방안 B</th><th>권장</th></tr>
+<tr><td>GitLab 오픈 방식</td>
+<td><b>일괄(빅뱅) 오픈</b><br>전체 그룹을 한 번에 이관·오픈. 사용자가 접근·토큰을 미리 확인할 검토 기간이 필요함</td>
+<td><b>웨이브별 순차 오픈</b><br>웨이브 그룹만 이관·오픈. 신·구 GitLab이 함께 운영되어 웨이브마다 싱크·URL 전환이 반복됨</td>
+<td>A (도메인 재사용과 함께)</td></tr>
+<tr><td>도메인</td>
+<td><b>기존 도메인 재사용</b><br>DNS만 신규로 전환 → Jenkins 잡 수백 개를 고칠 필요 없음. 인증서·SSH 호스트 키도 기존 것을 옮겨야 함</td>
+<td><b>신규 도메인</b><br>신·구 GitLab 공존이 쉬움. 대신 Jenkins 잡·소스의 GitLab·Nexus 주소를 모두 바꿔야 함</td>
+<td>A</td></tr>
+</table>
+<ul class="small">
+  <li>두 결정은 묶여 있음: 기존 도메인은 한 시점에 한쪽 서버만 가리킬 수 있음 → 웨이브별 오픈을 하려면 신규 도메인이 사실상 필요함</li>
+  <li>반론: 빅뱅은 문제가 생기면 전체를 되돌려야 함 → 리허설 이관과 사용자 검토 기간, 싱크 대시보드 역동기화로 대비함</li>
+  <li>B안(신규 도메인·웨이브별 오픈)을 고르면 Jenkins 잡·소스 빌드 설정의 주소 일괄 치환 공수가 추가되고, GitLab 오픈이 동결 이후로 밀릴 수 있음 → 일정 재산정 필요</li>
+  <li>버전 차이: 17.1.2 → 최신 Direct Transfer는 공식 지원 범위(마이너 2개 이내) 밖. 로컬 시험으로만 검증했으므로 고객과 합의하고 리허설에서 프로젝트별 누락을 검증함</li>
+</ul>
+</div>
+
+<h2>4. AWS 자원 구성 <span class="tag">Cloud Atch 수행</span></h2>
+<p class="small">자원 요청서 11/20 Cloud Atch 전달(도메인 결정 반영) → 12/02 생성 완료. 인스턴스 사양은 Cloud Atch와 확정 (본 문서 미기재)</p>
+<div class="card tbl">
+<table>
+<tr><th>구분</th><th>자원</th><th>용도·구성</th></tr>
+<tr><td class="c">네트워크</td><td>VPC · 서브넷 · 보안 그룹(방화벽)</td><td>CI/CD용 Private 서브넷(단일 AZ), 툴별 보안 그룹 분리, 방화벽 정책 설계 포함</td></tr>
+<tr><td class="c"></td><td>VPN / Direct Connect</td><td>온프레미스 연결. AD 389/636, 기존 GitLab·Nexus 이관 트래픽, AS-IS 서버 배포 경로</td></tr>
+<tr><td class="c"></td><td>VPC 엔드포인트</td><td>SSM(서버 접속·관리)용: ssm·ssmmessages·ec2messages(인터페이스), s3(게이트웨이)</td></tr>
+<tr><td class="c"></td><td>ALB · Route53</td><td>GitLab·Jenkins·Nexus HTTPS 진입점, 내부 DNS 레코드 (도메인 결정에 따름). GitLab SSH(22)는 ALB가 못 받으므로 NLB 또는 EC2 직접 연결. 인증서는 ACM 가져오기 또는 신규 발급</td></tr>
+<tr><td class="c">GitLab</td><td>EC2 1대 + EBS gp3 · S3</td><td>Omnibus 단일 노드(1K 레퍼런스). EBS 약 500GB + 정기 스냅샷, 아티팩트·LFS·업로드·백업은 S3</td></tr>
+<tr><td class="c">Nexus</td><td>EC2 1대 + 전용 EBS · S3</td><td>bundle 단일 설치(컨테이너 미사용). DB는 컴포넌트 수 확정 후 RDS PostgreSQL 또는 내장 H2 중 결정. Blob 저장소는 S3</td></tr>
+<tr><td class="c">Jenkins</td><td>컨트롤러 EC2 3대 (dev·stg·prod) + 전용 EBS</td><td>환경별 컨트롤러, JENKINS_HOME 전용 볼륨. 빌드는 컨트롤러에서 수행 안 함</td></tr>
+<tr><td class="c"></td><td>빌드 에이전트 EC2</td><td>상시 일부 + 스팟(Spot). 서비스 서버에서 에이전트 제거</td></tr>
+<tr><td class="c">공통</td><td>IAM · CloudWatch</td><td>툴별 역할(S3 권한), 디스크·CPU 알람, 로그 중앙 수집</td></tr>
+</table>
+</div>
+
+<h2>5. 단계별 작업절차</h2>
+<div class="card tbl">
+<table>
+<tr><th>단계</th><th>기간</th><th>주요 작업</th><th>완료 기준</th><th>담당</th></tr>
+<tr><td>1. 착수·분석·설계</td><td class="c">11/16~11/27</td>
+<td><ul><li>Jenkins 잡 인벤토리(환경별), 웨이브1~9 구성</li><li>GitLab 오픈 방식·도메인 결정 (3장, 11/20)</li><li>Nexus 버전·DB·에디션 확인 → 이관 경로 확정</li><li>Nexus 연관도 분석: Jenkins 잡·소스 빌드 설정의 Nexus 주소</li><li>TO-BE 아키텍처·자원 요청서 (11/20 Cloud Atch 전달)</li><li>웨이브1 대상 선정: 독립 DB 앱 우선, DBA와 전환 일정 협의</li></ul></td>
+<td>결정 사항 고객 합의 (11/20), 웨이브1 대상 확정</td><td>나+고객</td></tr>
+<tr><td>2. AWS 자원 생성</td><td class="c">11/23~12/02</td>
+<td><ul><li>VPC·서브넷·보안 그룹(방화벽) 설계·생성</li><li>VPN/DX·AD 포트 오픈</li><li>EC2(GitLab 1·Nexus 1·Jenkins 3·에이전트)·EBS·S3·ALB·DNS</li><li>병행(우리 측): 설치 스크립트, Jenkinsfile 템플릿 준비</li></ul></td>
+<td>자원·네트워크 생성 (12/02), 온프레미스 통신 확인</td><td>Cloud Atch (나 검수)</td></tr>
+<tr><td>3. GitLab 구축·이관</td><td class="c">12/03~12/15</td>
+<td><ul><li>설치·LDAP·S3·백업 설정, 사용자 사전 생성 (12/03~12/04)</li><li>이관 12/07 → 재할당·보정 12/08 (이관본을 운영본으로 유지)</li><li>빅뱅 시: 사용자 검토 기간 12/09~12/14 (임시 도메인, 접근·권한·토큰 확인)</li><li>12/15(화) 쓰기 중지 → 최종 동기화 → 도메인 전환, 당일 AS-IS Jenkins 자격증명 교체·빌드 확인</li></ul></td>
+<td>오픈 후 clone·push·LDAP 로그인, AS-IS Jenkins 빌드 정상</td><td>나+엔지니어</td></tr>
+<tr><td>4. Nexus 구축·이관</td><td class="c">12/03~12/17</td>
+<td><ul><li>AS-IS 3.18.1은 업그레이드하지 않음</li><li>최신 버전 설치(bundle, DB 결정 반영) → 설정 재생성 → API 복사 리허설 12/09~12/11</li><li>차분 복사 반복 → 컷오버 12/17(목), 당일 AS-IS Jenkins 자격증명 교체</li></ul></td>
+<td>AS-IS Jenkins가 신규 Nexus로 빌드·업로드 성공</td><td>나+엔지니어</td></tr>
+<tr><td>5. Jenkins 구축·이관</td><td class="c">12/03~01/13</td>
+<td><ul><li>dev·stg·prod 컨트롤러 신규 버전 설치·플러그인 (Java 21)</li><li>GitLab·Nexus 이관 영향도 반영 (주소·자격증명)</li><li>웨이브1 잡·파이프라인을 신규 버전에 맞게 이전</li><li>dev·stg 검증 (~12/23)</li><li>prod 컨트롤러 구성·스모크 테스트 (12/21~12/23)</li></ul></td>
+<td>웨이브1 잡이 신규 Jenkins dev·stg·prod에서 성공</td><td>나+엔지니어</td></tr>
+<tr><td>6. 웨이브1</td><td class="c">12/14~01/15</td>
+<td><ul><li>dev 준비 12/14~12/18: 앱별 배포 대상 서버 확인, 잡 이전, dev 배포 (신규 GitLab 12/15·Nexus 12/17 기준)</li><li>stg 배포·고객 검수 12/21~12/31 (연말 검수 인력 사전 확인)</li><li>운영 전환 1/5(화)·1/7(목)·1/12(화) 3회, 차수당 약 6개, 예비일 1/14(목). 점심 배포 시간대 회피, DBA 일정 기준</li><li>전환 앱은 AS-IS 잡 비활성화</li><li>회고·템플릿 보완 → 웨이브2~9 일정 수립</li></ul></td>
+<td>웨이브1 약 17개 운영 전환, 완료 보고 (1/15)</td><td>나+엔지니어</td></tr>
+</table>
+</div>
+
+<h2>6. 도구별 이관 절차</h2>
+
+<h3>GitLab <span class="tag">12/03~12/15</span></h3>
+<div class="card">
+<ol>
+  <li>신규 GitLab 설치, AD(LDAP) 연동, S3·백업 설정</li>
+  <li>사용자 사전 생성·AD 계정 매칭 (username을 AS-IS와 같게)</li>
+  <li>관리자 설정 "Skip confirmation when administrators reassign placeholder users" 켜기 (사용자 가장 허용 필요) → 사용자별 수락 없이 재할당</li>
+  <li>Direct Transfer(프로젝트 약 170개) → 소요 시간·누락 확인 → placeholder CSV 재할당. 이관본을 운영본으로 유지</li>
+  <li>빅뱅 시 사용자 검토 기간(임시 도메인): 로그인·권한·clone·push, 개인 토큰·배포 키 재발급 확인</li>
+  <li>검토 기간 중 AS-IS 변경분은 싱크 대시보드로 반영</li>
+  <li>오픈: AS-IS 쓰기 중지 → 최종 동기화 → external_url을 기존 도메인으로 바꾸고 reconfigure → DNS 전환. 중지 시간은 리허설 실측으로 정함</li>
+  <li>도메인 재사용 시 SSH 호스트 키를 옮겨 known_hosts 경고 방지</li>
+  <li>이관되지 않는 항목 재등록: 웹훅(Jenkins 트리거)·배포 키·배포 토큰·PAT → Jenkins 자격증명 교체</li>
+</ol>
+<p class="small">롤백: 싱크 대시보드로 변경분을 AS-IS로 역동기화한 뒤 DNS 복귀. 다시 전송해야 하면 같은 경로 재이관이 거부되므로 대상 그룹을 지워야 하고, 검토 기간에 만든 키·토큰도 사라짐 → 사용자에게 미리 공지</p>
+</div>
+
+<h3>Nexus <span class="tag">12/03~12/17</span></h3>
+<div class="card">
+<ol>
+  <li>연관도 분석 (1단계에서 완료)
+    <ul>
+      <li>GitLab: gitlab-ci 파일·CI/CD 변수 없음 → GitLab 쪽 직접 연관 없음, 소스 저장소 용도만</li>
+      <li>단, 소스 안의 빌드 설정(pom.xml·settings.xml·build.gradle 등)에 Nexus 주소가 있는지 확인</li>
+      <li>Jenkins: 잡·전역 설정의 Nexus 주소와 자격증명 목록화</li>
+    </ul>
+  </li>
+  <li>AS-IS 3.18.1은 그대로 둠 (업그레이드·설정 변경 없음). 에디션·컴포넌트 수 확인 → CE면 한도(컴포넌트 40,000개·하루 요청 100,000건) 초과 여부 판단</li>
+  <li>신규 Nexus 최신 버전만 EC2에 bundle로 설치 (이전 버전 경유 없음, 번들 Java 21, systemd, LimitNOFILE 65536, 데이터 디렉터리 전용 EBS)</li>
+  <li>DB: 컴포넌트 수 확정 후 결정 — RDS PostgreSQL(공식 권장) 또는 내장 H2. 같은 EC2에 PostgreSQL 설치는 Best Practice 아님</li>
+  <li>사용자·역할·리포 정의를 REST API로 재생성, 로컬 사용자 비밀번호 재설정</li>
+  <li>콘텐츠 가져오기: REST API로 hosted 전체 복사(docker는 skopeo) → 리포별 수량 비교</li>
+  <li>컷오버까지 같은 스크립트로 차분 반복 → 쓰기 중지 → 최종 차분 → DNS 전환</li>
+</ol>
+<p class="small">롤백: 컷오버 전에는 DNS 복귀로 끝남. 컷오버 후에는 신규 업로드분이 AS-IS로 돌아가지 않으므로 롤백 판단 시한(D+2)을 두고, 그 사이 산출물은 재빌드나 수동 업로드로 보전</p>
+</div>
+
+<h3>Jenkins <span class="tag">12/03~01/13</span></h3>
+<div class="card">
+<ol>
+  <li>환경별 컨트롤러(dev·stg·prod) 신규 버전 설치, 스팟 빌드 에이전트 구성. 컨트롤러·에이전트는 Java 21, 앱 빌드는 기존 JDK를 Tool로 병행</li>
+  <li>잡·자격증명을 환경별로 나눔 → dev·stg에는 prod 자격증명을 넣지 않음</li>
+  <li>영향도 검토: GitLab·Nexus 주소(도메인 결정에 따름), 자격증명 교체 대상, 플러그인 호환성(구버전 플러그인은 최신판 신규 설치, Maven 유형 잡은 Pipeline 전환)</li>
+  <li>잡 마이그레이션: 웨이브1 잡부터 신규 버전에 맞게 파이프라인 정비</li>
+  <li>표준 Jenkinsfile: 빌드 → Nexus 업로드 → 기존 방식으로 배포</li>
+  <li>dev → stg → prod 스모크 순서로 검증</li>
+  <li>웨이브별 잡을 신규 Jenkins로 이전 → AS-IS 잡 비활성화</li>
+  <li>정리 정책: 빌드 보관 개수·워크스페이스 정리·디스크 알람</li>
+</ol>
+<p class="small">롤백: 전환 앱은 AS-IS 잡을 다시 활성화하거나, 잡에 이전 버전을 지정해 Nexus 산출물로 재배포</p>
+</div>
+
+
+<h2>7. 마일스톤 · 리스크</h2>
+<div class="card tbl">
+<table>
+<tr><th>날짜</th><th>마일스톤</th><th>조건</th></tr>
+<tr><td class="c">11/20</td><td>오픈 방식·도메인 결정, AWS 자원 요청서 Cloud Atch 전달</td><td>고객 합의, 환경별 Jenkins 포함 구성 확정</td></tr>
+<tr><td class="c">12/02</td><td>AWS 자원·네트워크 완료</td><td>넘으면 GitLab 오픈이 동결 이후로 밀림</td></tr>
+<tr><td class="c">12/15</td><td>GitLab 운영 오픈</td><td>리허설·사용자 검토 완료</td></tr>
+<tr><td class="c">12/17</td><td>Nexus 운영 전환</td><td>AS-IS Jenkins 빌드·업로드 확인</td></tr>
+<tr><td class="c">12/23</td><td>웨이브1 잡 신규 Jenkins stg 검증, prod 스모크</td><td>prod 컨트롤러 구성 포함</td></tr>
+<tr><td class="c">12/18</td><td>웨이브1 dev 배포 완료</td><td>신규 GitLab·Nexus 전환 완료</td></tr>
+<tr><td class="c">12/31</td><td>웨이브1 stg 고객 검수 완료</td><td>검수 담당자 연말 가용</td></tr>
+<tr><td class="c">1/5 · 1/7 · 1/12</td><td>웨이브1 운영 전환 (약 17개, 예비 1/14)</td><td>DBA 일정 협의 완료</td></tr>
+<tr><td class="c">1/15</td><td>완료 보고</td><td>웨이브2~9 일정·인수인계 문서 포함</td></tr>
+</table>
+</div>
+
+<div class="card tbl">
+<table>
+<tr><th>리스크</th><th>영향</th><th>대응</th></tr>
+<tr><td>Cloud Atch 자원 생성 지연</td><td>12/02 초과 시 GitLab·Nexus 전환이 동결 이후로 밀림</td><td>요청서 11/20 확정, 일일 진행 확인</td></tr>
+<tr><td>VPN/DX 연결 지연</td><td>AD 연동·이관 트래픽 불가</td><td>W2 최우선, 대체 경로 사전 확인</td></tr>
+<tr><td>GitLab 버전 차이 (17.1.2 → 최신)</td><td>공식 지원 범위 밖, 일부 항목 누락 가능</td><td>고객 합의, 리허설에서 프로젝트별 누락 검증</td></tr>
+<tr><td>빅뱅 오픈 장애</td><td>전체 사용자 영향</td><td>리허설·사용자 검토 기간, 싱크 대시보드 역동기화로 롤백</td></tr>
+<tr><td>도메인 신규 사용으로 결정</td><td>Jenkins 잡 수백 개·소스 빌드 설정 수정</td><td>일괄 치환 스크립트 + 웨이브별 점검, 일정 재산정</td></tr>
+<tr><td>Nexus 컷오버 후 롤백</td><td>신규 업로드분 소실</td><td>롤백 판단 시한 D+2, 재빌드·수동 업로드로 보전</td></tr>
+<tr><td>Nexus CE 한도 초과</td><td>신규 컴포넌트 추가 중단</td><td>11/20까지 컴포넌트 수 집계, 초과 시 정리 또는 Pro 검토</td></tr>
+<tr><td>앱 DB(오라클) 일정</td><td>웨이브1 전환 선행조건 미충족</td><td>독립 DB 앱 우선 선정, DBA와 1/5~1/14 일정 확정</td></tr>
+<tr><td>웨이브1 규모(약 17개)</td><td>1/12까지 전환 미완료</td><td>3회 분할 + 예비일 1/14, 미완료분은 웨이브2로 이월</td></tr>
+<tr><td>웨이브1 dev 준비와 GitLab·Nexus 전환 겹침 (W5)</td><td>전환 장애 시 웨이브1 dev 지연</td><td>웨이브1 dev는 신규 GitLab·Nexus 정상 확인 후 착수, 12/16~12/17 장애 대응 우선</td></tr>
+</table>
+</div>
+
+<div class="warn"><b>11/20까지 확인 필요</b>: GitLab 오픈 방식·도메인, Nexus 버전·DB·에디션, 소스 빌드 설정의 Nexus 주소 사용 여부, 웨이브1 대상·DBA 일정·검수 담당자</div>
+
+</div>
+</body>
+</html>

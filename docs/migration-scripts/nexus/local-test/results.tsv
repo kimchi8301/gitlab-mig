@@ -1,0 +1,17 @@
+00-preflight	OK	13s
+01-install	OK	8s
+02-db	OK	2s
+03-start	OK	44s
+04-config	OK	4s
+05-copy	OK	13s
+06-verify	OK	5s
+05-copy-diff	OK	5s
+06-verify-diff	OK	3s
+00-rerun	OK	2s
+01-rerun	OK	2s
+02-rerun	OK	2s
+03-rerun	OK	2s
+04-rerun	OK	4s
+07-cutover	OK	6s
+systemd-restart	OK	-
+source-readonly	OK	-

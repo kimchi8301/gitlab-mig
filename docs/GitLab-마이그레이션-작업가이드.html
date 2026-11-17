@@ -110,11 +110,12 @@
       <li><a href="#s4">4. source 설정</a></li>
       <li><a href="#s5">5. 웨이브 구성</a></li>
       <li><a href="#s6">6. 웨이브 이관</a></li>
-      <li><a href="#s7" class="is-new">7. push 이벤트 훅</a></li>
+      <li><a href="#s7">7. push 이벤트 훅</a></li>
       <li><a href="#s8">8. 검증</a></li>
       <li><a href="#s9">9. 웨이브 컷오버</a></li>
       <li><a href="#s10">10. 롤백</a></li>
       <li><a href="#s11">11. 작업 전 확인 필요</a></li>
+      <li><a href="#s12" class="is-new">12. 공지 목록</a></li>
       <li><a href="#refs">참고 문서</a></li>
     </ol>
   </nav>
@@ -139,7 +140,7 @@
           <tbody>
             <tr><td>그룹·하위 그룹·프로젝트(저장소, LFS, 위키, 이슈, MR, 라벨, 마일스톤, 릴리스, 보호 브랜치, 업로드)</td><td><strong>direct transfer</strong> (6장)</td></tr>
             <tr><td>사용자·LDAP 연동</td><td>이관 전에 대시보드 사용자 동기화로 먼저 만든다. direct transfer는 사용자를 만들지 않는다</td></tr>
-            <tr><td>기여자(작성자) 연결</td><td>placeholder 사용자로 들어온 뒤 CSV로 실제 사용자에 재할당 (6.4)</td></tr>
+            <tr><td>기여자(작성자) 연결</td><td>direct transfer로 들어온 기여: placeholder 사용자에 연결 → CSV로 실제 사용자에 재할당 (6.4). <strong>대시보드에는 재할당 기능이 없다</strong>. 대시보드가 이관 뒤 새로 만드는 이슈·MR·댓글만 같은 username의 사용자 명의로 만든다(작성자 유지 옵션, sudo)</td></tr>
             <tr><td>CI/CD 변수, 웹훅, 배포 키·토큰, push 미러, 패키지, 컨테이너 이미지</td><td>direct transfer 범위 밖. 변수는 대시보드, 웹훅은 컷오버 때 새 Jenkins 주소로 재등록, 키·토큰은 재발급</td></tr>
             <tr><td>이관 후 source에 들어오는 push</td><td><strong>시스템 훅 → push-relay → 대시보드 repos 동기화</strong> (7장). 웨이브에 든 그룹만</td></tr>
             <tr><td>이관 후 source에 생기는 이슈·MR·멤버 변경</td><td>대시보드 주기 동기화 (켬/끔·주기는 상단 바)</td></tr>
@@ -249,7 +250,7 @@ sudo gitlab-rake gitlab:ldap:check</code></pre>
       <ul>
         <li>target과 같은 VPC의 작은 EC2(또는 target EC2)에 <code>dashboard/</code>를 설치한다. 대시보드는 <code>127.0.0.1:3100</code>에만 열린다</li>
         <li>설정 화면: source·target URL, 관리자 토큰(<code>api</code>+<code>sudo</code>), 그룹 매핑. 토큰은 <code>data/config.json</code> 또는 환경변수로만 둔다</li>
-        <li>옵션: <strong>강제 push 허용은 끈다</strong>(7장 훅이 분기된 브랜치를 덮어쓰지 않게)</li>
+        <li>옵션: <strong>강제 push 허용은 끈다</strong>(7장 훅이 분기된 브랜치를 덮어쓰지 않게). 자동 동기화 종류는 웨이브 단계에 맞춰 고른다(6.1, 7.4)</li>
       </ul>
     </section>
 
@@ -291,6 +292,10 @@ sudo gitlab-rake gitlab:ldap:check</code></pre>
         <li>대시보드에 웨이브 그룹 매핑을 추가하고 <strong>사용자</strong> 비교 → 동기화 (LDAP provider·DN 포함)</li>
         <li>LDAP 계정 1개로 target 로그인 확인. 연동 없는 로컬 계정은 비밀번호 재설정 안내</li>
       </ol>
+      <ul>
+        <li>대시보드의 비교·동기화는 종류별로 따로 실행된다. 사용자만 돌려도 다른 종류는 실행되지 않는다. 다만 그룹 매핑이 1개 이상 있어야 하고, 사용자 동기화 범위는 매핑 그룹의 멤버가 아니라 <strong>source 인스턴스 전체 사용자</strong>다</li>
+        <li>주기 동기화로 사용자만 맞출 때는 설정 &gt; 동기화 옵션 &gt; <strong>자동 동기화 종류</strong>에서 "사용자"만 남긴다. 6.2 전에 전 종류를 켜 두면 대시보드가 target에 프로젝트·이슈를 먼저 만들어 direct transfer가 같은 경로에서 422로 거부된다</li>
+      </ul>
       <h3>6.2 direct transfer 실행</h3>
       <p>target에서 API로 실행한다(화면에서도 가능). 관리자는 API로 하면 source 그룹 Owner 역할 없이도 된다 <span class="ok">확인</span>.</p>
 <pre><code># 토큰은 환경변수로만 다룬다. 기록·메신저에 남기지 않는다
@@ -344,11 +349,15 @@ curl -sS -H "PRIVATE-TOKEN: $TGT_TOKEN" "$TGT/api/v4/bulk_imports/&lt;id&gt;/ent
         <li>3.3의 "Skip confirmation…"이 켜져 있으면 사용자 수락 없이 바로 재할당된다. 꺼져 있으면 각 사용자가 "Approve reassignment"를 눌러야 한다</li>
         <li><span class="ok">확인</span> 재할당은 되돌릴 수 없다. 같은 최상위 그룹으로 다시 이관하면 한 번 수락된 매핑은 자동으로 적용된다</li>
       </ol>
+      <ul>
+        <li>대시보드로는 대신할 수 없다. 대시보드는 placeholder 재할당 API를 부르지 않고, 이미 있는 이슈·MR의 작성자를 비교하거나 바꾸지 않는다. 댓글은 본문만 비교하므로 작성자만 placeholder인 댓글도 "동일"로 나온다</li>
+        <li>대시보드가 새로 만드는 항목도 target에 같은 username이 없으면 <strong>토큰 사용자(관리자) 명의</strong>로 만들어지고, 결과에 따로 표시되지 않는다 → 6.1 사용자 동기화를 먼저 끝낸다</li>
+      </ul>
       <h3>6.5 direct transfer가 옮기지 않는 것</h3>
       <ul class="check">
         <li>CI/CD 변수 → 대시보드 "CI/CD 변수"</li>
         <li>프로젝트·그룹 웹훅 → 9.2에서 새 Jenkins 주소로 재등록</li>
-        <li>배포 키·배포 토큰·PAT → target에서 재발급 후 사용처(Jenkins 자격증명) 교체</li>
+        <li>배포 키·배포 토큰·PAT → target에서 재발급 후 사용처(Jenkins 자격증명) 교체. 재발급 요청은 12장 공지 N3·N4</li>
         <li>push 미러, 패키지, 컨테이너 이미지, 환경, MR 승인 규칙, 연결된 이슈 → 해당 데이터가 있으면 별도 처리</li>
         <li>서버 훅(<code>custom_hooks</code>) → 파일로 직접 복사</li>
       </ul>
@@ -428,7 +437,7 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
           <thead><tr><th>시점</th><th>할 일</th></tr></thead>
           <tbody>
             <tr><td>6.3 완료 후</td><td>대시보드 repos <strong>전체 비교 → 동기화</strong>로 이관 중 생긴 차이를 먼저 맞춘다 → <code>WAVE_GROUPS</code>에 그룹 추가 → <code>systemctl restart gitlab-dx-relay</code></td></tr>
-            <tr><td>동기화 중</td><td>대시보드 주기 동기화(예: 10분)도 <strong>반드시</strong> 켠다. 훅이 놓친 push(7.5 유실 항목)와 이슈·MR 변경을 맞춘다</td></tr>
+            <tr><td>동기화 중</td><td>대시보드 주기 동기화(예: 10분)도 <strong>반드시</strong> 켜고, 자동 동기화 종류를 전부 고른다. 훅이 놓친 push(7.5 유실 항목)와 이슈·MR 변경을 맞춘다</td></tr>
             <tr><td>relay 재시작·중단 뒤 (<code>WAVE_GROUPS</code> 변경, 배포, 장애)</td><td>대시보드 repos <strong>전체 비교</strong> → "없음"·"빨리감기 가능" 항목 동기화. 재시작 순간 묶음 대기 중이던 이벤트는 되살릴 수 없다 (7.5)</td></tr>
             <tr><td>9장 컷오버</td><td>최종 동기화 후 <code>WAVE_GROUPS</code>에서 그룹 제거 → 재시작</td></tr>
             <tr><td>마지막 웨이브 후</td><td>source 시스템 훅 삭제, relay 중지·비활성화, <code>relay.env</code> 삭제</td></tr>
@@ -526,7 +535,7 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
         <li>공지한 시각에 source의 해당 그룹 프로젝트를 <strong>보관(archive)</strong> 한다 <span class="tag-new">승인</span>. 보관된 프로젝트는 읽기 전용이 된다</li>
         <li>대시보드 전 종류 최종 비교 → 동기화. "분기됨"·충돌 항목은 담당자 확인 후 처리</li>
         <li><code>WAVE_GROUPS</code>에서 그룹 제거 → relay 재시작</li>
-        <li>사용자 안내: <code>git remote set-url origin https://&lt;target&gt;/&lt;path&gt;.git</code> (SSH도 같음)</li>
+        <li>사용자 안내: <code>git remote set-url origin https://&lt;target&gt;/&lt;path&gt;.git</code> (SSH도 같음). 공지 내용은 12장 N5</li>
       </ol>
       <h3>9.2 연동 전환</h3>
       <ul>
@@ -536,7 +545,7 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
       </ul>
       <h3>9.3 마지막 웨이브 뒤</h3>
       <ul>
-        <li>source 시스템 훅 삭제, direct transfer 허용 끔, 이관용 PAT 폐기</li>
+        <li>source 시스템 훅 삭제, direct transfer 허용 끔, 이관용 PAT 폐기, 사용자 PAT·배포 토큰 폐기 (12장 N3·N4)</li>
         <li>기존 도메인을 target으로 옮길지 결정. 옮기면 SSH 호스트 키 경고를 피하려면 source 키를 target에 복사한다 (ASIS 확인항목 1.4)</li>
       </ul>
     </section>
@@ -560,6 +569,63 @@ curl -sS -X POST "$SRC/api/v4/hooks" -H "PRIVATE-TOKEN: $SRC_TOKEN" \
         <li>source 관리자 설정 변경 승인: direct transfer 허용, 시스템 훅, 컷오버 보관</li>
         <li>가장 큰 프로젝트가 다운로드·압축 해제 제한 안에 드는지</li>
         <li>LFS·패키지·컨테이너 이미지 존재 여부와 별도 이관 계획</li>
+      </ul>
+    </section>
+
+    <section id="s12">
+      <h2>12. 공지 목록</h2>
+      <p>웨이브마다 아래 공지를 보낸다. 토큰 값은 공지·메신저·티켓에 적지 않게 안내하고, 받아야 하면 사내 시크릿 저장소로만 받는다.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>번호</th><th>시점</th><th>대상</th><th>내용</th><th>확인</th></tr></thead>
+          <tbody>
+            <tr><td>N1</td><td class="num">이관일 D-5</td><td>웨이브 그룹 전원</td><td>이관 일정, 6.2 동안 해당 그룹 push·이슈·MR 작업 중지 (4장)</td><td>담당자 회신</td></tr>
+            <tr><td>N2</td><td class="num">6.1 직후</td><td>로컬 계정 사용자</td><td>target 비밀번호 재설정 (LDAP 계정은 할 일 없음)</td><td>target 로그인 기록</td></tr>
+            <tr><td>N3 <span class="tag-new">신규</span></td><td class="num">컷오버 D-5</td><td><strong>개발자</strong></td><td>토큰 재생성 요청 (아래 N3)</td><td>아래 N3 확인 방법</td></tr>
+            <tr><td>N4 <span class="tag-new">신규</span></td><td class="num">컷오버 D-5</td><td><strong>배포 담당자</strong></td><td>배포 토큰·키·자격증명 재생성 요청 (아래 N4)</td><td>아래 N4 확인 방법</td></tr>
+            <tr><td>N5</td><td class="num">컷오버 당일</td><td>웨이브 그룹 전원</td><td>source 보관(읽기 전용) 시각, <code>git remote set-url</code> 안내 (9.1)</td><td>source push 시도 거부 확인</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>N3. 개발자: 개인 액세스 토큰 재생성</h3>
+      <ul>
+        <li><span class="ok">확인</span> direct transfer는 사용자가 만든 PAT를 옮기지 않는다 ("users and any personal access tokens they create are excluded from migration"). 대시보드도 토큰을 옮기지 않는다</li>
+        <li><span class="ok">확인</span> 관리자 API(<code>POST /users/:id/personal_access_tokens</code>)는 토큰 값을 지정할 수 없다 → 사용자가 target에서 새로 만든다</li>
+      </ul>
+      <h4>공지 내용</h4>
+      <ul class="check">
+        <li>target(<code>https://&lt;target&gt;</code>) 로그인 → 사용자 설정 &gt; Personal access tokens에서 새 토큰 생성. 범위는 필요한 만큼만, 만료일 지정</li>
+        <li>source 토큰을 쓰던 곳 교체: Git 자격증명 관리자(HTTPS clone), IDE, 개인 스크립트·CLI 설정</li>
+        <li>SSH 키는 대시보드가 이미 옮겼다 → SSH clone은 remote 주소만 바꾸면 된다 (N5)</li>
+        <li>source 토큰은 컷오버 뒤 관리자가 일괄 폐기한다. 그 뒤로는 source 토큰으로 쓰는 스크립트가 실패한다</li>
+        <li>토큰 값은 메신저·메일·티켓에 붙이지 않는다</li>
+      </ul>
+      <h4>확인 방법</h4>
+      <ul class="check">
+        <li><span class="chk">미확인</span> source 활성 토큰 목록(소유자·이름·범위·마지막 사용일)을 관리자 API로 뽑는다: <code>GET /api/v4/personal_access_tokens?state=active</code> (값은 나오지 않음). 리허설에서 17.1.2 응답 필드 확인</li>
+        <li>컷오버 D-1: 최근 사용 기록이 있는 source 토큰의 소유자가 target에 토큰을 만들었는지 같은 API로 target을 조회해 대조 → 없는 사람에게 다시 연락</li>
+        <li>컷오버 뒤: source 토큰 마지막 사용일이 계속 갱신되는 사람 = 교체가 안 된 곳이 남은 사람</li>
+      </ul>
+
+      <h3>N4. 배포 담당자: 배포 토큰·키·자격증명 재생성</h3>
+      <ul>
+        <li><span class="ok">확인</span> 배포 토큰·배포 키는 direct transfer 제외 항목이다</li>
+        <li><span class="chk">미확인</span> 프로젝트·그룹 액세스 토큰(봇 사용자)도 사용자 제외 규칙에 따라 옮겨지지 않는 것으로 본다 → 리허설에서 확인</li>
+      </ul>
+      <h4>공지 내용</h4>
+      <ul class="check">
+        <li>담당 프로젝트의 배포 토큰·배포 키·프로젝트/그룹 액세스 토큰 목록 확인 (2장 사전 확인 결과를 첨부)</li>
+        <li>target 프로젝트에서 같은 이름·범위로 다시 만들고, 배포 키는 공개 키를 다시 등록</li>
+        <li>사용처 교체: Jenkins 자격증명(Jenkins 가이드 10장), 배포 서버의 clone 설정, 레지스트리 로그인</li>
+        <li>값을 바꿀 수 없는 사용처가 있으면 관리자에게 요청: 기존 값으로 target Rails console <code>set_token</code> 생성 (공식 문서 방식, Self-Managed 전용). 이 경우 source 쪽 같은 토큰은 컷오버 즉시 폐기</li>
+      </ul>
+      <h4>확인 방법</h4>
+      <ul class="check">
+        <li>담당자가 프로젝트별로 "재생성 완료 / 사용처 교체 완료"를 회신</li>
+        <li>Jenkins job을 target URL로 1회 빌드해 clone 성공 (9.2)</li>
+        <li>배포 서버에서 target 저장소 <code>git ls-remote</code> 성공</li>
+        <li>컷오버 뒤 source 배포 토큰·키 폐기 (9.3)</li>
       </ul>
     </section>
 
