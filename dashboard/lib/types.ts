@@ -37,6 +37,9 @@ export const KINDS = [
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
+/** 앞 단계가 끝나야 뒤 단계가 되는 순서 (README의 권장 동기화 순서와 같다). 자동 동기화가 이 순서로 돈다 */
+export const SYNC_ORDER: Kind[] = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables"];
+
 export const KIND_LABELS: Record<Kind, string> = {
   repos: "소스(브랜치·태그)",
   groups: "그룹",
@@ -73,6 +76,8 @@ export type Options = {
   intervalMinutes: number;
   allowForcePush: boolean;
   preserveAuthor: boolean;
+  /** 자동 동기화에 넣을 종류. 수동 비교·동기화와는 무관하다 */
+  autoKinds: Kind[];
 };
 
 export type PublicConfig = {

@@ -11,9 +11,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/client";
 import {
+  KIND_LABELS,
+  SYNC_ORDER,
   type ConnectionTest,
   type GroupMapping,
   type Options,
@@ -56,10 +59,10 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
         groupMappings: mappings,
       },
     });
-    // 켬/끔·방향·주기는 상단 바가 관리하므로 이 화면의 두 옵션만 바꾼다
+    // 켬/끔·방향·주기는 상단 바가 관리하므로 이 화면의 옵션만 바꾼다
     await api<PublicConfig>("/api/settings", {
       method: "PATCH",
-      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush },
+      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush, autoKinds: options.autoKinds },
     });
     setTokens({ source: "", target: "" });
     onSaved();
@@ -202,6 +205,32 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
               />
             </div>
           ))}
+          <div>
+            <Label>자동 동기화 종류</Label>
+            <p className="text-muted-foreground mt-1 text-xs">
+              주기 동기화에 넣을 종류입니다. 버튼으로 하는 비교·동기화는 이 설정과 상관없이 종류마다 따로 실행됩니다.
+              앞 단계(예: 사용자, 그룹·프로젝트)를 빼면 뒤 단계에서 그 대상이 없는 항목은 건너뜁니다.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+              {SYNC_ORDER.map((k) => (
+                <div key={k} className="flex items-center gap-1.5">
+                  <Checkbox
+                    id={`auto-${k}`}
+                    checked={options.autoKinds.includes(k)}
+                    onCheckedChange={(v) =>
+                      setOptions({
+                        ...options,
+                        autoKinds: v ? [...options.autoKinds, k] : options.autoKinds.filter((x) => x !== k),
+                      })
+                    }
+                  />
+                  <Label htmlFor={`auto-${k}`} className="text-sm font-normal">
+                    {KIND_LABELS[k]}
+                  </Label>
+                </div>
+              ))}
+            </div>
+          </div>
         </CardContent>
       </Card>
 

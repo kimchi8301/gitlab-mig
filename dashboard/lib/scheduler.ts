@@ -3,10 +3,8 @@ import { makeCtx } from "./context";
 import { appendHistory } from "./history";
 import { execute } from "./kinds";
 import { armSchedule, restartSchedule, syncStatus } from "./status";
-import type { Direction, Kind } from "./types";
+import { SYNC_ORDER, type Direction } from "./types";
 
-/** 앞 단계가 끝나야 뒤 단계가 되는 순서 (README의 권장 동기화 순서와 같다) */
-const ORDER: Kind[] = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables"];
 const TICK_MS = 30_000;
 
 /**
@@ -22,10 +20,12 @@ async function runAll() {
   const total = { ok: 0, failed: 0 };
   for (let i = 0; i < mappings.length; i++) {
     // 한 종류가 통째로 실패하면 그 매핑의 나머지는 건너뛴다 (뒤 단계는 앞 단계에 의존한다)
-    for (const kind of ORDER) {
+    for (const kind of SYNC_ORDER) {
       // 실행 도중 끄면 다음 종류부터 멈춘다
-      const { syncEnabled, intervalMinutes } = loadConfig().options;
+      const { syncEnabled, intervalMinutes, autoKinds } = loadConfig().options;
       if (!syncEnabled || !intervalMinutes) return total;
+      // 고르지 않은 종류는 건너뛴다. 앞 단계가 빠지면 뒤 단계의 해당 항목은 비교에서 막힌 채로 남는다
+      if (!autoKinds.includes(kind)) continue;
       try {
         const ctx = makeCtx(i, AUTO_DIRECTION);
         // 분기된 브랜치·태그를 덮어쓰는 강제 push는 사람이 확인하고 실행할 때만 한다

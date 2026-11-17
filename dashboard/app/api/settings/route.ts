@@ -20,7 +20,7 @@ export const PUT = handle(async (req) => {
   }
 });
 
-const OPTION_KEYS = ["syncEnabled", "direction", "intervalMinutes", "allowForcePush", "preserveAuthor"];
+const OPTION_KEYS = ["syncEnabled", "direction", "intervalMinutes", "allowForcePush", "preserveAuthor", "autoKinds"];
 
 /** 옵션 일부만 바꾼다 */
 export const PATCH = handle(async (req) => {

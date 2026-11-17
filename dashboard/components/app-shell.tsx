@@ -188,7 +188,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Label>
               <div
                 className="flex items-center gap-1 border-l pl-2 text-xs"
-                title="0이면 버튼을 누를 때만 실행합니다. 1 이상이면 동기화가 켜져 있는 동안 모든 그룹 매핑을 source → target 으로 자동 동기화합니다. 방향 버튼과 무관하며, 충돌 항목과 강제 push는 자동으로 실행하지 않습니다."
+                title="0이면 버튼을 누를 때만 실행합니다. 1 이상이면 동기화가 켜져 있는 동안 모든 그룹 매핑을 source → target 으로 자동 동기화합니다. 대상 종류는 설정 화면에서 고릅니다. 방향 버튼과 무관하며, 충돌 항목과 강제 push는 자동으로 실행하지 않습니다."
               >
                 <Label htmlFor="sync-interval" className="text-muted-foreground text-xs font-normal">
                   주기
