@@ -22,7 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, useApi, type DiffResponse } from "@/lib/client";
 import { isActionable, isSelectable } from "@/lib/diff-core";
-import { KIND_LABELS, STATUS_LABELS, type HistoryEntry, type Kind, type Status } from "@/lib/types";
+import { KIND_LABELS, STATUS_LABELS, type DiffItem, type HistoryEntry, type Kind, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const STATUS_STYLE: Record<Status, string> = {
@@ -37,6 +37,29 @@ const CONFLICT_STYLE = "border-transparent bg-red-100 text-red-900 dark:bg-red-9
 const clip = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s) || "(없음)";
 
 const arrow = (d: string) => (d === "forward" ? "source → target" : "target → source");
+
+const scopeUrl = (side: DiffResponse["origin"], rel: string) => `${side.url}/${rel ? `${side.root}/${rel}` : side.root}`;
+
+/** 범위(그룹·프로젝트)를 GitLab 화면으로 연다. 항목이 있는 쪽만 링크한다 */
+function ScopeLinks({ item, data }: { item: DiffItem; data: DiffResponse }) {
+  if (!item.scope) return null;
+  const rel = item.scopeRel ?? item.scope;
+  const main = item.status === "extra" ? data.dest : data.origin;
+  const other = item.status === "same" || item.status === "different" ? data.dest : null;
+  const cls = "hover:text-foreground underline-offset-2 hover:underline";
+  return (
+    <>
+      <a href={scopeUrl(main, rel)} target="_blank" rel="noreferrer" className={cls} title={`${main.side}에서 열기`}>
+        {item.scope}
+      </a>
+      {other && (
+        <a href={scopeUrl(other, rel)} target="_blank" rel="noreferrer" className={cn(cls, "ml-2 text-[10px]")}>
+          {other.side}↗
+        </a>
+      )}
+    </>
+  );
+}
 
 /** 그룹이나 방향을 바꾸면 선택과 최근 실행 결과를 비운다 (같은 키가 다른 방향에 체크된 채 남지 않게) */
 export function DiffView({ kind }: { kind: Kind }) {
@@ -282,7 +305,9 @@ function DiffTable({ kind }: { kind: Kind }) {
                       onCheckedChange={(on) => toggle(item.key, on === true)}
                     />
                   </TableCell>
-                  <TableCell className="text-muted-foreground font-mono text-xs">{item.scope}</TableCell>
+                  <TableCell className="text-muted-foreground font-mono text-xs">
+                    <ScopeLinks item={item} data={data} />
+                  </TableCell>
                   <TableCell className="max-w-72 truncate font-medium" title={item.title}>
                     {item.title}
                   </TableCell>
@@ -325,8 +350,8 @@ function DiffTable({ kind }: { kind: Kind }) {
               )}
               {confirm?.keys.some((k) => conflictKeys.has(k)) && (
                 <span className="mt-2 block font-medium text-red-700 dark:text-red-300">
-                  충돌 항목 {confirm.keys.filter((k) => conflictKeys.has(k)).length}건이 포함되어 있습니다. 대상에서 수정한 내용이
-                  사라집니다.
+                  충돌 항목 {confirm.keys.filter((k) => conflictKeys.has(k)).length}건이 포함되어 있습니다. 대상에서 수정한 내용(분기된
+                  브랜치는 대상에만 있는 커밋)이 사라집니다.
                 </span>
               )}
             </DialogDescription>

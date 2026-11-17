@@ -49,7 +49,11 @@ export const repos: KindModule<Payload> = {
           },
         ];
       }
-      const originRefs = await listRefs(ctx.origin, pair.origin);
+      // 양쪽은 서로 다른 서버라 함께 읽는다
+      const [originRefs, destRefs] = await Promise.all([
+        listRefs(ctx.origin, pair.origin),
+        pair.dest ? listRefs(ctx.dest, pair.dest) : Promise.resolve([]),
+      ]);
       if (!pair.dest) {
         const count = (k: RefKind) => originRefs.filter((r) => r.kind === k).length;
         return [
@@ -66,7 +70,6 @@ export const repos: KindModule<Payload> = {
           },
         ];
       }
-      const destRefs = await listRefs(ctx.dest, pair.dest);
       const pairs = pairByKey(originRefs, destRefs, (r) => `${r.kind}::${r.name}`);
       return mapLimit(pairs, 6, async (p): Promise<Entry<Payload>> => {
         const r = (p.origin ?? p.dest)!;
@@ -107,6 +110,8 @@ export const repos: KindModule<Payload> = {
             needForce = true;
             item.status = "different";
             item.syncable = force;
+            // 이슈·MR 충돌처럼 전체 동기화에서 빼고, 직접 골라야만 덮어쓴다
+            item.conflict = r.kind === "tag" ? "덮어쓰면 대상 태그가 가리키던 커밋이 바뀜" : "덮어쓰면 대상에만 있는 커밋이 사라짐";
             item.note =
               (r.kind === "tag" ? "태그가 다른 커밋을 가리킴" : "분기됨") +
               (force ? ": 강제 push로 덮어씀" : ": 설정에서 강제 push 허용 필요");

@@ -53,6 +53,12 @@ async function request<T>(url: string, init?: Init): Promise<T> {
   return data as T;
 }
 
+// 비교 결과는 마지막 응답을 기억해 두었다가 화면에 다시 들어오면 먼저 보여주고 뒤에서 다시 비교한다.
+// 다시 비교하는 동안은 loading이라 동기화 버튼이 잠기므로 옛 결과로 쓰지 않는다.
+// 개요의 회차 표시(r)는 키에서 빼 각 화면과 결과를 공유한다.
+const diffCache = new Map<string, unknown>();
+const cacheKey = (url: string) => (url.startsWith("/api/diff") ? url.replace(/&r=\d+/, "") : null);
+
 /** url이 바뀌거나 reload를 부르면 다시 가져온다. url이 null이면 쉬는 상태. */
 export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET") {
   const [tick, setTick] = useState(0);
@@ -65,7 +71,11 @@ export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET") {
     // 주소가 바뀌거나 화면을 떠나면 진행 중인 요청을 끊어 연결과 비교 슬롯을 비운다
     const abort = new AbortController();
     api<T>(url, { method, signal: abort.signal }).then(
-      (data) => alive && setState({ key, data }),
+      (data) => {
+        const ck = method === "GET" && cacheKey(url);
+        if (ck) diffCache.set(ck, data);
+        if (alive) setState({ key, data });
+      },
       (e: Error) => alive && setState({ key, error: e.message }),
     );
     return () => {
@@ -78,7 +88,13 @@ export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET") {
   const loading = !!url && state.key !== key;
   return {
     // 다시 불러오는 동안에는 이전 데이터를 유지해 화면이 깜빡이지 않게 한다
-    data: url && state.key.startsWith(`${url}#`) ? state.data : undefined,
+    data: !url
+      ? undefined
+      : state.key.startsWith(`${url}#`) && state.data !== undefined
+        ? state.data
+        : method === "GET" && cacheKey(url)
+          ? (diffCache.get(cacheKey(url)!) as T | undefined)
+          : undefined,
     error: loading ? undefined : state.error,
     loading,
     reload,

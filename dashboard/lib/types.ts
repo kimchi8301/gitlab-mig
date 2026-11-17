@@ -7,6 +7,8 @@ export type Change = { field: string; from: string; to: string };
 export type DiffItem = {
   key: string;
   scope: string;
+  /** 매핑 루트 기준 범위 경로(링크용). 없으면 scope가 곧 경로다 */
+  scopeRel?: string;
   title: string;
   status: Status;
   changes: Change[];

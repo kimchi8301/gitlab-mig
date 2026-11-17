@@ -179,6 +179,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="flex items-center gap-2 rounded-md border px-2 py-1">
               <Switch
                 id="sync-enabled"
+                aria-label="동기화 켬/끔"
                 checked={syncEnabled}
                 disabled={!config}
                 onCheckedChange={(on) => void updateOptions({ syncEnabled: on })}

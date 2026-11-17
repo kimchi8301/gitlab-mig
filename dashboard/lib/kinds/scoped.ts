@@ -23,8 +23,11 @@ function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
     async plan(ctx) {
       const scopes = await ctx.originScopes();
       const perScope = await mapLimit(scopes, 6, async (s) => {
-        const origin = await spec.list(ctx.origin, s.type, baseOf(s, s.originId!));
-        const dest = s.destId ? await spec.list(ctx.dest, s.type, baseOf(s, s.destId)) : [];
+        // 양쪽은 서로 다른 서버라 함께 읽는다
+        const [origin, dest] = await Promise.all([
+          spec.list(ctx.origin, s.type, baseOf(s, s.originId!)),
+          s.destId ? spec.list(ctx.dest, s.type, baseOf(s, s.destId)) : Promise.resolve([]),
+        ]);
         const destBase = s.destId ? baseOf(s, s.destId) : "";
         return Promise.all(
           pairByKey(origin, dest, spec.keyOf).map(async (p) => {
@@ -37,6 +40,7 @@ function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
               item: {
                 key: `${s.type}:${s.rel}::${p.key}`,
                 scope: s.label,
+                scopeRel: s.rel,
                 title: p.key,
                 status,
                 changes,
