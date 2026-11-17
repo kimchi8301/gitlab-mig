@@ -11,7 +11,8 @@
 |---|---|
 | GitLab 버전 차이 | 17 → 최신 Direct Transfer 테스트 성공. 문서상 버전 차이 제약은 이번 테스트에서 문제 없었음 |
 | GitLab 롤백 대비 동기화 | 기성 툴 대신 **커스텀 싱크 대시보드 개발** (웨이브 1~6, 그룹 대 그룹) |
-| GitLab AWS 구성 | **단일 노드(1K 레퍼런스 아키텍처) + S3 + 스냅샷**. HA(고가용성) 필요 시에만 3K 구성 |
+| CI/CD 도구 배치 | **GitLab·Jenkins·Nexus 모두 단일 AZ(가용영역)의 EC2에 설치** (결정) |
+| GitLab AWS 구성 | **단일 노드(1K 레퍼런스 아키텍처) + S3 + 스냅샷**. HA(고가용성)·3K 구성은 하지 않음 |
 | AD 연동 | LDAP(디렉터리 인증 프로토콜)로 연동 가능. 그룹 동기화는 유료 기능 |
 | Jenkins 부하·디스크 풀 | **빌드와 실행 분리** + 산출물 Nexus 보관이 핵심 |
 | 배포 방식 | 서비스당 EC2 2대(Multi-AZ) + **인플레이스 롤링**, CodeDeploy 위임 |
@@ -52,9 +53,9 @@
 
 ### 2.4 AWS 구성
 - ✅ 최소 레퍼런스 아키텍처는 피크 20 RPS(초당 요청수), 실측상 최대 약 1,000명 기준. 200명은 여유 있게 해당
-- ✅ 이 구성은 HA와 Cloud Native Hybrid를 지원하지 않음. HA 필요 시 3K 구성 변형
+- ✅ 이 구성은 HA와 Cloud Native Hybrid를 지원하지 않음 → 단일 AZ 결정과 맞음
 - 권장 구성
-  - EC2 1대에 Omnibus 설치 (Gitaly 동일 서버, Praefect 불필요)
+  - 단일 AZ의 EC2 1대에 Omnibus 설치 (Gitaly 동일 서버, Praefect 불필요)
   - EBS gp3 약 500GB + 정기 스냅샷
   - 아티팩트·LFS·업로드·백업은 S3
   - DB: RDS PostgreSQL 분리 또는 내장 DB (규모상 둘 다 가능)
@@ -109,7 +110,8 @@
   - 초기 전환 기간: 교체 전 AMI 생성, 최근 3개만 수명 주기 정책으로 보관
   - 서버 설정이 코드화되면 AMI 제외, 산출물 버전만으로 롤백
 
-### 3.7 Multi-AZ 구성 시 체크
+### 3.7 Multi-AZ 구성 시 체크 (서비스 서버 대상)
+- Jenkins 마스터·GitLab·Nexus는 단일 AZ EC2라서 이 항목 대상 아님
 - 서비스당 2대를 서로 다른 AZ(가용영역)에 배치
 - 세션: 서버 메모리 세션이면 교체 시 로그아웃 → 스티키 세션 또는 Redis 외부 세션
 - 공유 파일: EBS는 AZ 종속 → EFS 또는 S3
@@ -158,7 +160,7 @@ AS-IS 서버에서 확인할 항목과 결과별 방안: [GitLab](ASIS-확인항
 
 - [ ] Nexus 현재 버전, DB 종류(OrientDB/H2/PostgreSQL), 에디션(CE/Pro)
 - [ ] GitLab 라이선스 티어 및 LDAP 그룹 동기화 포함 여부
-- [ ] GitLab HA 필요 여부 (단일 노드 vs 3K 구성)
+- [x] GitLab HA 필요 여부 → 단일 AZ 단일 노드로 결정 (Jenkins·Nexus도 단일 AZ EC2)
 - [ ] 서비스별 EC2 2대 운영 가능 여부 (라이선스 협상 결과 연동)
 - [ ] OZ·JEUS 벤더 클라우드 라이선스 조건
 - [ ] 싱크 대시보드 화면 구성·API 흐름 설계 (추후 요청 예정)
