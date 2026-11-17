@@ -16,7 +16,6 @@ server/        최종 서버(AWS EC2 Rocky 9.5)에서 root로 번호 순서대�
   05-copy.sh       [승인] 콘텐츠 복사. 재실행 = 차분만
   06-verify.sh     수량·sha1 전수·docker 다이제스트·group·SNAPSHOT 메타데이터·업로드/다운로드·로그인 검증
   07-cutover.sh    [승인] 최종 차분(05) + 검증(06) → 전환 안내
-local-test/    로컬 Docker 검증 (run-all.sh: h2 전체 흐름, run-pg.sh: PostgreSQL 모드)
 ```
 
 ## 서버 실행 순서
@@ -107,12 +106,4 @@ export SRC_PASS=... TGT_ADMIN_PASS=... USER_INITIAL_PASSWORD=...   # 비밀값�
 
 ## 로컬 검증
 
-```bash
-cd local-test
-./run-all.sh     # 소스 3.18.1(mig-nexus-src) 준비·시험 데이터 → 대상(mig-nexus-tgt, Rocky 9.5 + systemd)에서 00~07
-./run-pg.sh      # PostgreSQL 모드: mig-nexus-pg(postgres:16) + mig-nexus-tgt-pg에서 00~06
-```
-
-- 포트: 소스 UI 18081 / docker 18083, 대상 UI 18082 / docker 18084. 네트워크 `mig-nexus-net`.
-- 비밀번호는 `local-test/.secrets.env`(최초 실행 시 무작위 생성, 로컬 전용).
-- 시험 데이터 적재(`seed-*.sh`)는 가짜 소스에만 Groovy Script API·쓰기를 씀. 이관 스크립트 자체는 소스에 쓰지 않음.
+로컬 Docker 검증 환경(`local-test/`)은 저장소에서 삭제함. 결과는 `RESULT.md`, 원본은 커밋 `dd34e1c` 참고.

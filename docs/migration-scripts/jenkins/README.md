@@ -16,7 +16,6 @@ server/                  최종 서버(AWS EC2, Rocky 9.5)에서 root로 실행
   06-cutover.sh          [승인] 온프레미스 quietDown(선택) → 최종 rsync → 재기동 → 재적용 → URL → 05 → 대기 해제
   prepare-home.sh        격리 스크립트(가이드 7.1). 04·06이 호출, 단독 실행 가능
   groovy/                API로 실행하는 읽기 전용·검증용 Groovy
-local-test/              로컬 Docker 검증 (소스 Tomcat+2.346.3, 대상 Rocky 9.5 systemd)
 ```
 
 ## 실행 순서 (환경마다 같은 스크립트, env만 다름)
@@ -56,18 +55,5 @@ sudo TARGET_API_TOKEN=... SRC_API_TOKEN=... ./06-cutover.sh     # [승인 3] 컷
 - 보안 그룹: 03 끝난 뒤 443 아웃바운드 닫기(04가 `ISOLATION_PROBE_URLS`로 실제 접속 시험), 06 뒤 운영 기준 개방
 - `SNAPSHOT_CMD`로 EBS 스냅샷 명령을 주면 tar 백업 대신 사용 (완료 대기까지 넣을 것)
 
-## 로컬 검증 실행
-```bash
-cd local-test
-python resolve-old-plugins.py work/plugin-versions.json <플러그인,...> > work/old-plugins.txt  # 구버전 플러그인 세트
-docker build -t mig-jenkins-src:2.346.3 -f src/Dockerfile .
-docker build -t mig-jenkins-tgt:rocky9.5 -f tgt/Dockerfile .
-docker network create mig-jenkins-net
-docker run -d --name mig-jenkins-src --network mig-jenkins-net -p 18080:8080 --env-file work/test-secrets.env mig-jenkins-src:2.346.3
-bash seed-builds.sh        # 빌드 이력
-bash run-all.sh            # 대상 컨테이너 재생성 → 00~06 실행 → RESULT 표
-```
-- 소스 http://localhost:18080/jenkins , 대상 http://localhost:18090 (계정 admin, 비밀번호는 `work/test-secrets.env`)
-- 대상은 systemd PID 1(`--privileged --cgroupns=host`)로 server/ 스크립트를 그대로 실행함
-- 아웃바운드 차단은 `isolate-target.sh on|off`(nftables)로 보안 그룹을 흉내냄
-- 시험 후 소스는 컷오버 결과로 quietDown 상태. 풀려면 소스 스크립트 콘솔에서 `Jenkins.get().doCancelQuietDown()`
+## 로컬 검증
+로컬 Docker 검증 환경(`local-test/`)은 저장소에서 삭제함. 결과는 `RESULT.md`, 원본은 커밋 `dd34e1c` 참고.
