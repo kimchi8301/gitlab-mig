@@ -1,0 +1,2 @@
+// scm-probe job 전용: 'Pipeline script from SCM'으로 컨트롤러가 이 파일을 가져올 수 있는지만 확인
+pipeline { agent none; stages { stage('probe') { steps { echo 'scm-probe: Jenkinsfile loaded from SCM' } } } }

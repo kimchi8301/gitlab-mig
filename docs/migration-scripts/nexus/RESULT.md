@@ -4,7 +4,7 @@
 
 - 3.18.1 → 3.98.1(bundle, 번들 Java 21, systemd) 설치·이관 스크립트 `server/00~07` 작성, 로컬 Docker에서 h2·postgres 두 모드 모두 끝까지 통과함.
 - 실패를 숨긴 항목 없음. 미검증·미지원은 아래 "남은 위험"에 정리함.
-- 컨테이너는 남겨 둠: `mig-nexus-src`(18081/18083), `mig-nexus-tgt`(18082/18084, h2), `mig-nexus-tgt-pg` + `mig-nexus-pg`(포트 미공개), `mig-nexus-tools`. 네트워크 `mig-nexus-net`.
+- 컨테이너는 남겨 둠: `mig-nexus-src`(18081/18083), `mig-nexus-tgt`(18082/18084, h2), `mig-nexus-tgt-pg` + `mig-nexus-pg`(포트 미공개), `mig-nexus-tools`. 네트워크 `mig-nexus-net`. 비밀번호는 `local-test/.secrets.env`(로컬 전용 무작위값).
 
 ## 만든 것
 
@@ -19,6 +19,7 @@
 | `server/05-copy.sh` | [승인] components API·경로 PUT+메타데이터 재빌드·skopeo sync, 재실행=차분 |
 | `server/06-verify.sh` | 수량, 경로+sha1 전수, docker 다이제스트, group, SNAPSHOT, 업로드/다운로드, 로그인 |
 | `server/07-cutover.sh` | [승인] 최종 차분+검증 → 전환 안내 |
+| `local-test/` | Rocky 9.5+systemd 대상 이미지, 시험 데이터 적재, `run-all.sh`(h2), `run-pg.sh`(postgres), 결과 `results.tsv`·`results-pg.tsv`·`run-all.out` |
 
 ## 로컬 검증 결과 (최종 실행 기준)
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Jenkins 자격증명(Secret file: mig-integ-maven-settings)으로 등록되는 settings.xml.
+     비밀번호는 파일에 없고, 빌드 때 withCredentials가 넣는 환경변수 NEXUS_USER/NEXUS_PASS로 채움 -->
+<settings>
+  <mirrors>
+    <mirror>
+      <id>nexus-public</id>
+      <mirrorOf>*</mirrorOf>
+      <url>http://mig-nexus-tgt:8081/repository/maven-public/</url>
+    </mirror>
+  </mirrors>
+  <servers>
+    <server><id>nexus-public</id><username>${env.NEXUS_USER}</username><password>${env.NEXUS_PASS}</password></server>
+    <server><id>nexus-releases</id><username>${env.NEXUS_USER}</username><password>${env.NEXUS_PASS}</password></server>
+    <server><id>nexus-snapshots</id><username>${env.NEXUS_USER}</username><password>${env.NEXUS_PASS}</password></server>
+  </servers>
+</settings>

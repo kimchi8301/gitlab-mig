@@ -1,0 +1,67 @@
+// mig-integ/sample-app 빌드 job
+//   GitLab checkout → JDK 8(Tool 'jdk8')로 빌드 → 대상 Nexus maven-releases에 mvn deploy(배포 전용 계정)
+//   → Nexus에서 다시 받아 sha1 비교 → 배포 job(sample-app-deploy, 파라미터 VERSION) 호출
+pipeline {
+  agent { label 'build' }
+  tools { jdk 'jdk8' }
+  options { timeout(time: 30, unit: 'MINUTES'); disableConcurrentBuilds() }
+  environment {
+    NEXUS = 'http://mig-nexus-tgt:8081'
+    GITLAB_REPO = 'http://gitlab-target/mig-integ/sample-app.git'
+  }
+  stages {
+    stage('checkout') {
+      steps { git url: env.GITLAB_REPO, branch: 'main', credentialsId: 'mig-integ-gitlab' }
+    }
+    stage('jdk') {
+      steps {
+        sh '''
+          echo "JAVA_HOME=$JAVA_HOME"
+          "$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | grep -E 'java[.](version|home) ='
+          mvn -v
+        '''
+      }
+    }
+    stage('build & deploy') {
+      steps {
+        script { env.APP_VERSION = "1.0.${env.BUILD_NUMBER}" }
+        withCredentials([file(credentialsId: 'mig-integ-maven-settings', variable: 'MVN_SETTINGS'),
+                         usernamePassword(credentialsId: 'mig-integ-nexus-deployer', usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASS')]) {
+          sh '''
+            set -e
+            rm -rf .m2   # 매 빌드 빈 로컬 저장소 → 의존성·플러그인을 모두 Nexus에서 받음
+            M="mvn -B -s $MVN_SETTINGS -Dmaven.repo.local=$WORKSPACE/.m2"
+            $M org.codehaus.mojo:versions-maven-plugin:2.16.2:set -DnewVersion=$APP_VERSION -DgenerateBackupPoms=false
+            $M clean deploy
+            $M dependency:list -DincludeScope=compile -DoutputFile=target/deps.txt >/dev/null && cat target/deps.txt
+            echo "BUILD_JDK_SPEC=$(cd target && "$JAVA_HOME/bin/jar" xf sample-app-$APP_VERSION.jar META-INF/MANIFEST.MF && grep Build-Jdk-Spec META-INF/MANIFEST.MF)"
+            echo "CLASS_MAJOR=$("$JAVA_HOME/bin/javap" -v -cp target/classes com.example.integ.App | grep 'major version')"
+            echo "RUN_JDK8=$("$JAVA_HOME/bin/java" -jar target/sample-app-$APP_VERSION.jar --print)"
+          '''
+        }
+      }
+    }
+    stage('verify nexus sha1') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'mig-integ-nexus-deployer', usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASS')]) {
+          sh '''
+            set -e
+            P=com/example/integ/sample-app/$APP_VERSION/sample-app-$APP_VERSION.jar
+            umask 077; printf 'user = "%s:%s"\n' "$NEXUS_USER" "$NEXUS_PASS" > .curlrc-nexus
+            curl -fsS -K .curlrc-nexus -o downloaded.jar "$NEXUS/repository/maven-releases/$P"
+            NEXUS_SHA1=$(curl -fsS -K .curlrc-nexus "$NEXUS/repository/maven-releases/$P.sha1")
+            rm -f .curlrc-nexus
+            L=$(sha1sum target/sample-app-$APP_VERSION.jar | cut -d' ' -f1)
+            D=$(sha1sum downloaded.jar | cut -d' ' -f1)
+            echo "NEXUS_PATH=maven-releases/$P"
+            echo "SHA1 local=$L downloaded=$D nexus=$NEXUS_SHA1"
+            [ "$L" = "$D" ] && [ "$L" = "$NEXUS_SHA1" ]
+          '''
+        }
+      }
+    }
+    stage('deploy') {
+      steps { build job: 'sample-app-deploy', parameters: [string(name: 'VERSION', value: env.APP_VERSION)] }
+    }
+  }
+}

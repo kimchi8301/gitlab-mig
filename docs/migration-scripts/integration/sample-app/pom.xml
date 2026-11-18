@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example.integ</groupId>
+  <artifactId>sample-app</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>jar</packaging>
+  <description>이관 후 통합 시험용 샘플 (GitLab → Jenkins(JDK 8) → Nexus → 서비스 서버)</description>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <maven.compiler.source>1.8</maven.compiler.source>
+    <maven.compiler.target>1.8</maven.compiler.target>
+    <!-- 대상 Nexus 주소 (mig-integ-net 안에서의 이름) -->
+    <nexus.url>http://mig-nexus-tgt:8081</nexus.url>
+  </properties>
+
+  <dependencies>
+    <!-- 외부 라이브러리: maven-public(group) → maven-central(proxy) 경유 -->
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-lang3</artifactId>
+      <version>3.14.0</version>
+    </dependency>
+    <!-- 이관된 컴포넌트: 소스 Nexus maven-releases에서 05-copy로 복사된 것 -->
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>demo-lib</artifactId>
+      <version>1.1.0</version>
+    </dependency>
+  </dependencies>
+
+  <distributionManagement>
+    <repository>
+      <id>nexus-releases</id>
+      <url>${nexus.url}/repository/maven-releases/</url>
+    </repository>
+    <snapshotRepository>
+      <id>nexus-snapshots</id>
+      <url>${nexus.url}/repository/maven-snapshots/</url>
+    </snapshotRepository>
+  </distributionManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <!-- Maven 3.6.3 기본 플러그인은 오래돼 버전 고정 (모두 Java 8에서 동작하는 판) -->
+        <plugin><artifactId>maven-clean-plugin</artifactId><version>3.3.2</version></plugin>
+        <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
+        <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.11.0</version></plugin>
+        <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin>
+        <plugin><artifactId>maven-jar-plugin</artifactId><version>3.3.0</version></plugin>
+        <plugin><artifactId>maven-install-plugin</artifactId><version>3.1.1</version></plugin>
+        <plugin><artifactId>maven-deploy-plugin</artifactId><version>3.1.1</version></plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifest>
+              <mainClass>com.example.integ.App</mainClass>
+              <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+      <!-- 서비스 서버가 jar 하나만 받아 실행하도록 의존성 포함 -->
+      <plugin>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>3.5.1</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals><goal>shade</goal></goals>
+            <configuration><createDependencyReducedPom>false</createDependencyReducedPom></configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

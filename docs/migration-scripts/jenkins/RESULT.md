@@ -18,8 +18,9 @@
 | `server/04-first-start.sh` | prepare-home → 아웃바운드 실제 접속 시험 → 백업 → [승인] → 기동 → 저널·failedPlugins·Old Data 검토 → 기준점 백업 |
 | `server/05-verify.sh` | 소스와 비교: item·유형·이력 번호, 뷰·사용자, 자격증명 해시, 비밀번호 로그인, 시험 빌드 |
 | `server/06-cutover.sh` | [승인] 소스 quietDown·진행 중 빌드 종료 대기(선택) → 백업 → 최종 rsync → 격리 → 기동·검토 → 재적용 Groovy → URL → 05 → 빌드 대기 해제 → 수동 작업 목록 출력 |
+| `local-test/` | 소스·대상 Dockerfile, 시드(사용자 2·자격증명 2·노드 1·job 6·폴더 1·뷰), 구버전 플러그인 선별기, 격리(nft), `run-all.sh` |
 
-## 로컬 검증 결과 (최종 코드 기준, 2026-11-17 실행)
+## 로컬 검증 결과 (`local-test/run-all.sh`, 최종 코드 기준 `local-test/work/run-all-20261117-174254.log`)
 | 항목 | 결과 | 근거 |
 |---|---|---|
 | systemd PID 1 (Rocky 9.5 컨테이너) | PASS | running |
@@ -92,3 +93,4 @@
 ## 남겨 둔 상태 (마스터 확인용)
 - 컨테이너 `mig-jenkins-src`(:18080/jenkins, 컷오버 결과로 quietDown 상태), `mig-jenkins-tgt`(:18090, 컷오버 완료·대기 해제), 네트워크 `mig-jenkins-net`
 - 대상 로그: `/var/log/jenkins-migration/`(stages.log, *-review.txt, *-verify.txt), 산출물: `/data/jenkins-migration/ref/`(preflight, plugins.txt, plugins-lock-local.txt)
+- 시험 계정 비밀번호: `local-test/work/test-secrets.env`(무작위 생성, 로컬 전용)

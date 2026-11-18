@@ -9,3 +9,5 @@ docs/migration-scripts/**/local-test/cache/
 docs/migration-scripts/**/local-test/.secrets.env
 docs/migration-scripts/**/local-test/*.log
 docs/migration-scripts/**/local-test/*.out
+docs/migration-scripts/integration/work/
+docs/migration-scripts/integration/logs/

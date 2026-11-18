@@ -20,7 +20,7 @@ else
 fi
 
 # 2) 패키지: Java 21 + 이관 도구
-pkgs=(fontconfig java-21-openjdk rsync unzip tar openssh-clients)
+pkgs=(fontconfig java-21-openjdk rsync unzip tar openssh-clients git-core)  # git-core: "Pipeline script from SCM" job이 컨트롤러에서 git을 실행함 (통합 테스트 D1)
 need=(); for p in "${pkgs[@]}"; do rpm -q "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ ${#need[@]} -gt 0 ]; then log "dnf install ${need[*]}"; timeout 900 dnf -y install "${need[@]}"; fi
 "$JAVA_BIN" -version 2>&1 | head -1 | grep -q '"21' || die "Java 21 아님: $JAVA_BIN"

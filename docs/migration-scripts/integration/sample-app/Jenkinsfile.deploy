@@ -1,0 +1,46 @@
+// mig-integ/sample-app-deploy 배포 job (빌드 job이 호출, 파라미터 VERSION)
+//   서비스 서버(mig-integ-app)에 deploy 계정으로 ssh → Nexus maven-releases에서 jar를 받아 Java 8로 실행 → HTTP 응답 확인
+pipeline {
+  agent { label 'build' }
+  parameters { string(name: 'VERSION', defaultValue: '', description: '배포할 sample-app 버전 (Nexus maven-releases)') }
+  options { timeout(time: 10, unit: 'MINUTES'); disableConcurrentBuilds() }
+  environment {
+    NEXUS = 'http://mig-nexus-tgt:8081'
+    APP_HOST = 'mig-integ-app'
+  }
+  stages {
+    stage('deploy') {
+      steps {
+        withCredentials([sshUserPrivateKey(credentialsId: 'mig-integ-app-ssh', keyFileVariable: 'KEY', usernameVariable: 'SSH_USER'),
+                         usernamePassword(credentialsId: 'mig-integ-nexus-reader', usernameVariable: 'R_USER', passwordVariable: 'R_PASS')]) {
+          sh '''
+            set -e
+            test -n "$VERSION"
+            SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/known_hosts -o BatchMode=yes -o ConnectTimeout=10 $SSH_USER@$APP_HOST"
+            URL="$NEXUS/repository/maven-releases/com/example/integ/sample-app/$VERSION/sample-app-$VERSION.jar"
+            # 읽기 계정은 표준입력으로만 넘김 (명령줄·로그에 남지 않게)
+            printf 'user = "%s:%s"\n' "$R_USER" "$R_PASS" | $SSH 'umask 077; cat > /opt/sample-app/.curlrc-nexus'
+            # 서버 쪽 절차는 표준입력 스크립트로 보냄 (인자: 버전, URL)
+            $SSH bash -s -- "$VERSION" "$URL" <<'REMOTE'
+set -e; cd /opt/sample-app; V=$1; U=$2
+rc=0; curl -fsS -m 60 -K .curlrc-nexus -o "sample-app-$V.jar.tmp" "$U" || rc=$?; rm -f .curlrc-nexus; [ "$rc" = 0 ]
+mv "sample-app-$V.jar.tmp" "sample-app-$V.jar"
+echo "SERVER_SHA1=$(sha1sum sample-app-$V.jar)"
+ln -sfn "sample-app-$V.jar" current.jar
+if [ -f app.pid ]; then kill "$(cat app.pid)" 2>/dev/null || true; sleep 2; fi
+nohup java -jar /opt/sample-app/current.jar 8080 > app.log 2>&1 < /dev/null &
+echo $! > app.pid
+echo "SERVER_JAVA=$(java -version 2>&1 | head -1)"
+REMOTE
+            OUT=
+            for i in $(seq 1 30); do OUT=$(curl -fsS -m 5 "http://$APP_HOST:8080/" 2>/dev/null || true); [ -n "$OUT" ] && break; sleep 1; done
+            echo "APP_RESPONSE=$OUT"
+            echo "$OUT" | grep -q "sample-app $VERSION |"
+            echo "$OUT" | grep -q "java=1.8"
+            $SSH 'tail -3 /opt/sample-app/app.log'
+          '''
+        }
+      }
+    }
+  }
+}
