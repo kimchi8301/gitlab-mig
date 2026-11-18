@@ -11,3 +11,7 @@ docs/migration-scripts/**/local-test/*.log
 docs/migration-scripts/**/local-test/*.out
 docs/migration-scripts/integration/work/
 docs/migration-scripts/integration/logs/
+
+# Claude Code 런타임 파일
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
