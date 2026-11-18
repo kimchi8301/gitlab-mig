@@ -73,6 +73,7 @@ li{margin:2px 0}
 <ul>
   <li><b>범위</b>: AWS 자원 구성 → GitLab·Nexus·Jenkins 신규 구축·이관 → 웨이브1(약 17개) 운영 전환. 웨이브는 1~9까지 있고, 웨이브2~9는 1/15 이후 별도 일정</li>
   <li><b>구성</b>: GitLab 1대, Nexus 1대, Jenkins는 환경별 3대(dev·stg·prod). 모두 단일 AZ(가용영역) EC2</li>
+  <li><b>Jenkins 이관</b>: 온프레미스 dev·stg·prod Jenkins를 각각 대응하는 TO-BE 서버로 홈 복사(1:1). 오픈 순서는 dev → stg → prod</li>
   <li><b>제외</b>: 앱 DB(오라클) 이관, OZ·JEUS 라이선스 협상 (선행조건으로만 관리)</li>
   <li><b>빌드·실행 분리</b>: 빌드는 전용 에이전트, 산출물은 Nexus에 버전별 보관, 서비스 EC2는 받아서 기동만</li>
   <li><b>배포 방식</b>: 기존 배포 방식을 유지하고 잡만 신규 Jenkins로 이전. 배포 방식 개선은 별도 검토 (본 계획 제외)</li>
@@ -95,7 +96,7 @@ li{margin:2px 0}
   <div class="n">완료 보고</div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div class="b b3"></div>
   <div class="n small">변경 동결</div><div></div><div></div><div></div><div></div><div></div><div class="fz"></div><div class="fz"></div><div></div><div></div>
 </div>
-<p class="small">GitLab·Nexus 운영 전환은 동결(12/24~1/1) 전 W5에 끝낸다. 동결 음영은 12/24부터이며 12/21~12/23은 prod Jenkins 준비에 쓴다. 웨이브1은 W5부터 dev 준비를 시작하고, 동결 기간에는 dev·stg 작업만 한다. 운영 전환은 1/5(화)·1/7(목)·1/12(화) 3회로 나눈다</p>
+<p class="small">GitLab·Nexus 운영 전환은 동결(12/24~1/1) 전 W5에 끝낸다. 동결 음영은 12/24부터이며 12/21~12/23은 prod Jenkins 준비에 쓴다. Jenkins 오픈은 dev 12/18(금 오전) → stg 12/22(화) → prod 1/5(화). 웨이브1은 W5부터 dev 준비를 시작하고, 동결 기간에는 dev·stg 작업만 한다. 운영 전환은 prod Jenkins 오픈 뒤 1/7(목)·1/12(화)·1/14(목) 3회로 나눈다</p>
 </div>
 
 <h2>3. 사전 결정 사항 (11/20까지)</h2>
@@ -153,10 +154,10 @@ li{margin:2px 0}
 <td><ul><li>AS-IS 3.18.1은 업그레이드하지 않음</li><li>최신 버전 설치(bundle, DB 결정 반영) → 설정 재생성 → API 복사 리허설 12/09~12/11</li><li>차분 복사 반복 → 컷오버 12/17(목), 당일 AS-IS Jenkins 자격증명 교체</li></ul></td>
 <td>AS-IS Jenkins가 신규 Nexus로 빌드·업로드 성공</td><td>나+엔지니어</td></tr>
 <tr><td>5. Jenkins 구축·이관</td><td class="c">12/03~01/13</td>
-<td><ul><li>dev·stg·prod 컨트롤러 신규 버전 설치·플러그인 (Java 21)</li><li>GitLab·Nexus 이관 영향도 반영 (주소·자격증명)</li><li>웨이브1 잡·파이프라인을 신규 버전에 맞게 이전</li><li>dev·stg 검증 (~12/23)</li><li>prod 컨트롤러 구성·스모크 테스트 (12/21~12/23)</li></ul></td>
-<td>웨이브1 잡이 신규 Jenkins dev·stg·prod에서 성공</td><td>나+엔지니어</td></tr>
+<td><ul><li>dev·stg·prod 컨트롤러 신규 버전 설치·플러그인 (Java 21)</li><li>온프레미스 dev·stg·prod Jenkins 홈을 각각 대응하는 TO-BE 서버로 복사(1:1, 환경별 env 파일)</li><li>GitLab·Nexus 이관 영향도 반영 (주소·자격증명)</li><li>오픈: dev 12/18 → stg 12/22 → prod 1/5. 앞 환경 오픈·검증 결과를 보고 다음 환경 진행</li><li>prod 컨트롤러 구성·스모크 테스트 (12/21~12/23), 오픈은 동결 이후</li></ul></td>
+<td>환경별 오픈 후 job·자격증명·빌드 검증 통과 (05-verify)</td><td>나+엔지니어</td></tr>
 <tr><td>6. 웨이브1</td><td class="c">12/14~01/15</td>
-<td><ul><li>dev 준비 12/14~12/18: 앱별 배포 대상 서버 확인, 잡 이전, dev 배포 (신규 GitLab 12/15·Nexus 12/17 기준)</li><li>stg 배포·고객 검수 12/21~12/31 (연말 검수 인력 사전 확인)</li><li>운영 전환 1/5(화)·1/7(목)·1/12(화) 3회, 차수당 약 6개, 예비일 1/14(목). 점심 배포 시간대 회피, DBA 일정 기준</li><li>전환 앱은 AS-IS 잡 비활성화</li><li>회고·템플릿 보완 → 웨이브2~9 일정 수립</li></ul></td>
+<td><ul><li>dev 준비 12/14~12/18: 앱별 배포 대상 서버 확인, 잡 이전, dev 배포 (신규 GitLab 12/15·Nexus 12/17 기준)</li><li>stg 배포·고객 검수 12/21~12/31 (연말 검수 인력 사전 확인)</li><li>운영 전환 1/7(목)·1/12(화)·1/14(목) 3회(prod Jenkins 1/5 오픈 뒤), 차수당 약 6개. 점심 배포 시간대 회피, DBA 일정 기준</li><li>회고·템플릿 보완 → 웨이브2~9 일정 수립</li></ul></td>
 <td>웨이브1 약 17개 운영 전환, 완료 보고 (1/15)</td><td>나+엔지니어</td></tr>
 </table>
 </div>
@@ -203,15 +204,14 @@ li{margin:2px 0}
 <div class="card">
 <ol>
   <li>환경별 컨트롤러(dev·stg·prod) 신규 버전 설치, 스팟 빌드 에이전트 구성. 컨트롤러·에이전트는 Java 21, 앱 빌드는 기존 JDK를 Tool로 병행</li>
-  <li>잡·자격증명을 환경별로 나눔 → dev·stg에는 prod 자격증명을 넣지 않음</li>
+  <li>환경별 1:1 복사: 온프레미스 dev → TO-BE dev, stg → stg, prod → prod. 자격증명도 환경별로 그대로 분리됨</li>
   <li>영향도 검토: GitLab·Nexus 주소(도메인 결정에 따름), 자격증명 교체 대상, 플러그인 호환성(구버전 플러그인은 최신판 신규 설치, Maven 유형 잡은 Pipeline 전환)</li>
   <li>잡 마이그레이션: 웨이브1 잡부터 신규 버전에 맞게 파이프라인 정비</li>
   <li>표준 Jenkinsfile: 빌드 → Nexus 업로드 → 기존 방식으로 배포</li>
-  <li>dev → stg → prod 스모크 순서로 검증</li>
-  <li>웨이브별 잡을 신규 Jenkins로 이전 → AS-IS 잡 비활성화</li>
+  <li>오픈 순서 dev(12/18) → stg(12/22) → prod(1/5). 환경마다 06-cutover로 최종 복사 후 전환하고, 해당 AS-IS Jenkins는 빌드 정지 상태로 유지</li>
   <li>정리 정책: 빌드 보관 개수·워크스페이스 정리·디스크 알람</li>
 </ol>
-<p class="small">롤백: 전환 앱은 AS-IS 잡을 다시 활성화하거나, 잡에 이전 버전을 지정해 Nexus 산출물로 재배포</p>
+<p class="small">롤백: 해당 환경의 AS-IS Jenkins 빌드를 재개하고 URL을 원복. 앱은 잡에 이전 버전을 지정해 Nexus 산출물로 재배포</p>
 </div>
 
 
@@ -223,10 +223,13 @@ li{margin:2px 0}
 <tr><td class="c">12/02</td><td>AWS 자원·네트워크 완료</td><td>넘으면 GitLab 오픈이 동결 이후로 밀림</td></tr>
 <tr><td class="c">12/15</td><td>GitLab 운영 오픈</td><td>리허설·사용자 검토 완료</td></tr>
 <tr><td class="c">12/17</td><td>Nexus 운영 전환</td><td>AS-IS Jenkins 빌드·업로드 확인</td></tr>
-<tr><td class="c">12/23</td><td>웨이브1 잡 신규 Jenkins stg 검증, prod 스모크</td><td>prod 컨트롤러 구성 포함</td></tr>
+<tr><td class="c">12/18</td><td>Jenkins dev 오픈</td><td>GitLab·Nexus 전환 완료</td></tr>
+<tr><td class="c">12/22</td><td>Jenkins stg 오픈</td><td>dev 오픈 후 이상 없음</td></tr>
+<tr><td class="c">12/23</td><td>prod 컨트롤러 구성·스모크 완료</td><td>오픈은 1/5</td></tr>
+<tr><td class="c">1/5</td><td>Jenkins prod 오픈</td><td>stg 운영 결과 이상 없음</td></tr>
 <tr><td class="c">12/18</td><td>웨이브1 dev 배포 완료</td><td>신규 GitLab·Nexus 전환 완료</td></tr>
 <tr><td class="c">12/31</td><td>웨이브1 stg 고객 검수 완료</td><td>검수 담당자 연말 가용</td></tr>
-<tr><td class="c">1/5 · 1/7 · 1/12</td><td>웨이브1 운영 전환 (약 17개, 예비 1/14)</td><td>DBA 일정 협의 완료</td></tr>
+<tr><td class="c">1/7 · 1/12 · 1/14</td><td>웨이브1 운영 전환 (약 17개, 예비일 없음)</td><td>DBA 일정 협의 완료</td></tr>
 <tr><td class="c">1/15</td><td>완료 보고</td><td>웨이브2~9 일정·인수인계 문서 포함</td></tr>
 </table>
 </div>
@@ -241,8 +244,8 @@ li{margin:2px 0}
 <tr><td>도메인 신규 사용으로 결정</td><td>Jenkins 잡 수백 개·소스 빌드 설정 수정</td><td>일괄 치환 스크립트 + 웨이브별 점검, 일정 재산정</td></tr>
 <tr><td>Nexus 컷오버 후 롤백</td><td>신규 업로드분 소실</td><td>롤백 판단 시한 D+2, 재빌드·수동 업로드로 보전</td></tr>
 <tr><td>Nexus CE 한도 초과</td><td>신규 컴포넌트 추가 중단</td><td>11/20까지 컴포넌트 수 집계, 초과 시 정리 또는 Pro 검토</td></tr>
-<tr><td>앱 DB(오라클) 일정</td><td>웨이브1 전환 선행조건 미충족</td><td>독립 DB 앱 우선 선정, DBA와 1/5~1/14 일정 확정</td></tr>
-<tr><td>웨이브1 규모(약 17개)</td><td>1/12까지 전환 미완료</td><td>3회 분할 + 예비일 1/14, 미완료분은 웨이브2로 이월</td></tr>
+<tr><td>앱 DB(오라클) 일정</td><td>웨이브1 전환 선행조건 미충족</td><td>독립 DB 앱 우선 선정, DBA와 1/7~1/14 일정 확정</td></tr>
+<tr><td>웨이브1 규모(약 17개)</td><td>1/14까지 전환 미완료 (prod Jenkins 1/5 오픈으로 예비일 없음)</td><td>3회 분할, 미완료분은 웨이브2로 이월</td></tr>
 <tr><td>웨이브1 dev 준비와 GitLab·Nexus 전환 겹침 (W5)</td><td>전환 장애 시 웨이브1 dev 지연</td><td>웨이브1 dev는 신규 GitLab·Nexus 정상 확인 후 착수, 12/16~12/17 장애 대응 우선</td></tr>
 </table>
 </div>

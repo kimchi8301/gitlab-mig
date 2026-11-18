@@ -142,6 +142,7 @@
             <tr><td><code>plugins/</code></td><td>참고용으로만 복사. 이름 목록을 뽑아 <strong>최신 코어 기준 최신판을 새로 받는다</strong></td></tr>
             <tr><td><code>nodes/</code></td><td>참고용으로만 복사. 서비스 서버 에이전트는 옮기지 않고 <strong>빌드 전용 EC2 에이전트를 새로 만든다</strong></td></tr>
             <tr><td>설치 형태</td><td><strong>모놀리식: RPM 패키지 + systemd</strong>. Java 21은 OS 패키지로 설치. Docker 미사용. dev·stg·prod 3대는 같은 골든 AMI와 같은 <code>plugins.txt</code>(6장)로 맞춘다</td></tr>
+            <tr><td>환경별 이관</td><td>온프레미스 dev·stg·prod Jenkins를 <strong>각각 대응하는 TO-BE 서버로 1:1 복사</strong>. 오픈 순서는 <strong>dev → stg → prod</strong>(앞 환경 오픈·검증 뒤 다음 환경)</td></tr>
             <tr><td>골든 AMI (4장)</td><td>OS·Java 21·Jenkins 패키지·서비스 설정만. 홈 내용은 넣지 않음 → 다른 AZ에서도 같은 AMI + 홈 스냅샷으로 기동</td></tr>
             <tr><td><code>workspace/</code>, <code>war/</code>, <code>cache/</code>, <code>tools/</code>, <code>logs/</code>, <code>queue.xml</code></td><td>복사하지 않음</td></tr>
           </tbody>

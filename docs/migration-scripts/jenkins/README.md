@@ -22,6 +22,8 @@ local-test/              로컬 Docker 검증 (소스 Tomcat+2.346.3, 대상 Roc
 ## 실행 순서 (환경마다 같은 스크립트, env만 다름)
 ```bash
 cd server && cp env.sample env && chmod 600 env   # ENV_NAME=dev|stg|prod 등 채움
+# 환경별 1:1: 온프레미스 dev→TO-BE dev, stg→stg, prod→prod. 서버마다 env의 ENV_NAME과 SRC_SSH_TARGET(해당 환경 AS-IS Jenkins)을 맞춘다
+# 오픈 순서: dev → stg → prod (앞 환경 오픈·검증 뒤 다음 환경)
 sudo ./00-preflight.sh          # 결과: $WORK_DIR/ref/preflight/summary.txt → NODE_LABEL_MAP_FILE 작성
 sudo ./01-install.sh            # 골든 AMI 빌드 단계로도 사용
 sudo ./02-copy-home.sh          # [승인 1] 대량 복사 시작 전
