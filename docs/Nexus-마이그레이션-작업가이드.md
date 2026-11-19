@@ -104,7 +104,11 @@ Nexus의 DB는 내장 H2 또는 외부 PostgreSQL 두 가지다. 설치본에 Po
 5. S3 버킷 생성 + EC2 IAM 역할 부여 → Blob Store 생성
 6. 기동 → CE 라이선스 동의(1.2) → 관리자 비밀번호 변경
 7. 기본 생성 리포지토리(`maven-releases`, `maven-snapshots`, `nuget-hosted` 등)는 3.18.1 구성과 겹치면 지운다
-8. 백업: DB(RDS 자동 백업 또는 H2 백업 태스크) · Blob Store · 데이터 디렉터리(`keystores/node` 포함)를 같은 시각에 받는다 ✅
+8. 백업: DB(RDS 자동 백업 또는 H2 백업 태스크) · Blob Store · 데이터 디렉터리(`keystores/node` 포함)를 같은 시각에 받는다 ✅. EC2는 단일 AZ에 두되 **백업은 Multi-AZ에 보관**한다
+   - Blob Store(S3): S3 Standard는 리전 내 AZ 3개 이상에 저장한다 ✅. One Zone-IA는 쓰지 않는다. 지우거나 덮어쓴 데이터를 되살릴 수 있게 버전 관리(versioning)를 켠다. 공식 문서는 S3 복제를 백업·재해 복구 수단으로 들고, 복제하려면 버전 관리가 있어야 한다 ✅
+   - DB(H2): `Admin - Backup H2 Database` 태스크는 로컬 디스크에 zip을 만든다 ✅ → 만든 뒤 S3 백업 버킷으로 복사한다 (예: cron에서 `aws s3 cp`)
+   - DB(RDS): 자동 백업·스냅샷은 리전 단위 S3에 저장된다 ✅. 다른 AZ에 복원되는지는 리허설에서 확인한다 (미확인)
+   - 데이터 디렉터리 EBS: Amazon Data Lifecycle Manager로 스냅샷을 하루 1회 이상 뜬다. 스냅샷은 리전 내 모든 AZ에 복제되고 어느 AZ에서든 복원할 수 있다 ✅
 
 ## 3. 설정 다시 만들기
 
@@ -221,6 +225,7 @@ source: `sonatype/nexus3:3.18.1`(OrientDB, Java 8, 익명 접근 끔), maven hos
 - [ ] 온프레미스 ↔ AWS 네트워크 경로와 대역폭 (복사 시간 산정)
 - [ ] **컴포넌트 수 확정 → DB 결정 (1.3)**
 - [ ] EC2 사양
+- [ ] 백업 주기·보관 기간 합의, 다른 AZ 복구 리허설 (2.2 백업)
 - [ ] 3.18.1의 `/service/rest/swagger.json`에서 쓸 수 있는 REST 엔드포인트 목록
 
 ## 참고 (공식 문서)

@@ -216,7 +216,13 @@
       <ol>
         <li>골든 AMI(4장)로 컨트롤러 EC2를 <strong>단일 AZ</strong>에 하나 띄운다</li>
         <li>홈은 별도 EBS 볼륨(gp3, 암호화)을 <code>/var/lib/jenkins</code>에 마운트한다. 루트 볼륨과 분리해 스냅샷·교체를 따로 할 수 있게 한다</li>
-        <li>스냅샷 일정을 건다 (Amazon Data Lifecycle Manager 또는 AWS Backup, 일 1회 이상). <span class="ok">확인</span> EBS 볼륨은 AZ에 묶이지만 스냅샷은 리전 단위라, 같은 리전의 다른 AZ에서 볼륨으로 복원할 수 있다</li>
+        <li>스냅샷 일정을 건다 (Amazon Data Lifecycle Manager 또는 AWS Backup, 일 1회 이상). <span class="ok">확인</span> EBS 볼륨은 AZ에 묶이지만 스냅샷은 리전 단위라, 같은 리전의 다른 AZ에서 볼륨으로 복원할 수 있다 → 컨트롤러는 단일 AZ에 두되 <strong>백업은 Multi-AZ에 보관</strong>한다 (dev·stg·prod 3대 모두, 복구는 4.4)
+          <ul>
+            <li><span class="ok">확인</span> 공식 문서는 파일시스템 스냅샷을 일관성이 가장 높은 백업 방법으로 든다</li>
+            <li><span class="ok">확인</span> 공식 문서는 <code>secrets/master.key</code>를 백업에 넣지 말고 따로 보관하라고 한다. 홈 스냅샷에는 이 파일이 들어가므로 스냅샷은 KMS로 암호화하고 복원 권한을 제한한다. 홈을 파일로 따로 백업하면 <code>master.key</code>는 빼고 별도 S3 버킷(S3 Standard, AZ 3개 이상)에 둔다</li>
+            <li>골든 AMI는 리전 단위 자원이라 다른 AZ에서도 같은 이미지로 띄운다 (4.4). 다른 AZ에서 띄우는 것은 리허설에서 확인한다 <span class="chk">미확인</span></li>
+          </ul>
+        </li>
         <li>앞단에 ALB 또는 nginx를 두고 TLS를 처리한다. 기존 URL이 <code>/jenkins</code> 같은 컨텍스트 경로를 썼다면 <code>JENKINS_PREFIX</code>로 같은 경로를 유지할지 정한다</li>
         <li>네트워크 (리허설 기간)
           <ul>
@@ -536,6 +542,7 @@ sudo journalctl -u jenkins -f | grep -E 'SEVERE|WARNING|Failed Loading plugin|Fa
         <li>최신 LTS의 최소 Remoting 버전 (2.479 기준 3107까지만 확인)</li>
         <li>EC2 OS 선택과 그 OS의 Jenkins 지원 등급</li>
         <li><code>init.groovy.d</code> 스크립트가 있으면 최신 코어에서 동작하는지</li>
+        <li>스냅샷 주기·보관 기간 합의, 다른 AZ 복구(4.4) 리허설</li>
       </ul>
       <p>이관이 끝난 뒤 새 서버의 설정을 코드로 관리하려면 JCasC(설정 코드화 플러그인)를 검토할 만하다.</p>
     </section>

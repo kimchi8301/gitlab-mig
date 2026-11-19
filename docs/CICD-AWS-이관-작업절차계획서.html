@@ -130,8 +130,8 @@ li{margin:2px 0}
 <tr><td class="c"></td><td>VPC 엔드포인트</td><td>SSM(서버 접속·관리)용: ssm·ssmmessages·ec2messages(인터페이스), s3(게이트웨이)</td></tr>
 <tr><td class="c"></td><td>ALB · Route53</td><td>GitLab·Jenkins·Nexus HTTPS 진입점, 내부 DNS 레코드 (도메인 결정에 따름). GitLab SSH(22)는 ALB가 못 받으므로 NLB 또는 EC2 직접 연결. 인증서는 ACM 가져오기 또는 신규 발급</td></tr>
 <tr><td class="c">GitLab</td><td>EC2 1대 + EBS gp3 · S3</td><td>Omnibus 단일 노드(1K 레퍼런스). EBS 약 500GB + 정기 스냅샷, 아티팩트·LFS·업로드·백업은 S3. HA는 하지 않고 <strong>백업은 Multi-AZ 보관</strong>(S3 Standard·EBS 스냅샷)</td></tr>
-<tr><td class="c">Nexus</td><td>EC2 1대 + 전용 EBS · S3</td><td>bundle 단일 설치(컨테이너 미사용). DB는 컴포넌트 수 확정 후 RDS PostgreSQL 또는 내장 H2 중 결정. Blob 저장소는 S3</td></tr>
-<tr><td class="c">Jenkins</td><td>컨트롤러 EC2 3대 (dev·stg·prod) + 전용 EBS</td><td>환경별 컨트롤러, JENKINS_HOME 전용 볼륨. 빌드는 컨트롤러에서 수행 안 함</td></tr>
+<tr><td class="c">Nexus</td><td>EC2 1대 + 전용 EBS · S3</td><td>bundle 단일 설치(컨테이너 미사용). DB는 컴포넌트 수 확정 후 RDS PostgreSQL 또는 내장 H2 중 결정. Blob 저장소는 S3. <strong>백업은 Multi-AZ 보관</strong>(S3 Standard·EBS 스냅샷)</td></tr>
+<tr><td class="c">Jenkins</td><td>컨트롤러 EC2 3대 (dev·stg·prod) + 전용 EBS</td><td>환경별 컨트롤러, JENKINS_HOME 전용 볼륨. 빌드는 컨트롤러에서 수행 안 함. <strong>백업은 Multi-AZ 보관</strong>(EBS 스냅샷, 다른 AZ 복구)</td></tr>
 <tr><td class="c"></td><td>빌드 에이전트 EC2</td><td>상시 일부 + 스팟(Spot). 서비스 서버에서 에이전트 제거</td></tr>
 <tr><td class="c">공통</td><td>IAM · CloudWatch</td><td>툴별 역할(S3 권한), 디스크·CPU 알람, 로그 중앙 수집</td></tr>
 </table>
