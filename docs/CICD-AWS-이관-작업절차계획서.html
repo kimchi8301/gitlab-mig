@@ -129,7 +129,7 @@ li{margin:2px 0}
 <tr><td class="c"></td><td>VPN / Direct Connect</td><td>온프레미스 연결. AD 389/636, 기존 GitLab·Nexus 이관 트래픽, AS-IS 서버 배포 경로</td></tr>
 <tr><td class="c"></td><td>VPC 엔드포인트</td><td>SSM(서버 접속·관리)용: ssm·ssmmessages·ec2messages(인터페이스), s3(게이트웨이)</td></tr>
 <tr><td class="c"></td><td>ALB · Route53</td><td>GitLab·Jenkins·Nexus HTTPS 진입점, 내부 DNS 레코드 (도메인 결정에 따름). GitLab SSH(22)는 ALB가 못 받으므로 NLB 또는 EC2 직접 연결. 인증서는 ACM 가져오기 또는 신규 발급</td></tr>
-<tr><td class="c">GitLab</td><td>EC2 1대 + EBS gp3 · S3</td><td>Omnibus 단일 노드(1K 레퍼런스). EBS 약 500GB + 정기 스냅샷, 아티팩트·LFS·업로드·백업은 S3</td></tr>
+<tr><td class="c">GitLab</td><td>EC2 1대 + EBS gp3 · S3</td><td>Omnibus 단일 노드(1K 레퍼런스). EBS 약 500GB + 정기 스냅샷, 아티팩트·LFS·업로드·백업은 S3. HA는 하지 않고 <strong>백업은 Multi-AZ 보관</strong>(S3 Standard·EBS 스냅샷)</td></tr>
 <tr><td class="c">Nexus</td><td>EC2 1대 + 전용 EBS · S3</td><td>bundle 단일 설치(컨테이너 미사용). DB는 컴포넌트 수 확정 후 RDS PostgreSQL 또는 내장 H2 중 결정. Blob 저장소는 S3</td></tr>
 <tr><td class="c">Jenkins</td><td>컨트롤러 EC2 3대 (dev·stg·prod) + 전용 EBS</td><td>환경별 컨트롤러, JENKINS_HOME 전용 볼륨. 빌드는 컨트롤러에서 수행 안 함</td></tr>
 <tr><td class="c"></td><td>빌드 에이전트 EC2</td><td>상시 일부 + 스팟(Spot). 서비스 서버에서 에이전트 제거</td></tr>
@@ -148,7 +148,7 @@ li{margin:2px 0}
 <td><ul><li>VPC·서브넷·보안 그룹(방화벽) 설계·생성</li><li>VPN/DX·AD 포트 오픈</li><li>EC2(GitLab 1·Nexus 1·Jenkins 3·에이전트)·EBS·S3·ALB·DNS</li><li>병행(우리 측): 설치 스크립트, Jenkinsfile 템플릿 준비</li></ul></td>
 <td>자원·네트워크 생성 (12/02), 온프레미스 통신 확인</td><td>Cloud Atch (나 검수)</td></tr>
 <tr><td>3. GitLab 구축·이관</td><td class="c">12/03~12/15</td>
-<td><ul><li>설치·LDAP·S3·백업 설정, 사용자 사전 생성 (12/03~12/04)</li><li>이관 12/07 → 재할당·보정 12/08 (이관본을 운영본으로 유지)</li><li>빅뱅 시: 사용자 검토 기간 12/09~12/14 (임시 도메인, 접근·권한·토큰 확인)</li><li>12/15(화) 쓰기 중지 → 최종 동기화 → 도메인 전환, 당일 AS-IS Jenkins 자격증명 교체·빌드 확인</li></ul></td>
+<td><ul><li>설치·LDAP·S3·백업(Multi-AZ 보관) 설정, 사용자 사전 생성 (12/03~12/04)</li><li>이관 12/07 → 재할당·보정 12/08 (이관본을 운영본으로 유지)</li><li>빅뱅 시: 사용자 검토 기간 12/09~12/14 (임시 도메인, 접근·권한·토큰 확인)</li><li>12/15(화) 쓰기 중지 → 최종 동기화 → 도메인 전환, 당일 AS-IS Jenkins 자격증명 교체·빌드 확인</li></ul></td>
 <td>오픈 후 clone·push·LDAP 로그인, AS-IS Jenkins 빌드 정상</td><td>나+엔지니어</td></tr>
 <tr><td>4. Nexus 구축·이관</td><td class="c">12/03~12/17</td>
 <td><ul><li>AS-IS 3.18.1은 업그레이드하지 않음</li><li>최신 버전 설치(bundle, DB 결정 반영) → 설정 재생성 → API 복사 리허설 12/09~12/11</li><li>차분 복사 반복 → 컷오버 12/17(목), 당일 AS-IS Jenkins 자격증명 교체</li></ul></td>
@@ -167,7 +167,7 @@ li{margin:2px 0}
 <h3>GitLab <span class="tag">12/03~12/15</span></h3>
 <div class="card">
 <ol>
-  <li>신규 GitLab 설치, AD(LDAP) 연동, S3·백업 설정</li>
+  <li>신규 GitLab 설치, AD(LDAP) 연동, S3·백업(Multi-AZ 보관, 다른 AZ 복구 시험) 설정</li>
   <li>사용자 사전 생성·AD 계정 매칭 (username을 AS-IS와 같게)</li>
   <li>관리자 설정 "Skip confirmation when administrators reassign placeholder users" 켜기 (사용자 가장 허용 필요) → 사용자별 수락 없이 재할당</li>
   <li>Direct Transfer(프로젝트 약 170개) → 소요 시간·누락 확인 → placeholder CSV 재할당. 이관본을 운영본으로 유지</li>

@@ -13,7 +13,7 @@
 | GitLab 롤백 대비 동기화 | 기성 툴 대신 **커스텀 싱크 대시보드 개발** (웨이브 1~9, 그룹 대 그룹) |
 | GitLab 오픈 방식·도메인 | 권장: **일괄(빅뱅) 오픈 + 기존 도메인 재사용** → Jenkins 잡 수정 최소화. 11/20 고객 합의 필요 (작업절차계획서 3장) |
 | CI/CD 도구 배치 | **GitLab·Jenkins·Nexus 모두 단일 AZ(가용영역)의 EC2에 설치** (결정). GitLab·Nexus 1대, Jenkins는 환경별 3대(dev·stg·prod) |
-| GitLab AWS 구성 | **단일 노드(1K 레퍼런스 아키텍처) + S3 + 스냅샷**. HA(고가용성)·3K 구성은 하지 않음 |
+| GitLab AWS 구성 | **단일 노드(1K 레퍼런스 아키텍처) + S3 + 스냅샷**. HA(고가용성)·3K 구성은 하지 않음. **백업은 Multi-AZ에 보관** (S3 Standard·EBS 스냅샷, 2.4) |
 | AD 연동 | LDAP(디렉터리 인증 프로토콜)로 연동 가능. 그룹 동기화는 유료 기능 |
 | Jenkins 부하·디스크 풀 | **빌드와 실행 분리** + 산출물 Nexus 보관이 핵심 |
 | 배포 방식 | 서비스당 EC2 2대(Multi-AZ) + **블루그린**, **Jenkins 배포 잡 하나로 일원화** (green EC2 생성 → SSM 배포 → 헬스체크 → 전환 → blue 삭제). CodeDeploy 미사용 |
@@ -60,6 +60,12 @@
   - EBS gp3 약 500GB + 정기 스냅샷
   - 아티팩트·LFS·업로드·백업은 S3
   - DB: RDS PostgreSQL 분리 또는 내장 DB (규모상 둘 다 가능)
+- 백업: **서버는 단일 AZ, 백업은 Multi-AZ** (결정). GitLab EC2가 있는 AZ가 멈춰도 다른 AZ에서 복구할 수 있게 함
+  - ✅ S3 Standard는 리전 내 AZ 3개 이상에 저장함 → 백업 버킷은 S3 Standard 사용. One Zone-IA는 단일 AZ라 쓰지 않음
+  - ✅ EBS 스냅샷은 리전 내 모든 AZ에 복제되고, 어느 AZ에서든 볼륨으로 복원 가능함
+  - ✅ `gitlab-backup create`는 `gitlab-secrets.json`·`gitlab.rb`와 S3(오브젝트 스토리지)에 있는 데이터를 백업하지 않음 → 설정·비밀값은 따로 S3에 복사하고, LFS·아티팩트 버킷은 버전 관리(versioning)를 켬
+  - ✅ 디스크 스냅샷은 공식 문서상 best-effort 백업임 → `gitlab-backup`(S3 업로드)을 기본으로 하고 EBS 스냅샷을 병행함
+  - 상세 절차: GitLab 작업가이드 3.5
 - ⚠️ 권장 vCPU·메모리 사양은 공식 페이지에서 추가 확인 필요
 
 ---
@@ -120,7 +126,7 @@
   - 서버 설정이 코드화되면 AMI 제외, 산출물 버전만으로 롤백
 
 ### 3.7 Multi-AZ 구성 시 체크 (서비스 서버 대상)
-- Jenkins 마스터·GitLab·Nexus는 단일 AZ EC2라서 이 항목 대상 아님
+- Jenkins 마스터·GitLab·Nexus는 단일 AZ EC2라서 이 항목 대상 아님. 단, GitLab 백업은 Multi-AZ에 보관함(2.4)
 - 서비스당 2대를 서로 다른 AZ(가용영역)에 배치
 - 세션: 서버 메모리 세션이면 교체 시 로그아웃 → 스티키 세션 또는 Redis 외부 세션
 - 공유 파일: EBS는 AZ 종속 → EFS 또는 S3
@@ -169,7 +175,8 @@ AS-IS 서버에서 확인할 항목과 결과별 방안: [GitLab](ASIS-확인항
 
 - [ ] Nexus 현재 버전, DB 종류(OrientDB/H2/PostgreSQL), 에디션(CE/Pro)
 - [ ] GitLab 라이선스 티어 및 LDAP 그룹 동기화 포함 여부
-- [x] GitLab HA 필요 여부 → 단일 AZ 단일 노드로 결정 (Jenkins·Nexus도 단일 AZ EC2)
+- [x] GitLab HA 필요 여부 → 단일 AZ 단일 노드로 결정 (Jenkins·Nexus도 단일 AZ EC2). 백업은 Multi-AZ 보관
+- [ ] GitLab 백업 주기·보관 기간 합의, 다른 AZ 복구 시험 일정 (GitLab 작업가이드 3.5)
 - [ ] GitLab 오픈 방식(빅뱅/웨이브별)·도메인(재사용/신규) 결정 (11/20)
 - [ ] 웨이브1 대상(약 17개, 독립 DB 우선)·DBA 전환 일정 협의
 - [ ] 서비스별 EC2 2대 운영·블루그린 동시 기동 가능 여부 (라이선스 협상 결과 연동)
