@@ -1,0 +1,624 @@
+<title>Nexus 이관 작업 가이드 (일괄 전환)</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* 레이아웃: 왼쪽 고정 목차 + 본문 한 단. 좁은 화면에서는 목차가 위로 접힌다. */
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --fg: #1b2330;
+    --muted: #5b6676;
+    --line: #dde2e9;
+    --accent: #1f6f5c;
+    --accent-soft: #e3f1ed;
+    --warn: #8a5a00;
+    --warn-soft: #fbf0d9;
+    --code-bg: #eef1f5;
+    --new: #1d4f91;
+    --new-soft: #e4edf9;
+    --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3541;
+      --accent: #6fcdb4; --accent-soft: #17332d; --warn: #f0c36a; --warn-soft: #3a2e12;
+      --code-bg: #232b36; --new: #8fb9f2; --new-soft: #1a2c45; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12161c; --surface: #1a2029; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3541;
+    --accent: #6fcdb4; --accent-soft: #17332d; --warn: #f0c36a; --warn-soft: #3a2e12;
+    --code-bg: #232b36; --new: #8fb9f2; --new-soft: #1a2c45; color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-body); font-size: 15px; line-height: 1.7;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 28px 64px;
+  }
+  .page { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; }
+  nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 20px); align-self: start; font-size: 13px; }
+  nav.toc strong { display: block; font-size: 11px; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  nav.toc a { display: block; padding: 4px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; }
+  nav.toc a:hover, nav.toc a:focus-visible { color: var(--fg); background: var(--code-bg); outline: none; }
+  nav.toc a.is-new { color: var(--new); font-weight: 600; }
+  main { min-width: 0; display: flex; flex-direction: column; gap: 36px; }
+
+  header.doc h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; font-weight: 700; text-wrap: balance; }
+  header.doc p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+
+  section { display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 20px; }
+  h2 { font-size: 20px; margin: 0; padding-bottom: 8px; border-bottom: 2px solid var(--line); font-weight: 700; text-wrap: balance; }
+  h3 { font-size: 16px; margin: 10px 0 0; font-weight: 600; }
+  h4 { font-size: 14.5px; margin: 6px 0 0; font-weight: 600; color: var(--muted); }
+  p { margin: 0; max-width: 74ch; }
+  ul, ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; max-width: 80ch; }
+  ul.check { list-style: none; padding-left: 0; }
+  ul.check li { padding-left: 24px; position: relative; }
+  ul.check li::before { content: ""; position: absolute; left: 0; top: .45em; width: 13px; height: 13px; border: 1.5px solid var(--muted); border-radius: 3px; }
+  a { color: var(--accent); }
+  code { font-family: var(--font-mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+  pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }
+  pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+
+  .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; font-size: 12.5px; color: var(--muted); background: var(--code-bg); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .ok, .chk, .tag-new { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: 3px; vertical-align: 1px; white-space: nowrap; }
+  .ok { background: var(--accent-soft); color: var(--accent); }
+  .chk { background: var(--warn-soft); color: var(--warn); }
+  .tag-new { background: var(--new-soft); color: var(--new); }
+  .note { background: var(--warn-soft); color: var(--fg); border-radius: 6px; padding: 10px 14px; font-size: 13.5px; }
+  .note strong { color: var(--warn); }
+  .added { background: var(--new-soft); border-radius: 6px; padding: 12px 16px; font-size: 14px; }
+  .added strong { color: var(--new); }
+
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .option { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .option h4 { margin: 0; color: var(--fg); font-size: 15px; }
+  .option .sub { font-size: 12.5px; color: var(--muted); }
+  .option dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; font-size: 13px; }
+  .option dt { color: var(--muted); white-space: nowrap; }
+  .option dd { margin: 0; }
+  .refs { font-size: 13.5px; }
+
+  @media (max-width: 860px) {
+    .page { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    nav.toc { position: static; border: 1px solid var(--line); border-radius: 6px; padding: 12px; background: var(--surface); }
+    nav.toc ol { flex-direction: row; flex-wrap: wrap; }
+    header.doc h1 { font-size: 23px; }
+  }
+
+  /* 표·그림 중심 구성용 추가 스타일 (외부 리소스 없음) */
+  .fig-wrap { background: #ffffff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  svg.fig { display: block; width: 100%; height: auto; }
+  svg.fig text { font-family: var(--font-body); }
+  .fig-cap { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .steps { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+  .step { border: 1px solid #d6b656; background: linear-gradient(#fff2cc, #ffe08a); color: #1b2330; border-radius: 6px; padding: 7px 11px; min-width: 112px; font-size: 12.5px; line-height: 1.45; }
+  .step b { display: block; font-size: 14px; }
+  .step.on { border-color: #555; background: #ffffff; }
+  .step.wait { border: 1.5px dashed #777; background: #ffffff; }
+  .step.dep { border: 1.5px dashed #b85450; background: #fff5f5; color: #8a2b27; }
+  .step.s3 { border-color: #82b366; background: linear-gradient(#d5e8d4, #b5dba0); }
+  .step.phase { border-color: #666; background: linear-gradient(#f5f5f5, #cfcfcf); }
+  .steps .arr { align-self: center; color: var(--muted); font-weight: 700; font-size: 16px; padding: 0 2px; }
+  details { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 0 14px; }
+  details[open] { padding-bottom: 12px; }
+  details > summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+  details > *:not(summary) { margin-top: 8px; }
+  td.ord { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); width: 1%; }
+  .no { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: 3px; vertical-align: 1px; white-space: nowrap; background: #f8cecc; color: #8a2b27; }
+  ul.tight { gap: 2px; }
+</style>
+
+<div class="page">
+  <nav class="toc" aria-label="목차">
+    <strong>목차</strong>
+    <ol>
+      <li><a href="#sv" class="is-new">한눈에 보기</a></li>
+      <li><a href="#s0" class="is-new">0. 결정 사항</a></li>
+      <li><a href="#s1" class="is-new">1. Phase 구성</a></li>
+      <li><a href="#s2">2. 사전 확인</a></li>
+      <li><a href="#s3" class="is-new">3. EC2 준비·업그레이드 경로</a></li>
+      <li><a href="#s4" class="is-new">4. P1 백업·S3 전송</a></li>
+      <li><a href="#s5" class="is-new">5. P1 같은 버전 복원·백업 검증</a></li>
+      <li><a href="#s6" class="is-new">6. P2 3.70.5 업그레이드</a></li>
+      <li><a href="#s7" class="is-new">7. P2 H2 전환</a></li>
+      <li><a href="#s8" class="is-new">8. P2 3.98.1 업그레이드</a></li>
+      <li><a href="#s9">9. 검증</a></li>
+      <li><a href="#s10" class="is-new">10. P1 이후 증분 복사</a></li>
+      <li><a href="#s11" class="is-new">11. P3 컷오버</a></li>
+      <li><a href="#s12" class="is-new">12. 롤백</a></li>
+      <li><a href="#s13" class="is-new">13. 신·구 병행 보안 위험</a></li>
+      <li><a href="#s14" class="is-new">14. 대안 (백업·복원 실패 시)</a></li>
+      <li><a href="#s15">15. 작업 전 확인 필요</a></li>
+      <li><a href="#s16">참고 (공식 문서)</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="doc">
+      <h1>Nexus Repository 온프레미스 → AWS 이관 작업 가이드 (일괄 전환: 백업·복원 후 업그레이드)</h1>
+      <p>기준: 전환방안 v3(<code>gitlab-dx/전환방안-v3.20261120.drawio</code>), Sonatype·AWS 공식 문서 (2026-11-23 확인)</p>
+      <p>소스: 온프레미스 3.18.1 · OrientDB · Java 8 · OSS, Blob 약 200GB</p>
+      <p>기존 <code>Nexus-마이그레이션-작업가이드.html</code>(REST 재구성 + 콘텐츠 복사)을 대체함. 기존 방식은 14장 대안으로만 남김</p>
+      <div class="legend">
+        <span><span class="ok">확인</span> 공식 문서 또는 로컬 Docker 시험(2026-11-16~17)으로 확인</span>
+        <span><span class="chk">미확인</span> 공식 문서에 없거나 확인 못 함, 작업 전 확인</span>
+        <span><span class="tag-new">변경</span> 기존 가이드(wave·REST 방식)와 달라진 부분</span>
+        <span><span class="no">불가</span> 되돌릴 수 없음·스냅샷만 가능</span>
+      </div>
+    </header>
+
+    <section id="sv">
+      <h2>한눈에 보기</h2>
+      <div class="fig-wrap"><svg class="fig" viewBox="0 0 1000 470" role="img" aria-labelledby="nxt nxd"><title id="nxt">Nexus 일괄 전환 흐름 (Nexus 1대, Phase 1~4)</title><desc id="nxd">온프레미스 Nexus 3.18.1을 S3로 백업해 AWS에 같은 버전으로 복원, P2에서 3.70.5 → H2 → 3.98.1, P2 끝~P3 T-0 증분 복사 후 DNS 전환, P4에서 온프레미스 Deprecated.</desc><defs><marker id="nxa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1b2330"/></marker><marker id="nxb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0066cc"/></marker></defs><rect x="130" y="10" width="205" height="32" rx="4" fill="#eceff3" stroke="#9ca3af"/><text x="232.5" y="31" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Phase 1 : Backup &amp; Restore</text><rect x="345" y="10" width="205" height="32" rx="4" fill="#eceff3" stroke="#9ca3af"/><text x="447.5" y="31" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Phase 2 : Version 업그레이드</text><rect x="560" y="10" width="205" height="32" rx="4" fill="#eceff3" stroke="#9ca3af"/><text x="662.5" y="31" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Phase 3 : 운영 반영</text><rect x="775" y="10" width="205" height="32" rx="4" fill="#eceff3" stroke="#9ca3af"/><text x="877.5" y="31" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Phase 4 : Wave1 ~ N</text><rect x="10" y="56" width="110" height="120" rx="5" fill="#e1d5e7" stroke="#9673a6"/><text x="65" y="120" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">온프레미스</text><rect x="10" y="188" width="110" height="60" rx="5" fill="#d5e8d4" stroke="#82b366"/><text x="65" y="216" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">S3</text><text x="65" y="232" text-anchor="middle" font-size="10.5" fill="#374151">백업 버킷</text><rect x="10" y="260" width="110" height="130" rx="5" fill="#fff2cc" stroke="#d6b656"/><text x="65" y="323" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">AWS</text><text x="65" y="339" text-anchor="middle" font-size="10.5" fill="#374151">EC2 · Rocky 9.5</text><rect x="136" y="66" width="193" height="100" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/><text x="232.5" y="104" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Nexus 3.18.1 · OrientDB</text><text x="232.5" y="120" text-anchor="middle" font-size="11"  fill="#374151">운영 · 유일한 쓰기 주체</text><text x="232.5" y="136" text-anchor="middle" font-size="11"  fill="#374151">DB 백업 태스크 + Blob 백업</text><rect x="351" y="66" width="193" height="100" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/><text x="447.5" y="104" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Nexus 3.18.1 · OrientDB</text><text x="447.5" y="120" text-anchor="middle" font-size="11"  fill="#374151">운영 · 쓰기 주체 유지</text><text x="447.5" y="136" text-anchor="middle" font-size="11"  fill="#374151">업그레이드·설정 변경 없음</text><rect x="566" y="66" width="193" height="100" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/><text x="662.5" y="104" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Nexus 3.18.1</text><text x="662.5" y="120" text-anchor="middle" font-size="11"  fill="#374151">T-0 쓰기 중지</text><text x="662.5" y="136" text-anchor="middle" font-size="11"  fill="#374151">→ 최종 증분 → DNS 전환</text><rect x="781" y="66" width="193" height="100" rx="5" fill="#fdecea" stroke="#b85450" stroke-width="1.5" stroke-dasharray="6 4"/><text x="877.5" y="104" text-anchor="middle" font-size="13" font-weight="700" fill="#8a2b27">Nexus 3.18.1 Deprecated</text><text x="877.5" y="120" text-anchor="middle" font-size="11"  fill="#374151">P3 검증 후 1~2주 읽기 전용</text><text x="877.5" y="136" text-anchor="middle" font-size="11"  fill="#374151">네트워크·자격증명 정리</text><rect x="136" y="196" width="193" height="44" rx="5" fill="#d5e8d4" stroke="#82b366" stroke-width="1.5"/><text x="232.5" y="214" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">DB .bak 3개 + blobs.tar 200GB</text><text x="232.5" y="230" text-anchor="middle" font-size="11"  fill="#374151">SSE-KMS · 1Gbps ≈ 30분</text><rect x="351" y="196" width="193" height="44" rx="5" fill="#ffffff" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="5 4"/><text x="447.5" y="214" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">S3 백업 보관</text><text x="447.5" y="230" text-anchor="middle" font-size="11"  fill="#374151">삭제 기한 P3+1개월 (합의 필요)</text><rect x="136" y="270" width="193" height="110" rx="5" fill="#fff2cc" stroke="#d6b656" stroke-width="1.5"/><text x="232.5" y="305" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Nexus 3.18.1 · OrientDB</text><text x="232.5" y="321" text-anchor="middle" font-size="11"  fill="#374151">같은 버전 복원 · Java 8</text><text x="232.5" y="337" text-anchor="middle" font-size="11"  fill="#374151">관리자 IP만 · 쓰기 없음</text><text x="232.5" y="353" text-anchor="middle" font-size="11"  fill="#374151">스냅샷 p1-3.18.1</text><rect x="351" y="270" width="193" height="110" rx="5" fill="#fff2cc" stroke="#d6b656" stroke-width="1.5"/><text x="447.5" y="305" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">3.70.5 → H2 전환 → 3.98.1</text><text x="447.5" y="321" text-anchor="middle" font-size="11"  fill="#374151">Java 8 → 21 (bundle 포함)</text><text x="447.5" y="337" text-anchor="middle" font-size="11"  fill="#374151">단계마다 EBS 스냅샷</text><text x="447.5" y="353" text-anchor="middle" font-size="11"  fill="#374151">되돌리기 불가 · 운영 영향 없음</text><rect x="566" y="270" width="193" height="110" rx="5" fill="#fff2cc" stroke="#d6b656" stroke-width="1.5"/><text x="662.5" y="305" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Nexus 3.98.1 · H2 / PG</text><text x="662.5" y="321" text-anchor="middle" font-size="11"  fill="#374151">DNS 전환 → 운영 시작</text><text x="662.5" y="337" text-anchor="middle" font-size="11"  fill="#374151">CE 한도 적용</text><text x="662.5" y="353" text-anchor="middle" font-size="11"  fill="#374151">롤백 시한 D+2</text><rect x="781" y="270" width="193" height="110" rx="5" fill="#fff2cc" stroke="#d6b656" stroke-width="1.5"/><text x="877.5" y="313" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2330">Nexus 3.98.1 운영</text><text x="877.5" y="329" text-anchor="middle" font-size="11"  fill="#374151">모든 빌드·배포가</text><text x="877.5" y="345" text-anchor="middle" font-size="11"  fill="#374151">AWS Nexus 산출물 사용</text><line x1="192.5" y1="166" x2="192.5" y2="194" stroke="#1b2330" stroke-width="1.5" marker-end="url(#nxa)"/><text x="186.5" y="184" text-anchor="end" font-size="10.5" fill="#1b2330">Backup</text><line x1="272.5" y1="240" x2="272.5" y2="268" stroke="#1b2330" stroke-width="1.5" marker-end="url(#nxa)"/><text x="278.5" y="258" font-size="10.5" fill="#1b2330">Restore</text><line x1="662.5" y1="166" x2="662.5" y2="266" stroke="#0066cc" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#nxb)"/><rect x="668.5" y="200" width="88.5" height="40" fill="#ffffff" opacity="0.9"/><text x="672.5" y="216" font-size="10.5" fill="#0066cc">증분 복사 (sha1)</text><text x="672.5" y="231" font-size="10" fill="#0066cc">P2 끝 · T-1 · T-0</text><text x="130" y="418" font-size="11.5" fill="#374151">Nexus는 1대이며 dev·stg·prd 구분 없음. P3 DNS 전환 전까지 AWS Jenkins도 온프레미스 Nexus를 씀. 환경별 Jenkins 전환 시점은 Jenkins 가이드 참고</text><rect x="130" y="438" width="26" height="14" rx="2" fill="#fff2cc" stroke="#d6b656" stroke-width="1.5"/><text x="162" y="449" font-size="11" fill="#374151">AWS 신규·활성</text><rect x="280" y="438" width="26" height="14" rx="2" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/><text x="312" y="449" font-size="11" fill="#374151">온프레미스 운영</text><rect x="430" y="438" width="26" height="14" rx="2" fill="#fdecea" stroke="#b85450" stroke-width="1.5" stroke-dasharray="6 4"/><text x="462" y="449" font-size="11" fill="#374151">Deprecated</text><rect x="580" y="438" width="26" height="14" rx="2" fill="#d5e8d4" stroke="#82b366" stroke-width="1.5"/><text x="612" y="449" font-size="11" fill="#374151">S3</text><rect x="730" y="438" width="26" height="14" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="5 4"/><text x="762" y="449" font-size="11" fill="#374151">보관·대기</text><line x1="880" y1="445" x2="910" y2="445" stroke="#0066cc" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#nxb)"/><text x="916" y="449" font-size="11" fill="#374151">증분 반영</text></svg></div>
+      <p class="fig-cap">색 규칙은 전환방안 v3 그림과 같음: 노란색 = AWS 신규·활성, 점선 = 대기, 빨간 점선 = Deprecated, 초록 = S3, 파란 점선 = 증분 복사</p>
+      <div class="tbl"><table><thead><tr><th>Phase</th><th>온프레미스 Nexus</th><th>AWS Nexus</th><th>쓰기 주체</th></tr></thead><tbody>
+<tr><td class="ord">P1</td><td>3.18.1 운영 · DB 백업 태스크 실행</td><td>3.18.1(OrientDB) 같은 버전 복원</td><td>온프레미스</td></tr>
+<tr><td class="ord">P2</td><td>3.18.1 운영 (변경 없음)</td><td>3.70.5 → H2 전환 → 3.98.1</td><td>온프레미스</td></tr>
+<tr><td class="ord">P3</td><td>쓰기 중지 → 최종 증분</td><td>3.98.1 운영 전환 (DNS)</td><td>T-0부터 AWS (온프레미스는 검증 후 Deprecated)</td></tr>
+<tr><td class="ord">P4</td><td>—</td><td>3.98.1 운영 · 서비스 앱 산출물 제공</td><td>AWS</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s0">
+      <h2>0. 결정 사항</h2>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>결정</th></tr></thead><tbody>
+<tr><td>전환 방식 <span class="tag-new">변경</span></td><td><strong>도구별·환경별 일괄 전환(Phase 1~3)</strong>. 서비스 앱만 Phase 4에서 wave별 이관. 기존 "wave별 순차 이관"은 폐기</td></tr>
+<tr><td>이관 방식 <span class="tag-new">변경</span></td><td><strong>백업·복원 후 업그레이드.</strong> 온프레미스 3.18.1 DB(OrientDB) 백업 + Blob → S3 → EC2에 같은 버전 3.18.1로 복원 → AWS에서 3.70.5 → H2 전환 → 3.98.1</td></tr>
+<tr><td>온프레미스 3.18.1</td><td><strong>업그레이드·설정 변경 없음.</strong> P3까지 쓰기 주체(운영 Nexus)로 유지. 백업 태스크 실행만 예외(4.1, 운영팀 승인)</td></tr>
+<tr><td>AWS Nexus 역할 (P1~P3) <span class="tag-new">변경</span></td><td>업그레이드 대상 사본. 빌드·배포 잡이 쓰지 않음(권장, 1.2). P3 전에 P1 이후 증분을 복사(10장)한 뒤 전환</td></tr>
+<tr><td>DB</td><td>CE(OSS)는 3.70.x에서 PostgreSQL로 갈 수 없어 <strong>먼저 H2로 전환</strong> <span class="ok">확인</span>. 3.98.1에서 PostgreSQL로 옮길지는 컴포넌트 수 확정 후 결정(8.3)</td></tr>
+<tr><td>진행 순서 <span class="tag-new">변경</span></td><td>같은 버전 복원(P1) → <strong>백업 검증</strong>(컴포넌트 수·blob·로그인, 5.3) → 스냅샷 → 업그레이드 단계마다 검증 → 스냅샷(P2) → 증분 복사·DNS 전환 → AWS Jenkins 배포에서 받기·올리기 확인(P3) → 롤백 시한(D+2)·읽기 전용 기간 후 <strong>온프레미스 Deprecated(P4)</strong>. 앞 단계 검증을 통과해야 다음 단계 진행</td></tr>
+<tr><td>설치 형태</td><td>EC2 1대(단일 AZ)에 bundle(tar.gz) 설치, systemd 서비스. 컨테이너 미사용. 백업은 Multi-AZ 보관(S3 Standard·EBS 스냅샷)</td></tr>
+</tbody></table></div>
+      <h3>기존 REST 방식 대비 차이</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>REST 재구성 (기존)</th><th>백업·복원 (이 가이드)</th><th>상태</th></tr></thead><tbody>
+<tr><td>설정(리포·역할·사용자·LDAP·Realm·태스크·cleanup 정책)</td><td>REST로 재구성</td><td>DB째 넘어감 → 재구성 작업 없음</td><td></td></tr>
+<tr><td>로컬 사용자 비밀번호·업로드 일시·업로더</td><td>재설정·변경됨</td><td>그대로 유지될 것으로 봄 (DB째 복원, 리허설에서 확인)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>docker OCI·nuget·pypi 등</td><td>못 옮김</td><td>Blob째 넘어감. 단 H2 전환 미지원 포맷(Bower, APK·Composer·CPAN·Puppet 등 커뮤니티 포맷)은 빠짐</td><td><span class="ok">확인</span></td></tr>
+<tr><td>버전 경유</td><td>없음 (바로 3.98.1)</td><td>AWS에서 3단계(3.18.1 → 3.70.5 → H2 → 3.98.1). downgrade 미지원 → 단계마다 EBS 스냅샷</td><td><span class="ok">확인</span></td></tr>
+<tr><td>P1 이후 업로드분</td><td>—</td><td>P3 전에 별도 증분 복사 (10장)</td><td></td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s1">
+      <h2>1. Phase 구성</h2>
+      <div class="steps"><div class="step phase"><b>P1 Backup &amp; Restore</b>3.18.1 복원<br>백업 검증 → 스냅샷</div><span class="arr" aria-hidden="true">→</span><div class="step phase"><b>P2 Version 업그레이드</b>3.70.5 → H2 → 3.98.1<br>단계마다 검증 → 스냅샷</div><span class="arr" aria-hidden="true">→</span><div class="step phase"><b>P3 운영 반영</b>증분 → DNS 전환<br>Jenkins 배포 확인</div><span class="arr" aria-hidden="true">→</span><div class="step phase"><b>P4 Wave1~N</b>서비스 앱 이관<br>온프레미스 Nexus Deprecated</div></div>
+      <ul class="tight"><li>AWS Jenkins 잡의 Nexus 주소는 P3 DNS 전환까지 온프레미스 그대로 → P1~P3 동안 AWS Jenkins도 온프레미스 Nexus 사용. 환경별 Jenkins 일정은 Jenkins 가이드</li></ul>
+      <h3>1.1 Phase별 Nexus 작업</h3>
+      <div class="tbl"><table><thead><tr><th>Phase</th><th>Nexus 작업</th><th>같은 Phase의 다른 도구</th></tr></thead><tbody>
+<tr><td>P1 Backup &amp; Restore</td><td>온프레미스 DB 백업(Export databases) + Blob 백업 → S3 → EC2에 3.18.1(OrientDB) 복원 → <strong>백업 검증</strong>(5.3) → 스냅샷</td><td>GitLab CE 17.1.2 같은 버전 복원. Jenkins 같은 버전 복원(대기, 온프레미스가 운영). AWS Jenkins는 온프레미스 Nexus 사용</td></tr>
+<tr><td>P2 Version 업그레이드</td><td>3.18.1 → 3.70.5 → OrientDB→H2 전환(DB migrator) → 3.98.1. 단계마다 9장 검증 → 스냅샷. (선택) H2→PostgreSQL. 끝나면 1차 증분(10장)</td><td>GitLab 경유 버전 업그레이드 + CE→EE. Jenkins 업그레이드·배포 확인(Nexus 주소는 온프레미스 그대로)</td></tr>
+<tr><td>P3 운영 반영</td><td>2차 증분(sha1 비교) → 쓰기 중지 → 최종 증분·검증 → DNS 전환 → AWS Jenkins 배포에서 받기·올리기 확인 → 온프레미스 3.18.1 읽기 전용(롤백 대비, D+2까지 롤백 가능)</td><td>GitLab 운영 전환. Jenkins는 GitLab·Nexus 전환 확인 뒤 prd 배포 확인(Jenkins 가이드)</td></tr>
+<tr><td>P4 Wave1~N</td><td>P3 확인 후 1~2주 읽기 전용을 거쳐 <strong>온프레미스 3.18.1 Deprecated</strong>(네트워크·자격증명 정리, 13장). AWS Nexus 변경 없음, 서비스 앱 배포 잡이 AWS Nexus 산출물 사용</td><td>서비스 앱 wave별 AWS 이관(EC2 2대 Multi-AZ, 블루그린, SSM)</td></tr>
+</tbody></table></div>
+      <h3>1.2 P1~P3 동안 쓰기 주체 (결정 필요)</h3>
+      <div class="tbl"><table><thead><tr><th>구분</th><th>내용</th></tr></thead><tbody>
+<tr><td>권장</td><td><strong>온프레미스 3.18.1을 P3까지 유일한 쓰기 주체로 둠.</strong> AWS Jenkins도 P3 DNS 전환까지 기존 Nexus 주소(온프레미스)로 업로드·다운로드 → AWS Nexus에는 P3 전까지 쓰기가 없어 증분 복사가 한 방향으로 끝남</td></tr>
+<tr><td>근거</td><td>P2 동안 AWS Nexus는 업그레이드·H2 전환으로 여러 번 멈춤. 양쪽에 쓰기가 생기면 역방향 복사까지 필요해짐</td></tr>
+<tr><td>반론</td><td>AWS Jenkins → 온프레미스 Nexus 트래픽이 VPN/DX를 지나 빌드가 느려질 수 있음 → P2 AWS Jenkins 배포 확인 때 소요 시간을 측정해 판단</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s2">
+      <h2>2. 사전 확인</h2>
+      <h3>2.1 현재 상태 수집</h3>
+      <p>확인 명령은 <code>gitlab-dx/docs/ASIS-확인항목-Nexus.md</code>(읽기 전용 명령, 로컬 3.18.1에서 확인)를 그대로 씀</p>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>확인 방법</th><th>기록·용도</th></tr></thead><tbody>
+<tr><td>버전·에디션</td><td>응답 헤더 <code>Server: Nexus/3.18.1-01 (OSS)</code> <span class="ok">확인</span></td><td>3.18.1, OSS</td></tr>
+<tr><td>DB 종류</td><td><code>ls $DATA/db</code> → <code>component</code> <code>config</code> <code>security</code> <span class="ok">확인</span></td><td>OrientDB</td></tr>
+<tr><td>Java</td><td><code>ps -ef | grep -i [n]exus</code>의 java 경로, <code>&lt;java&gt; -version</code></td><td>EC2 복원용 JVM 결정(3.2)</td></tr>
+<tr><td>설치·데이터 경로</td><td><code>-Dkaraf.data</code>(상대 경로라 <code>/proc/$PID/cwd</code> 기준으로 풂) <span class="ok">확인</span></td><td>EC2에서 같은 구조로 복원</td></tr>
+<tr><td>Blob Store</td><td>UI Blob Stores(종류·<strong>경로</strong>·건수·크기), <code>du -sh $DATA/blobs/*</code>, <code>*metrics.properties</code> <span class="ok">확인</span></td><td><strong>File, 약 200GB</strong>. 경로가 절대 경로면 EC2에서도 같은 경로로 복원(5.2)</td></tr>
+<tr><td>기존 DB 백업 태스크</td><td><code>ls -lt $DATA/backup</code>, <code>$DATA/log/tasks</code> <span class="ok">확인</span></td><td><code>.bak</code>이 있으면 태스크가 이미 있음 → 새로 만들지 않고 재사용</td></tr>
+<tr><td>리포 포맷 목록</td><td><code>GET /service/rest/v1/repositories</code> <span class="ok">확인</span></td><td>H2 전환 미지원 포맷(Bower·커뮤니티 포맷) 유무, helm·pypi·nuget v2 유무(7.3, 6.3)</td></tr>
+<tr><td>컴포넌트 수</td><td>리포별 <code>/v1/components</code>를 <code>continuationToken</code>이 없어질 때까지 <span class="ok">확인</span></td><td>CE 한도(2.2), DB 결정(8.3)</td></tr>
+<tr><td>하루 요청 수</td><td><code>wc -l $DATA/log/request.log</code> <span class="ok">확인</span></td><td>CE 한도(2.2)</td></tr>
+<tr><td>커스텀 파일</td><td><code>bin/nexus.vmoptions</code>, <code>etc/jetty/jetty-https.xml</code>, <code>$DATA/etc/nexus.properties</code></td><td>업그레이드 때 새 버전으로 옮길 값(6.2)</td></tr>
+<tr><td>Nexus 사용처</td><td>Jenkins <code>settings.xml</code>·Gradle·npm·docker 설정의 Nexus 주소</td><td>P3 DNS 전환 영향 범위</td></tr>
+</tbody></table></div>
+      <h3>2.2 CE 한도 <span class="tag-new">변경</span></h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>한도</td><td>총 컴포넌트 40,000개 · 하루 요청 100,000건을 넘으면 두 수치가 모두 한도 아래로 내려올 때까지 신규 컴포넌트 추가가 막힘 (DB 종류와 무관)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>적용 버전</td><td>3.18.1·3.70.5는 OSS라 한도 없음. <strong>3.77.0 이상(=3.98.1)부터 적용</strong>, 첫 기동 때 온보딩(라이선스 동의) 화면 → P2 마지막 단계(3.98.1)에서 처음 걸림</td><td><span class="ok">확인</span></td></tr>
+<tr><td>초과 시</td><td>P2 전에 온프레미스 정리(운영팀) 또는 Pro 검토. 3.98.1에서 추가가 막히면 P3 증분 복사도 실패함</td><td></td></tr>
+<tr><td>라이선스 동의</td><td>3.77.0 이상은 동의 전 GET·PUT 모두 403. API: <code>GET /service/rest/v1/system/eula</code> 응답의 <code>accepted</code>를 <code>true</code>로 바꿔 같은 주소로 POST</td><td><span class="ok">확인</span></td></tr>
+<tr><td>증분 복사</td><td>10장 복사 요청도 하루 요청 수에 들어감</td><td></td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s3">
+      <h2>3. AWS EC2 준비·업그레이드 경로</h2>
+      <h3>3.1 EC2·스토리지</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>기준</th><th>상태</th></tr></thead><tbody>
+<tr><td>OS·배치</td><td>Rocky Linux 9.5, 단일 AZ. 데이터 디렉터리는 전용 EBS(gp3) → 단계마다 스냅샷으로 되돌림</td><td></td></tr>
+<tr><td>EBS 크기</td><td>Blob 약 200GB + DB + H2 전환 작업 공간(<code>$data-dir/db</code> 크기의 3배, 최소 10GB) + S3에서 받은 백업 tar 임시 공간</td><td><span class="ok">확인</span></td></tr>
+<tr><td>메모리</td><td>H2 전환 도구는 가용 RAM 16GB 이상 필요 → P2 동안 32GiB급(S 프로파일 8vCPU/32GiB) 사용 또는 일시 상향</td><td><span class="ok">확인</span></td></tr>
+<tr><td>운영 사양</td><td>XS 4vCPU/16GiB · S 8vCPU/32GiB 중 결정</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>파일 핸들·디스크</td><td>핸들 부족 시 데이터 손실 → systemd <code>LimitNOFILE=65536</code>. 디스크 여유 4GB 미만이면 DB가 읽기 전용</td><td><span class="ok">확인</span></td></tr>
+<tr><td>S3 백업 버킷</td><td>버전 관리(versioning) 켬, SSE-KMS, 수명 주기 규칙으로 P1 백업 삭제 기한 설정(13장). One Zone-IA 미사용</td><td></td></tr>
+<tr><td>보안 그룹</td><td>P1~P2 동안 8081은 관리자 IP만 허용. ALB·DNS 연결은 P3 직전(13장)</td><td></td></tr>
+</tbody></table></div>
+      <h3>3.2 업그레이드 경로: 단계별 Java·DB·스냅샷·롤백 <span class="tag-new">변경</span></h3>
+      <div class="steps"><div class="step on"><b>3.18.1</b>OrientDB · Java 8<br>P1 복원</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>3.70.5</b>OrientDB · Java 8<br>P2-1</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>H2 전환</b>migrator 3.70.5<br>P2-2</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>3.98.1</b>H2 · Java 21<br>P2-3</div><span class="arr" aria-hidden="true">→</span><div class="step wait"><b>(선택) PostgreSQL</b>3.98.1 · migrator<br>8.3 결정 시</div></div>
+      <div class="tbl"><table><thead><tr><th>순서</th><th>단계</th><th>버전 · DB</th><th>Java</th><th>성공 후 스냅샷</th><th>실패 시 되돌리기</th><th>롤백 가능 여부</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>P1 복원</td><td>3.18.1 · OrientDB</td><td>OpenJDK 8 (OS 패키지) <span class="chk">미확인</span></td><td><code>nexus-p1-3.18.1</code></td><td>EC2 데이터 볼륨 초기화 → 같은 S3 백업으로 재복원</td><td><span class="ok">가능</span> 운영 영향 없음</td></tr>
+<tr><td class="ord">2</td><td>P2 3.70.5</td><td>3.70.5 · OrientDB</td><td>Java 8 (<code>java8</code> bundle) <span class="ok">확인</span></td><td><code>nexus-p2-3.70.5-orient</code></td><td>스냅샷 <code>nexus-p1-3.18.1</code>로 복귀</td><td><span class="no">스냅샷만</span> downgrade 미지원 <span class="ok">확인</span></td></tr>
+<tr><td class="ord">3</td><td>P2 H2 전환</td><td>3.70.5 · OrientDB → H2 (DB migrator 3.70.5)</td><td>OpenJDK 8·11 <span class="ok">확인</span></td><td><code>nexus-p2-3.70.5-h2</code></td><td><code>nexus.datastore.enabled=true</code> 삭제 → OrientDB로 기동 → blob store reconciliation. 또는 스냅샷 <code>-orient</code></td><td><span class="ok">가능</span> 설정 원복 <span class="ok">확인</span></td></tr>
+<tr><td class="ord">4</td><td>P2 3.98.1</td><td>3.98.1 · H2</td><td>Java 21 (bundle 포함) <span class="ok">확인</span></td><td><code>nexus-p2-3.98.1-h2</code></td><td>스냅샷 <code>nexus-p2-3.70.5-h2</code>로 복귀, 반복 실패 시 14장</td><td><span class="no">스냅샷만</span></td></tr>
+<tr><td class="ord">5</td><td>(선택) PostgreSQL</td><td>3.98.1 · H2 → PostgreSQL</td><td>bundle Java 21</td><td>—</td><td><code>Admin - Backup H2 Database</code> 백업 / 스냅샷 <code>nexus-p2-3.98.1-h2</code></td><td><span class="no">스냅샷·H2 백업</span></td></tr>
+<tr><td class="ord">6</td><td>P2 끝~P3 증분 복사</td><td>3.98.1 ← 온프레미스 3.18.1 (REST)</td><td>bundle Java 21</td><td>회차마다 실행 직전 <code>nexus-p3-pre-inc&lt;n&gt;</code></td><td>스냅샷 복귀 후 재실행 (10.4)</td><td><span class="ok">가능</span> 운영 영향 없음</td></tr>
+<tr><td class="ord">7</td><td>P3 운영 전환</td><td>3.98.1 (H2/PG)</td><td>bundle Java 21</td><td>—</td><td>DNS를 온프레미스로 원복 (3.18.1은 바뀌지 않음)</td><td><span class="ok">가능</span> 시한 D+2 <span class="ok">확인</span></td></tr>
+</tbody></table></div>
+      <details><summary>상세: 단계별 Java 근거</summary><ul class="tight">
+          <li>P1 3.18.1: 온프레미스와 같은 JVM 계열(Java 8). Rocky 9.5의 OpenJDK 8 패키지 이름·제공 여부는 <code>dnf list 'java-1.8.0-openjdk*'</code>로 확인 <span class="chk">미확인</span></li>
+          <li>P2 3.70.5: Java 8 또는 11. bundle도 <code>java8</code>/<code>java11</code> 두 종류. OrientDB는 Java 17을 지원하지 않아 DB 전환 전까지 8·11 유지 <span class="ok">확인</span></li>
+          <li>P2 H2 전환: DB migrator 3.70.5는 OpenJDK 8 또는 11 (Oracle JDK 미지원) <span class="ok">확인</span></li>
+          <li>P2 3.98.1: 3.71.0부터 Java 8·11 미지원. 3.87.0부터 bundle에 Java 21 포함 → OS Java 불필요. 이후 OpenJDK 8은 제거 <span class="ok">확인</span></li>
+        </ul></details>
+      <div class="tbl"><table><thead><tr><th>구분</th><th>내용</th></tr></thead><tbody>
+<tr><td>권장</td><td>P1~P2 중간까지 OpenJDK 8 하나로 가고 3.70.5는 <code>java8</code> bundle 사용 → 업그레이드와 JVM 변경을 한 번에 겹치지 않음</td></tr>
+<tr><td>반론</td><td>Java 8은 보안 패치가 적은 구버전 → AWS 쪽 노출을 관리자 IP로 막는 것으로 대신함(13장)</td></tr>
+</tbody></table></div>
+      <h3>3.3 내려받을 파일 (공식 배포처)</h3>
+      <div class="tbl"><table><thead><tr><th>파일</th><th>주소</th><th>상태</th></tr></thead><tbody>
+<tr><td>3.18.1 bundle</td><td><code>https://download.sonatype.com/nexus/3/nexus-3.18.1-01-unix.tar.gz</code></td><td><span class="ok">확인</span> 2026-11-23 HTTP 200</td></tr>
+<tr><td>3.70.5 bundle</td><td><code>https://download.sonatype.com/nexus/3/nexus-3.70.5-02-java8-unix.tar.gz</code> (또는 <code>-java11-</code>)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>DB migrator 3.70.5</td><td><code>https://download.sonatype.com/nexus/nxrm3-migrator/nexus-db-migrator-3.70.5-02.jar</code></td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.98.1 bundle</td><td><code>https://download.sonatype.com/nexus/3/nexus-3.98.1-01-linux-x86_64.tar.gz</code></td><td><span class="ok">확인</span> 기존 <code>01-install.sh</code>가 sha256 확인</td></tr>
+<tr><td>DB migrator 3.98.1 (PG 선택 시)</td><td><code>https://download.sonatype.com/nexus/nxrm3-migrator/nexus-db-migrator-3.98.1-01.jar</code></td><td><span class="ok">확인</span> HTTP 200</td></tr>
+<tr><td>주의</td><td>공식: migrator는 Nexus와 같은 버전을 씀. 구버전 migrator는 더 이상 받을 수 없다고 함 → 3.70.5 파일은 P1 전에 받아 S3에 보관. 각 파일의 <code>.sha256</code>을 같은 경로에서 받아 확인</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s4">
+      <h2>4. P1 백업·S3 전송</h2>
+      <div class="steps"><div class="step on"><b>DB 백업</b>온프레미스 태스크</div><span class="arr" aria-hidden="true">→</span><div class="step on"><b>Blob 복사</b>태스크 직후</div><span class="arr" aria-hidden="true">→</span><div class="step s3"><b>S3 업로드</b>SSE-KMS</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>EC2 복원</b>5장</div></div>
+      <h3>4.1~4.3 절차</h3>
+      <div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>DB 백업 (온프레미스 3.18.1) <span class="ok">확인</span></td><td>태스크 <code>Admin - Export databases for backup</code> 실행 → <code>component-</code>·<code>config-</code>·<code>security-&lt;timestamp&gt;.bak</code> (H2 전환 도구도 이 세 파일을 씀)</td><td><strong>운영팀 승인·실행.</strong> 태스크가 없으면 새로 만들어야 함 → 온프레미스 DB에 쓰기 발생("소스 설정 변경 금지"의 예외). 이미 있으면 수동 실행만</td><td>config·security·component DB만 백업, <strong>Blob은 백업 안 함</strong>. 실행 동안 리포 잠시 읽기 전용 <span class="ok">확인</span>. 배포 없는 시간대(월·수·금 점심 회피). 읽기 전용 시간 리허설 실측 <span class="chk">미확인</span></td></tr>
+<tr><td class="ord">2</td><td>Blob·설정 파일 백업</td><td><strong>DB 백업 태스크가 끝난 직후 Blob 복사.</strong> 함께: <code>$DATA/keystores/node/</code>(노드 ID) <span class="ok">확인</span>, <code>$DATA/etc/</code>, 설치 폴더 <code>bin/nexus.vmoptions</code>·<code>etc/</code> 중 바꾼 파일</td><td>작업자</td><td>공식: DB와 Blob은 "거의 같은 시각"에 백업 <span class="ok">확인</span>. 순서는 공식 문서에 없음 <span class="chk">미확인</span> → Blob이 DB보다 약간 새로움(DB가 가리키는 Blob이 빠지지 않음), 차이는 10장 증분으로 채움</td></tr>
+<tr><td class="ord">3</td><td>가져가지 않을 것 확인</td><td><code>$DATA/db</code> 폴더 자체(실행 중 복사는 일관성 없음), <code>$DATA/log</code>, 캐시성 폴더</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">4</td><td>S3 전송</td><td><code>tar | aws s3 cp - … --expected-size --sse aws:kms</code> (아래 상세)</td><td>작업자 (IAM 임시 자격증명·프로파일)</td><td>200GB ÷ 1Gbps ≈ 27분(이론값, v3 그림 "약 30분"). 실제는 디스크 읽기·작은 파일 수에 좌우 → 리허설 실측 <span class="chk">미확인</span>. <code>ionice -c3 nice</code>로 낮은 우선순위</td></tr>
+<tr><td class="ord">5</td><td>리포별 blob 건수 기록</td><td><code>blobs/*/metrics.properties</code></td><td>작업자</td><td>복원 후 비교용</td></tr>
+<tr><td>대안</td><td>온프레미스에 AWS CLI·자격증명을 둘 수 없을 때</td><td>EC2에서 VPN 경유 <code>rsync</code>/<code>ssh tar</code>로 당겨옴 (S3에는 EC2가 올림)</td><td>온프레미스 정책 확인</td><td><span class="chk">미확인</span></td></tr>
+</tbody></table></div>
+      <details><summary>상세: S3 전송 명령·근거</summary><pre><code># 온프레미스 서버(또는 Blob을 마운트한 백업 서버)에서. 자격증명은 IAM 임시 자격증명·프로파일로 주입
+BK=s3://&lt;backup-bucket&gt;/nexus/p1/&lt;YYYYMMDD-HHMM&gt;
+SIZE=$(du -sb $DATA/blobs | cut -f1)
+# 50GB가 넘는 스트림은 --expected-size가 없으면 파트 수 한도(10,000)로 실패할 수 있음
+tar -C $DATA -cf - blobs | aws s3 cp - $BK/blobs.tar --expected-size $SIZE --sse aws:kms --sse-kms-key-id &lt;kms-key&gt;
+tar -C $DATA -cf - backup/*-&lt;timestamp&gt;.bak keystores/node etc | aws s3 cp - $BK/db-etc.tar --sse aws:kms --sse-kms-key-id &lt;kms-key&gt;
+# 리포별 blob 건수(blobs/*/metrics.properties)를 함께 기록해 두고 복원 후 비교</code></pre>
+        <ul class="tight"><li><span class="ok">확인</span> <code>aws s3 cp -</code>는 표준 입력 스트림 업로드, <code>--expected-size</code>는 50GB 초과 스트림에 필요, <code>--sse aws:kms</code>·<code>--sse-kms-key-id</code> 지원 (AWS CLI 문서)</li></ul></details>
+    </section>
+
+    <section id="s5">
+      <h2>5. P1 같은 버전 복원 (EC2, 3.18.1)</h2>
+      <h3>5.1 원칙</h3>
+      <div class="tbl"><table><thead><tr><th>원칙</th><th>상태</th></tr></thead><tbody>
+<tr><td>OrientDB 백업은 <strong>백업한 버전과 같은 3.18.1</strong>에 복원한 뒤 Nexus 자체 업그레이드로 올림. 다른 버전에 바로 복원하는 공식 절차는 없음 (Sonatype OrientDB 복원 페이지 <code>restore-exported-databases.html</code>가 2026-11-23 현재 404라 원문 확인 못 함)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>3.71.0 이상은 OrientDB 미지원 → OrientDB 백업을 3.98.1에 바로 넣을 수 없음</td><td><span class="ok">확인</span></td></tr>
+<tr><td>OrientDB 백업은 PostgreSQL과 호환되지 않음</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+      <h3>5.2 절차</h3>
+      <div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>OS 준비</td><td>OpenJDK 8 설치, <code>nexus</code> 사용자 생성, 데이터 EBS를 온프레미스와 같은 경로 구조로 마운트</td><td>작업자</td><td>Blob Store 경로가 절대 경로면 같은 절대 경로</td></tr>
+<tr><td class="ord">2</td><td>3.18.1 설치</td><td>bundle을 <code>/opt/sonatype/nexus-3.18.1-01</code>에 풀고 <code>/opt/sonatype/nexus</code> 심볼릭 링크. <code>nexus.vmoptions</code>의 <code>-Dkaraf.data</code>를 데이터 EBS 절대 경로로</td><td>작업자</td><td><strong>복원 전에 기동하지 않음</strong> (첫 기동이 빈 DB를 만듦)</td></tr>
+<tr><td class="ord">3</td><td>백업 풀기</td><td>S3에서 <code>blobs.tar</code>·<code>db-etc.tar</code> → <code>$DATA/blobs</code>, <code>$DATA/keystores/node</code>, <code>$DATA/etc</code>. 소유자 <code>nexus</code></td><td>작업자</td><td></td></tr>
+<tr><td class="ord">4</td><td>.bak 배치</td><td><code>.bak</code> 3개를 <code>$DATA/restore-from-backup/</code>에</td><td>작업자</td><td><span class="chk">미확인</span> 공식 페이지 404. 검색 요약상 3.10.1 이상은 <code>restore-from-backup</code>, 3.10.0 이하는 <code>backup</code>. 리허설에서 로그로 확인</td></tr>
+<tr><td class="ord">5</td><td>기동</td><td>systemd 등록(8.2와 같은 유닛, <code>LimitNOFILE=65536</code>) → <code>nexus.log</code>에서 복원·기동 확인</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">6</td><td>인덱스·정합</td><td><code>Repair - Rebuild repository search</code> 실행 <span class="ok">확인</span>. DB·Blob이 어긋나면 <code>Repair - Reconcile component database from blob store</code> <span class="ok">확인</span></td><td>작업자</td><td>검색 인덱스는 DB 백업에 없음 <span class="chk">미확인</span>. Reconcile은 평상시 사용 금지, 백업 복원 때만</td></tr>
+<tr><td class="ord">7</td><td>검증·스냅샷</td><td>5.3 백업 검증 통과 → EBS 스냅샷 <code>nexus-p1-3.18.1</code></td><td>작업자</td><td></td></tr>
+</tbody></table></div>
+      <h3>5.3 백업 검증 (같은 버전 3.18.1, 업그레이드 전) <span class="tag-new">변경</span></h3>
+      <ul class="tight"><li>업그레이드가 섞이기 전에 "백업만으로 복구되는가"를 확인하는 단계. 통과해야 스냅샷 <code>nexus-p1-3.18.1</code>을 찍고 P2 진행</li><li>기준값은 P1 백업 시각의 온프레미스 값(4장에서 기록). 백업 이후 온프레미스 업로드분은 10장 증분 대상이라 차이로 보지 않음</li></ul>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>방법</th><th>통과 기준</th><th>상태</th></tr></thead><tbody>
+<tr><td>기동·복원 로그</td><td><code>nexus.log</code>에 <code>Started Sonatype Nexus</code>, 복원 단계 오류 없음</td><td>오류 0건</td><td>복원 로그 문구 <span class="chk">미확인</span></td></tr>
+<tr><td>설정</td><td>리포 수·포맷·유형, 역할·사용자 수, blob store, 태스크, LDAP·Realm 목록</td><td>온프레미스와 같음</td><td></td></tr>
+<tr><td>컴포넌트 수</td><td>리포별 <code>/v1/components</code>를 <code>continuationToken</code>이 없어질 때까지 (2.1과 같은 방법)</td><td>백업 시각 값과 같음</td><td><span class="ok">확인</span> 방법</td></tr>
+<tr><td>경로+sha1</td><td><code>06-verify.sh</code> (소스 온프레미스 ↔ 대상 AWS 3.18.1)</td><td>차이는 백업 이후 업로드분만</td><td>3.18.1 대상 <span class="chk">미확인</span></td></tr>
+<tr><td>Blob</td><td>blob store별 <code>*metrics.properties</code>의 <code>blobCount</code>·<code>totalSize</code>를 4장 5번 기록값과 비교 + 리포별 샘플 asset 내려받아 sha1 비교</td><td>건수·크기 같음, sha1 일치. 어긋나면 5.2 6번 Reconcile 후 재확인</td><td><span class="ok">확인</span> 지표 위치</td></tr>
+<tr><td>로그인</td><td>관리자, 로컬 사용자(<strong>기존 비밀번호</strong>), LDAP 사용자</td><td>모두 성공</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>이력 보존</td><td>샘플 asset의 업로드 일시·업로더</td><td>온프레미스와 같음</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>실패 시</td><td>12장 "P1 복원 실패" → 재복원. 반복 실패면 백업 쪽 문제로 보고 4장 재실행</td><td>스냅샷 찍지 않음</td><td></td></tr>
+</tbody></table></div>
+      <div class="note"><strong>주의</strong> 복원본은 proxy 리포·LDAP·이메일 설정까지 온프레미스와 같음 → P1~P2 동안 LDAP 바인드·원격 proxy 요청이 AWS에서도 나감. 보안 그룹 아웃바운드·LDAP 측 허용을 미리 확인 <span class="chk">미확인</span></div>
+    </section>
+
+    <section id="s6">
+      <h2>6. P2 3.18.1 → 3.70.5 업그레이드</h2>
+      <div class="steps"><div class="step on"><b>3.18.1</b>OrientDB</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>3.70.5</b>OrientDB · java8 bundle</div><span class="arr" aria-hidden="true">→</span><div class="step wait"><b>H2 전환</b>7장</div></div>
+      <h3>6.1 가능 여부·경유 버전</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>경유 버전</td><td>공식 Upgrade Paths: "Upgrading from 3.1.0 or later" → "Upgrade to the latest available 3.x version". 3.18.1 → 3.70.5 사이 <strong>필수 경유 버전 없음</strong></td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.70.x 위치</td><td>OrientDB와 Java 8·11을 지원하는 마지막 버전대. OrientDB 사용자는 3.70.5로 올린 뒤 DB를 전환해야 3.71+로 갈 수 있음</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.21.2</td><td>Groovy 스크립트 기본 비활성화</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.26.0</td><td>Jetty 변경으로 기존 <code>jetty-https.xml</code> 사용 불가</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.41.0 이후</td><td>pypi 리포 메타데이터 재빌드 태스크 필요</td><td><span class="ok">확인</span></td></tr>
+<tr><td>소요 시간</td><td>3.18.1 → 3.70.5 첫 기동 때 DB 스키마 갱신 시간 (리허설 실측)</td><td><span class="chk">미확인</span></td></tr>
+</tbody></table></div>
+      <h3>6.2 절차 (in-place, bundle)</h3>
+      <div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>EBS 스냅샷</td><td>스냅샷 생성 완료 확인</td><td>작업자</td><td>downgrade 미지원 → 되돌리기는 백업 복원뿐 <span class="ok">확인</span></td></tr>
+<tr><td class="ord">2</td><td>정지</td><td>systemd로 정지, 완전히 멈췄는지 확인</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">3</td><td>새 버전 배치</td><td><code>nexus-3.70.5-02-java8-unix.tar.gz</code> → <code>/opt/sonatype/nexus-3.70.5-02</code>, 심볼릭 링크 교체</td><td>작업자</td><td>데이터 디렉터리는 그대로</td></tr>
+<tr><td class="ord">4</td><td>설정 옮김</td><td>기존 <code>bin/nexus.vmoptions</code>·<code>etc/</code> 수정분을 새 버전 파일과 비교해 옮김 (<code>-Dkaraf.data</code>, 힙·direct memory) <span class="ok">확인</span></td><td>작업자</td><td><code>jetty-https.xml</code>은 옮기지 않음(HTTPS는 ALB에서)</td></tr>
+<tr><td class="ord">5</td><td>기동·확인</td><td>로그 확인 → 로그인 → 9장 P2 항목</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">6</td><td>pypi 재빌드</td><td>pypi 리포가 있으면 메타데이터 재빌드 태스크</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">7</td><td>스냅샷</td><td><code>nexus-p2-3.70.5-orient</code></td><td>작업자</td><td>성공 시</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s7">
+      <h2>7. P2 OrientDB → H2 전환 (3.70.5)</h2>
+      <div class="steps"><div class="step "><b>Export DB</b>3.70.5 태스크</div><span class="arr" aria-hidden="true">→</span><div class="step on"><b>Nexus 정지</b></div><span class="arr" aria-hidden="true">→</span><div class="step "><b>migrator</b>--migration_type=h2</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>nexus.mv.db 배치</b>datastore.enabled=true</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>기동</b>재빌드 끝까지 대기</div></div>
+      <h3>7.1 전제</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>CE와 PostgreSQL</td><td>3.70.x에서 PostgreSQL 전환은 Pro 라이선스 필요. CE(OSS)는 먼저 H2로 전환, PostgreSQL은 3.77.0 이후 릴리스에서만</td><td><span class="ok">확인</span></td></tr>
+<tr><td>방향</td><td>한 방향. OrientDB로 되돌리는 전환은 없음(단, 7.4 설정 원복으로 기존 OrientDB 파일 재사용 가능). 다시 실행하면 대상 DB 덮어씀. 실행 중 Nexus 정지</td><td><span class="ok">확인</span></td></tr>
+<tr><td>자원</td><td>OpenJDK 8·11, 가용 RAM 16GB 이상, 디스크 <code>$data-dir/db</code>의 3배(최소 10GB)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>공식 대안</td><td>대상이 3.90.2 이상이면 Instance Migrator를 쓰라고 안내(14.2). 이 가이드는 같은 서버 in-place가 단순해 DB migrator를 기본으로 함</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+      <h3>7.2 절차 (공식 OrientDB → H2)</h3>
+      <div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>DB Export</td><td>3.70.5에서 <code>Admin - Export databases for backup</code> → <code>component-</code>·<code>config-</code>·<code>security-&lt;timestamp&gt;.bak</code></td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">2</td><td>정지</td><td>Nexus 정지</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">3</td><td>migrator 실행</td><td><code>.bak</code> 폴더에서 <code>java -Xmx16G … -jar nexus-db-migrator-3.70.5-02.jar --migration_type=h2</code> (아래 상세)</td><td>작업자</td><td><span class="ok">확인</span> 힙 16G 기준, RAM 부족 시 조정은 리허설 판단 <span class="chk">미확인</span>. 소요 시간 공식 수치 없음 <span class="chk">미확인</span></td></tr>
+<tr><td class="ord">4</td><td>DB 배치</td><td>생성된 <code>nexus.mv.db</code>를 <code>$data-dir/db</code>로 복사</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">5</td><td>설정</td><td><code>$data-dir/etc/nexus.properties</code>에 <code>nexus.datastore.enabled=true</code> 추가</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">6</td><td>기동</td><td>기동 후 repository browse·search 재빌드 태스크 자동 실행</td><td>작업자</td><td><strong>끝날 때까지 재기동 금지</strong>(인덱스 보호) <span class="ok">확인</span></td></tr>
+<tr><td class="ord">7</td><td>helm</td><td>helm 리포가 있으면 메타데이터 수동 재빌드</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">8</td><td>검증·스냅샷</td><td>9장 → 성공 시 <code>nexus-p2-3.70.5-h2</code></td><td>작업자</td><td></td></tr>
+</tbody></table></div>
+      <details><summary>상세: migrator 명령·옵션</summary><pre><code>cd &lt;백업 위치&gt;
+java -Xmx16G -Xms16G -XX:+UseG1GC \
+  -XX:MaxDirectMemorySize=28672M \
+  -jar nexus-db-migrator-3.70.5-02.jar \
+  --migration_type=h2</code></pre>
+        <ul class="tight">
+          <li><span class="ok">확인</span> 선택 옵션: <code>-y</code>(확인 생략), <code>--content_migration=false</code>(사용자·역할·blob store 설정만), <code>--shutdown_compact=false</code>(H2 압축 끔). <code>--healthcheck</code>는 OrientDB 손상 점검만 하고 <code>.bak</code>에는 쓰지 않음</li>
+          <li>힙 16G 기준 → EC2 RAM이 부족하면 값을 낮출지 리허설에서 판단 <span class="chk">미확인</span></li>
+          <li>소요 시간 공식 수치 없음 <span class="chk">미확인</span> (리허설 실측, 명령은 <code>timeout</code> 없이 돌리되 진행 로그를 주기적으로 확인)</li>
+        </ul></details>
+      <h3>7.3 넘어가지 않는 것</h3>
+      <div class="tbl"><table><thead><tr><th>대상</th><th>영향</th><th>상태</th></tr></thead><tbody>
+<tr><td>Bower, 커뮤니티 포맷(APK·Composer·CPAN·Puppet)</td><td>전환되지 않음 → 2.1 목록에 있으면 별도 처리 (REST 복사 대상에서도 미지원)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>NuGet v2</td><td>일부 동작이 달라짐</td><td><span class="ok">확인</span></td></tr>
+<tr><td>Groovy 스크립트</td><td>이후 버전에서 미지원</td><td><span class="ok">확인</span></td></tr>
+<tr><td>Repository Export/Import 태스크</td><td>넘어가지 않아 다시 만들어야 함</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+      <h3>7.4 전환 후 정리</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>잔여 파일</td><td>H2는 <code>nexus.mv.db</code>·<code>nexus.trace.db</code>만 씀. <code>db</code> 폴더 나머지는 OrientDB 잔여 파일 → 3.98.1 검증이 끝날 때까지 지우지 않음(7.2 스냅샷으로도 보존)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.70.5에서 되돌리기</td><td>정지 → <code>nexus.properties</code>에서 <code>nexus.datastore.enabled=true</code> 삭제 → 기동 → blob store reconciliation 태스크</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s8">
+      <h2>8. P2 3.70.5(H2) → 3.98.1 업그레이드</h2>
+      <div class="steps"><div class="step "><b>3.70.5</b>H2</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>3.98.1</b>H2 · Java 21</div><span class="arr" aria-hidden="true">→</span><div class="step wait"><b>(선택) PostgreSQL</b>8.3</div></div>
+      <h3>8.1 가능 여부·건너뛰는 구간</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>경유 버전</td><td>3.71 공식 안내: DB 전환 후 "Java 업그레이드 → 일반 업그레이드 절차". Upgrade Paths상 3.1.0 이상은 최신 3.x로 바로 → 3.70.5 → 3.98.1 필수 경유 버전 없음</td><td><span class="ok">확인</span></td></tr>
+<tr><td>H2 가져오기 규칙</td><td>Upgrade Paths의 "H2 가져오기는 3.70.0~3.87.1에서만 지원"은 3.69 이전 내장 H2(1.x)에 대한 것. 3.70.5 migrator가 만든 H2가 대상이 아닌지 공식 원문(<code>upgrading-an-h2-database-from-1-x-to-2-x.html</code>, 2026-11-23 404) 확인 못 함 → 리허설에서 3.98.1 기동 로그로 확인, 실패 시 3.87.1 경유 검토</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>3.71.0</td><td>OrientDB·Java 8·11 지원 중단</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.77.0</td><td>CE 한도·온보딩(라이선스 동의) 적용 (2.2)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.78.0 / 3.81.0</td><td><code>jetty-rewrite</code> 모듈 제거 / Jetty 9 → 12, Dropwizard 메트릭 키 변경</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">3.80</td><td><code>nexus.rc</code>가 배포본에 없음 → systemd 유닛에 <code>User=nexus</code> (기존 가이드)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.85.0</td><td><code>Repair - Rebuild repository search</code> 수동 실행 필요</td><td><span class="ok">확인</span></td></tr>
+<tr><td>3.87.0</td><td>bundle에 Java 21 포함, 이전 Java truststore 재사용 안 함 → LDAPS·사내 인증서 다시 등록</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+      <h3>8.2 절차</h3>
+      <div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>백업</td><td>EBS 스냅샷 + <code>Admin - Backup H2 Database</code> 태스크로 H2 백업(zip)</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">2</td><td>새 버전 배치</td><td>정지 → <code>nexus-3.98.1-01-linux-x86_64.tar.gz</code> → <code>/opt/sonatype/nexus-3.98.1-01</code>, 링크 교체</td><td>작업자</td><td>기존 <code>migration-scripts/nexus/server/01-install.sh</code>의 다운로드·sha256·systemd 부분 재사용 가능 <span class="chk">미확인</span> (복원 데이터 디렉터리 위에서는 미검증)</td></tr>
+<tr><td class="ord">3</td><td>vmoptions·systemd</td><td><code>-Dkaraf.data</code>, 힙 옮김. systemd 유닛(아래 상세)</td><td>작업자</td><td><code>UMask</code>·<code>TimeoutStopSec</code>는 로컬 시험에서 추가한 값 <span class="ok">확인</span></td></tr>
+<tr><td class="ord">4</td><td>기동</td><td><code>Started Sonatype Nexus COMMUNITY 3.98.1-01</code> 확인 → 온보딩·라이선스 동의</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">5</td><td>인덱스·인증서</td><td><code>Repair - Rebuild repository search</code>(3.85+) → LDAPS 인증서 재등록 → LDAP 로그인 확인</td><td>작업자</td><td></td></tr>
+<tr><td class="ord">6</td><td>암호화 키</td><td>Secret Encryption Key 교체 (상태 점검 "Default Secret Encryption Key" 경고)</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">7</td><td>정리·스냅샷</td><td>OpenJDK 8 제거, 9장 검증 → <code>nexus-p2-3.98.1-h2</code></td><td>작업자</td><td></td></tr>
+</tbody></table></div>
+      <details><summary>상세: systemd 유닛</summary><pre><code>[Unit]
+Description=nexus service
+After=network.target
+
+[Service]
+Type=forking
+LimitNOFILE=65536
+ExecStart=/opt/sonatype/nexus/bin/nexus start
+ExecStop=/opt/sonatype/nexus/bin/nexus stop
+User=nexus
+Restart=on-abort
+UMask=0027
+TimeoutStopSec=300
+
+[Install]
+WantedBy=multi-user.target</code></pre></details>
+      <h3>8.3 (선택) H2 → PostgreSQL</h3>
+      <div class="tbl"><table><thead><tr><th>구분</th><th>내용</th></tr></thead><tbody>
+<tr><td>기본안</td><td><strong>H2 유지.</strong> 기존 가이드 1.3 기준 유지: CE는 DB와 무관하게 컴포넌트 40,000개·하루 100,000건 한도 → PostgreSQL 용량 이득 거의 없음. 단일 AZ EC2 1대라 RDS로 떼어도 가용성 이득이 작음</td></tr>
+<tr><td>반론</td><td>Sonatype은 H2를 비운영용(XS)·비핵심 용도로 보고 운영에는 외부 PostgreSQL을 강하게 권장 <span class="ok">확인</span></td></tr>
+<tr><td>OCI 주의</td><td>3.94.0~3.98.0에서 OCI 리포를 쓰면 H2↔PostgreSQL 전환 금지(알려진 문제) <span class="ok">확인</span>. 3.98.1은 범위 밖이지만 OCI 리포가 있으면 전환 후 pull을 따로 확인</td></tr>
+</tbody></table></div>
+      <details><summary>상세: PostgreSQL 전환 절차 (3.98.1, 결정 시)</summary><div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody>
+<tr><td class="ord">1</td><td>H2 백업</td><td><code>Admin - Backup H2 Database</code></td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">2</td><td>migrator 배치</td><td><code>nexus-db-migrator-3.98.1-01.jar</code>를 <code>$data-dir/db</code>에 복사</td><td>작업자</td><td><span class="ok">확인</span></td></tr>
+<tr><td class="ord">3</td><td>PostgreSQL 준비</td><td>UTF8 <code>nexus</code> DB, Nexus 사용자에 스키마 CREATE·USAGE, <code>search_path</code></td><td>DBA·작업자</td><td>마이그레이션 끝나기 전에는 PostgreSQL 설정으로 기동하지 않음</td></tr>
+<tr><td class="ord">4</td><td>migrator 실행</td><td>정지 후 <code>--migration_type=h2_to_postgres --db_url=…</code> (아래)</td><td>작업자</td><td>비밀번호는 환경변수에서 조합, 셸 이력 끔</td></tr>
+<tr><td class="ord">5</td><td>마무리</td><td><code>VACUUM(FULL, ANALYZE, VERBOSE);</code> → <code>nexus-store.properties</code>(권한 600, 커넥션 풀 <code>PG_MAX_POOL</code> 제한, 로컬 시험 결과) → 기동</td><td>작업자</td><td></td></tr>
+</tbody></table></div>
+<pre><code>java -Xmx16G -Xms16G -XX:+UseG1GC -XX:MaxDirectMemorySize=28672M \
+  -jar nexus-db-migrator-3.98.1-01.jar \
+  --migration_type=h2_to_postgres \
+  --db_url="jdbc:postgresql://&lt;rds-endpoint&gt;:5432/nexus?currentSchema=nexus"
+# 공식 예시는 URL에 user·password를 넣음 → 명령 이력에 남지 않게 환경변수에서 조합하고 셸 이력을 끔</code></pre></details>
+    </section>
+
+    <section id="s9">
+      <h2>9. 검증</h2>
+      <p>단계마다 같은 표를 돌리고, 통과해야 그 단계 스냅샷을 찍음. 기준값은 P1 백업 시점 온프레미스 값(2.1). P1 열 상세는 5.3</p>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>방법</th><th>P1</th><th>P2 중간</th><th>P2 최종</th></tr></thead><tbody>
+<tr><td>기동</td><td>로그 <code>Started Sonatype Nexus</code> <span class="ok">확인</span></td><td>●</td><td>●</td><td>●</td></tr>
+<tr><td>설정</td><td>리포 수·포맷·유형, 역할·사용자 수, blob store 목록, 태스크 목록이 온프레미스와 같음</td><td>●</td><td>●</td><td>●</td></tr>
+<tr><td>수량·내용</td><td>리포별 컴포넌트 수와 경로+sha1 전수 비교. <code>migration-scripts/nexus/server/06-verify.sh</code>가 3.18.1 소스 ↔ 3.98.1 대상 비교를 로컬에서 통과 <span class="ok">확인</span> (3.18.1·3.70.5 대상으로는 미검증 <span class="chk">미확인</span>)</td><td>●</td><td></td><td>●</td></tr>
+<tr><td>Blob</td><td>P1: <code>*metrics.properties</code> 건수·크기 비교(5.3). 3.98.1: <code>Repair - Data Repair Plan</code> 기간 지정 실행, 계획 항목 0건 <span class="ok">확인</span></td><td>●</td><td></td><td>●</td></tr>
+<tr><td>로그인</td><td>로컬 사용자를 <strong>기존 비밀번호</strong>로 로그인 <span class="chk">미확인</span>, LDAP 사용자 로그인 <span class="chk">미확인</span></td><td>●</td><td></td><td>●</td></tr>
+<tr><td>이력 보존</td><td>샘플 asset의 업로드 일시·업로더가 온프레미스와 같음 <span class="chk">미확인</span></td><td>●</td><td></td><td>●</td></tr>
+<tr><td>docker</td><td>OCI 형식 이미지 포함 태그별 다이제스트 일치 <span class="chk">미확인</span></td><td></td><td></td><td>●</td></tr>
+<tr><td>업로드·다운로드</td><td><code>mvn deploy</code>·curl PUT 201, hosted·group 경유 <code>mvn dependency:get</code>·<code>npm install</code>·<code>skopeo copy</code> <span class="ok">확인</span> (로컬 3.98.1)</td><td></td><td></td><td>●</td></tr>
+<tr><td>권한</td><td>대표 계정별 역할 201/403</td><td></td><td></td><td>●</td></tr>
+<tr><td>Jenkins</td><td>운영 잡과 분리한 AWS Jenkins 테스트 잡으로 AWS Nexus 임시 주소에서 받기·올리기 (운영 잡 주소는 P3까지 온프레미스 그대로). 올린 산출물은 전용 테스트 리포에 두고 확인 후 삭제 → 1.2 "AWS에 쓰기 없음" 유지</td><td></td><td></td><td>●</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s10">
+      <h2>10. P1 이후 증분 산출물 복사</h2>
+      <div class="steps"><div class="step "><b>1차 증분</b>P2 완료 직후<br>P1~P2 누적, 가장 큼</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>2차 증분</b>P3 T-1일<br>+ 06-verify.sh</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>최종 증분</b>P3 T-0<br>쓰기 중지 후 (11장)</div></div>
+      <h3>10.1 방식</h3>
+      <div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>대상</td><td>P1 백업 시각 이후 온프레미스 hosted 리포에 올라간·덮어쓴 파일 (1.2 권장대로 AWS Nexus에 다른 쓰기가 없다는 전제)</td><td></td></tr>
+<tr><td>도구</td><td>기존 <code>migration-scripts/nexus/server/05-copy.sh</code> 재사용. 대상 asset 목록(경로+sha1)과 소스를 비교해 <strong>없는 파일과 sha1이 다른 파일만</strong> 복사 (로컬 3.18.1 → 3.98.1, 덮어쓰기 감지 포함)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>설정</td><td>이미 복원돼 있으므로 <code>04-config.sh</code>는 돌리지 않음. P1 이후 온프레미스에 새로 만든 리포는 AWS에도 손으로 만듦 → P1~P3 리포 생성·권한 변경 동결 권장(13장)</td><td></td></tr>
+<tr><td>소스 계정</td><td>읽기 전용 역할 계정(README의 privilege 7개). 없으면 기존 관리자 계정 사용 여부를 운영팀과 결정</td><td></td></tr>
+</tbody></table></div>
+      <h3>10.2 실행 시점</h3>
+      <div class="tbl"><table><thead><tr><th>시점</th><th>작업</th></tr></thead><tbody>
+<tr><td>P2 완료 직후</td><td>1차 증분 (P1~P2 누적분, 가장 큼). 소요 시간 측정</td></tr>
+<tr><td>P3 T-1일</td><td>2차 증분 + <code>06-verify.sh</code></td></tr>
+<tr><td>P3 T-0</td><td>쓰기 중지 후 최종 증분 (11장)</td></tr>
+</tbody></table></div>
+      <h3>10.3 제약</h3>
+      <div class="tbl"><table><thead><tr><th>제약</th><th>대응</th><th>상태</th></tr></thead><tbody>
+<tr><td>자동 복사 포맷은 maven(release·snapshot)·npm·raw·docker. nuget·pypi 등은 경고만 하고 복사 안 함</td><td>해당 리포에 P1 이후 업로드가 있으면 수동 업로드 또는 재빌드</td><td><span class="ok">확인</span></td></tr>
+<tr><td>docker OCI 형식 태그는 3.18.1 Content-Type 문제로 건너뛰고 <code>docker-skipped-oci.tsv</code>에 기록</td><td>P1 이후 새로 올라간 OCI 이미지는 다시 push</td><td><span class="ok">확인</span></td></tr>
+<tr><td>온프레미스에서 P1 이후 <strong>삭제</strong>된 파일은 반영 안 함 (추가·변경만 복사)</td><td>cleanup 정책 차이로 AWS가 더 많을 수 있음 → 수량 비교 시 감안</td><td></td></tr>
+<tr><td>업로드 일시·업로더</td><td>증분 복사분에 한해 복사 시각·복사 계정으로 바뀜</td><td><span class="ok">확인</span></td></tr>
+<tr><td>복사 요청도 3.98.1 CE 하루 요청 수(100,000건)에 들어감</td><td><code>COPY_LIMIT</code>로 나눠 돌림</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
+      <h3>10.4 업그레이드 뒤(3.98.1)에 3.18.1 증분을 넣는 구조의 위험·검증 <span class="tag-new">변경</span></h3>
+      <div class="steps"><div class="step on"><b>온프레미스 3.18.1</b>P1 이후 업로드분</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>스냅샷</b>pre-inc&lt;n&gt;</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>05-copy.sh</b>REST 업로드</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>06-verify.sh</b>경로+sha1·수량</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>AWS 3.98.1</b>H2</div></div>
+      <div class="tbl"><table><thead><tr><th>위험</th><th>대응·검증</th><th>상태</th></tr></thead><tbody>
+<tr><td>복원분(DB째)과 증분분(REST 재업로드)의 성격이 다름 → 증분분은 3.98.1에서 새로 만든 컴포넌트</td><td>업로드 일시·업로더 변경은 10.3대로 감수. 대상은 이미 3.98.1이라 증분분은 버전 경유·DB 전환을 거치지 않음</td><td></td></tr>
+<tr><td>스크립트는 빈 3.98.1 대상(로컬 3.18.1 → 3.98.1)에서만 시험. 복원·업그레이드된 데이터 위에 넣는 것은 미시험</td><td>1차 증분(P2 직후)을 리허설로 씀: 실행 직전 스냅샷 <code>nexus-p3-pre-inc1</code> → 실패하면 스냅샷 복귀 후 원인 수정·재실행</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>P1 백업 경계(DB·Blob 백업 시각 차이) 누락</td><td>시각 기준이 아니라 대상 전체 asset 목록(경로+sha1)과 비교하므로 경계 구간도 빠지지 않음</td><td><span class="ok">확인</span> 스크립트 동작</td></tr>
+<tr><td>온프레미스에서 덮어쓴 파일(sha1 다름)</td><td>다시 올림. 대상 release 리포 writePolicy가 <code>ALLOW_ONCE</code>면 실패로 기록 → 목록을 보고 리포 정책 임시 변경 또는 재빌드 결정</td><td><span class="ok">확인</span> 스크립트 동작</td></tr>
+<tr><td>maven 메타데이터 불일치</td><td><code>maven-metadata.xml</code>·체크섬 파일은 복사하지 않고, snapshot 리포는 <code>Rebuild Maven repository metadata</code> 태스크로 재생성 → group 경유 <code>mvn dependency:get</code>으로 확인</td><td><span class="ok">확인</span> 로컬</td></tr>
+<tr><td>CE 한도(40,000개·하루 100,000건)에 걸려 증분 중간에 추가가 막힘</td><td>1차 증분 전 컴포넌트 수 확인(2.2), <code>COPY_LIMIT</code>로 나눔. 막히면 P3 일정 재조정</td><td><span class="ok">확인</span></td></tr>
+<tr><td>AWS에만 있는 파일(테스트 산출물 등)</td><td>증분은 한 방향(소스 → 대상)만 → 9장 테스트 산출물은 전용 리포에서 삭제. 수량 비교 때 감안</td><td></td></tr>
+<tr><td>검증</td><td>회차마다 <code>06-verify.sh</code>(경로+sha1 전수·리포별 수량) + 경고 목록(미지원 포맷·OCI·ALLOW_ONCE 실패) 0건 또는 처리 완료 확인. 최종 증분은 <code>07-cutover.sh</code>가 차분+검증</td><td><span class="ok">확인</span> 로컬 3.18.1 → 3.98.1</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s11">
+      <h2>11. P3 컷오버 (작업일)</h2>
+      <div class="steps"><div class="step "><b>T-7일</b>리허설</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>T-1일</b>2차 증분 · DNS 준비</div><span class="arr" aria-hidden="true">→</span><div class="step on"><b>T-0</b>쓰기 중지</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>T+10분</b>최종 증분</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>T+20분</b>검증</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>T+30분</b>DNS 전환</div><span class="arr" aria-hidden="true">→</span><div class="step "><b>T+40분</b>Jenkins 배포<br>받기·올리기 확인</div><span class="arr" aria-hidden="true">→</span><div class="step wait"><b>D+0~D+2</b>온프레미스 읽기 전용<br>롤백 판단</div><span class="arr" aria-hidden="true">→</span><div class="step dep"><b>T+1~2주 (P4)</b>온프레미스 Deprecated</div></div>
+      <ul class="tight">
+        <li>월·수·금 점심 배포 시간대와 변경 동결 기간(12/24~1/1)은 피함</li>
+        <li>GitLab·prd Jenkins 전환과 같은 날이면 Nexus를 먼저 전환 → AWS prd Jenkins 첫 배포가 새 Nexus를 씀</li>
+      </ul>
+      <div class="tbl"><table><thead><tr><th>시점</th><th>작업</th><th>명령/확인</th><th>담당·승인</th></tr></thead><tbody>
+<tr><td>T-7일</td><td>리허설: 4~8장 전체를 한 번 끝까지 (P2가 사실상 리허설)</td><td>단계별 소요 시간 기록</td><td>작업자</td></tr>
+<tr><td>T-1일</td><td>2차 증분 복사, ALB·인증서·Route53 레코드 준비</td><td>수량·sha1 비교, TTL 낮춤</td><td>작업자</td></tr>
+<tr><td>T-0 시작</td><td>온프레미스 Nexus에 올리는 모든 잡 중지(온프레미스 Jenkins, AWS Jenkins 모두)</td><td>온프레미스 Nexus 쓰기 중지 공지</td><td>작업자</td></tr>
+<tr><td>T+10분</td><td>최종 증분 복사</td><td><code>07-cutover.sh</code>: 최종 차분 + 검증</td><td><strong>승인 지점</strong> (<code>confirm</code>)</td></tr>
+<tr><td>T+20분</td><td>수량·샘플 검증</td><td>9장 P2 최종 항목</td><td>작업자</td></tr>
+<tr><td>T+30분</td><td>DNS 전환</td><td>기존 도메인 재사용 시 Jenkins <code>settings.xml</code>·Gradle·npm 설정 수정 불필요</td><td>작업자</td></tr>
+<tr><td>T+40분</td><td>AWS Jenkins 테스트 잡 → prd 배포에서 Nexus 받기(의존성)·올리기(deploy) 확인 → 잡 재개</td><td>실패하면 12장 P3 롤백 판단</td><td>작업자</td></tr>
+<tr><td>T+1~2주 (P4)</td><td>배포 확인·D+2 롤백 시한이 지난 뒤, 읽기 전용 유지(롤백 대비) 후 Deprecated</td><td>네트워크 경로·자격증명 정리(13장)</td><td>작업자</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s12">
+      <h2>12. 롤백</h2>
+      <div class="tbl"><table><thead><tr><th>실패 시점</th><th>조치</th><th>운영 영향</th><th>롤백 가능 여부</th></tr></thead><tbody>
+<tr><td>P1 복원 실패</td><td>EC2 데이터 볼륨 초기화 후 같은 S3 백업으로 재복원. 원인이 백업 쪽이면 4장 재실행</td><td>없음 (온프레미스가 운영)</td><td><span class="ok">가능</span></td></tr>
+<tr><td>P2 3.70.5 업그레이드 실패</td><td>EBS 스냅샷 <code>nexus-p1-3.18.1</code>로 복귀 <span class="ok">확인</span> (downgrade 미지원이라 스냅샷만 가능)</td><td>없음</td><td><span class="no">스냅샷만</span></td></tr>
+<tr><td>P2 H2 전환 실패</td><td><code>nexus.datastore.enabled=true</code> 삭제 → OrientDB로 기동 → blob store reconciliation <span class="ok">확인</span>. 또는 스냅샷 <code>nexus-p2-3.70.5-orient</code></td><td>없음</td><td><span class="ok">가능</span></td></tr>
+<tr><td>P2 3.98.1 업그레이드 실패</td><td>스냅샷 <code>nexus-p2-3.70.5-h2</code>로 복귀, 원인 확인 후 재시도. 반복 실패 시 14장 대안</td><td>없음</td><td><span class="no">스냅샷만</span></td></tr>
+<tr><td>(선택) P2 PostgreSQL 전환 실패</td><td>스냅샷 <code>nexus-p2-3.98.1-h2</code>로 복귀 또는 <code>Admin - Backup H2 Database</code> 백업으로 H2 유지</td><td>없음</td><td><span class="no">스냅샷·H2 백업</span></td></tr>
+<tr><td>P2 끝~P3 증분 복사 실패</td><td>회차 직전 스냅샷 <code>nexus-p3-pre-inc&lt;n&gt;</code>로 복귀 → 원인 수정 후 재실행 (10.4)</td><td>없음 (온프레미스가 운영)</td><td><span class="ok">가능</span></td></tr>
+<tr><td>P3 전환 직후 (D+0~D+2)</td><td>DNS를 온프레미스로 원복 <span class="ok">확인</span>(3.18.1은 바뀌지 않음). 전환 후 AWS에만 올라간 산출물은 재빌드하거나 온프레미스에 역복사 (역방향 <code>05-copy.sh</code>는 미검증 <span class="chk">미확인</span>, 3.18.1에도 components API POST 있음 <span class="ok">확인</span>)</td><td>롤백 판단 시한 D+2. 이후는 앞으로 고침</td><td><span class="ok">가능</span> D+2까지</td></tr>
+<tr><td>P4 온프레미스 Deprecated 이후</td><td>온프레미스로 되돌리지 않음. AWS 쪽 문제는 스냅샷 <code>nexus-p2-3.98.1-h2</code>·정기 백업으로 복구, S3 P1 백업은 삭제 기한(13장)까지만</td><td>—</td><td><span class="no">불가</span></td></tr>
+</tbody></table></div>
+      <div class="tbl"><table><thead><tr><th>사전 합의</th><th>내용</th></tr></thead><tbody>
+<tr><td>롤백 판단 기준</td><td>업로드·다운로드 실패율, 빌드 실패 건수, 전환 후 경과 시간</td></tr>
+<tr><td>P2 실패의 성격</td><td>일정 지연 문제로 그치고 운영 영향 없음 → P2는 리허설로 같이 씀</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s13">
+      <h2>13. 신·구 병행 기간(P1~P3) 보안 위험</h2>
+      <div class="tbl"><table><thead><tr><th>위험</th><th>대응</th><th>상태</th></tr></thead><tbody>
+<tr><td>구버전 취약점 노출</td><td>3.18.1은 CVE-2020-10199(JavaEL 주입, 3.21.2 미만)·CVE-2024-4956(인증 없는 경로 탐색, 3.68.1에서 수정) 대상. AWS 3.18.1·3.70.5는 보안 그룹으로 관리자 IP만, ALB·DNS 연결은 3.98.1 검증 뒤. 온프레미스도 P3 후 접근 제한</td><td><span class="ok">확인</span></td></tr>
+<tr><td>S3 백업에 비밀값 포함</td><td>security DB(사용자 비밀번호 해시, LDAP 바인드 비밀번호, proxy 리포 원격 자격증명)·<code>keystores/node</code>가 백업에 들어감 → SSE-KMS, 버킷 정책으로 Nexus 작업 역할만, 퍼블릭 차단, 수명 주기로 P3+1개월 삭제, 버전 관리로 남는 이전 버전도 함께 만료</td><td>삭제 기한 합의 <span class="chk">미확인</span></td></tr>
+<tr><td>자격증명 양쪽 존재</td><td>Jenkins의 Nexus 자격증명이 온프레미스·AWS Jenkins 양쪽에 있음 → P3 후 업로드 계정 비밀번호 교체, 온프레미스 Jenkins 홈 백업 보관 후 폐기</td><td></td></tr>
+<tr><td>계정·권한 이중 관리</td><td>복원본은 P1 시점 권한을 가짐 → P1~P3 사용자·역할·리포 변경 동결. 불가피한 변경은 양쪽에 같이 적용하고 기록. LDAP는 양쪽 연결</td><td></td></tr>
+<tr><td>복사용 계정</td><td>증분 복사는 읽기 전용 역할 계정. 비밀값은 환경변수로만, env 파일·로그에 남기지 않음(스크립트 규칙)</td><td>로컬에서 로그 노출 0건 <span class="ok">확인</span></td></tr>
+<tr><td>기본 암호화 키</td><td>3.98.1 "Default Secret Encryption Key" 경고 → 8.2에서 교체</td><td></td></tr>
+<tr><td>이중 네트워크 경로</td><td>온프레미스 ↔ AWS 경로(백업 전송·증분 복사·LDAP)는 P3 후 Nexus 관련 규칙만 닫음</td><td></td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s14">
+      <h2>14. 대안 (백업·복원 경로가 실패할 때)</h2>
+      <div class="tbl"><table><thead><tr><th>대안</th><th>언제 쓰나</th><th>장점</th><th>감수할 점</th><th>상태</th></tr></thead><tbody>
+<tr><td>14.1 REST 재구성 + 콘텐츠 복사 (기존 가이드, <strong>남겨 둠</strong>)</td><td>리허설에서 복원·3.70.5 업그레이드·H2 전환 중 하나가 해결 못 하는 오류로 막히거나, P2 소요 시간이 P3 일정 안에 들어오지 않을 때</td><td>스크립트(<code>migration-scripts/nexus/server/00~07</code>)가 로컬 3.18.1 → 3.98.1에서 끝까지 통과. 버전 경유·DB 전환 없음. 상세는 기존 <code>Nexus-마이그레이션-작업가이드.html</code> 3·4장</td><td>로컬 사용자 비밀번호 재설정, 업로드 일시·업로더 변경, OCI docker 이미지·nuget·pypi 등 미이관, 소스에 읽기 전용 역할 계정 생성 필요</td><td><span class="ok">확인</span></td></tr>
+<tr><td>14.2 Instance Migrator (공식, 미검증)</td><td>7장 DB migrator가 실패할 때. 3.70.5 OrientDB 복원본(스냅샷 <code>nexus-p2-3.70.5-orient</code>)을 소스로, 3.98.1 신규 설치를 대상으로 함</td><td>소스 3.70.5(OrientDB) → 대상 3.90.2 이상(H2·PostgreSQL) 신규 인스턴스로 설정(config-as-code)과 asset을 옮기고, 이후 신규 asset을 폴링으로 따라감. CE 지원 <span class="ok">확인</span></td><td>Java 25 필요, 양쪽 관리자 권한 <span class="ok">확인</span>. 사용자 비밀번호·업로드 이력 보존 여부 미확인</td><td><span class="chk">미확인</span></td></tr>
+</tbody></table></div>
+      <ul class="tight"><li>P3 증분 복사(10장)는 어느 경로든 같은 스크립트를 씀</li></ul>
+    </section>
+
+    <section id="s15">
+      <h2>15. 작업 전 확인 필요</h2>
+      <div class="tbl"><table><thead><tr><th></th><th>항목</th><th>관련</th></tr></thead><tbody>
+<tr><td>☐</td><td>2.1 표 항목 (DB 종류, Blob 경로·용량, 리포 포맷, 컴포넌트 수, 하루 요청 수)</td><td>2장</td></tr>
+<tr><td>☐</td><td>컴포넌트 수가 CE 한도 40,000개 이내인지 (3.98.1에서 처음 적용)</td><td>2.2</td></tr>
+<tr><td>☐</td><td>H2 전환 미지원 포맷(Bower·커뮤니티 포맷) 유무</td><td>7.3</td></tr>
+<tr><td>☐</td><td>온프레미스 백업 태스크 생성·실행 승인(운영팀), 읽기 전용 시간</td><td>4장</td></tr>
+<tr><td>☐</td><td>온프레미스에서 S3로 직접 올릴 수 있는지(AWS CLI·자격증명) 또는 EC2 당겨오기</td><td>4장</td></tr>
+<tr><td>☐</td><td><strong>P1~P3 쓰기 주체 결정</strong> (AWS Jenkins는 P3까지 온프레미스 Nexus 사용)</td><td>1.2</td></tr>
+<tr><td>☐</td><td>P1~P3 리포·권한 변경 동결 합의</td><td>10·13장</td></tr>
+<tr><td>☐</td><td>EC2 사양 (H2 전환 때 RAM 16GB 이상 여유)</td><td>3.1</td></tr>
+<tr><td>☐</td><td>리허설에서 확인: OrientDB 복원 폴더 이름, 3.18.1→3.70.5 스키마 갱신 시간, migrator 소요 시간, 3.70.5 H2 → 3.98.1 바로 기동 여부, 기존 비밀번호·업로드 이력 보존</td><td>5~9장</td></tr>
+<tr><td>☐</td><td>S3 백업 삭제 기한, 백업 주기·보관 기간, 다른 AZ 복구 리허설</td><td>13장</td></tr>
+<tr><td>☐</td><td>DB 최종 결정(H2 유지 / PostgreSQL)</td><td>8.3</td></tr>
+</tbody></table></div>
+    </section>
+
+    <section id="s16">
+      <h2>참고 (공식 문서)</h2>
+      <p>확인 못 한 공식 페이지(2026-11-23 404): <code>restore-exported-databases.html</code>(OrientDB 복원), <code>upgrading-an-h2-database-from-1-x-to-2-x.html</code></p>
+      <details><summary>상세: 공식 문서 목록 (17건)</summary><div class="refs"><div class="tbl"><table><thead><tr><th>문서</th><th>용도</th></tr></thead><tbody>
+<tr><td><a href="https://help.sonatype.com/en/nexus-repository-upgrade-paths.html">Nexus Repository Upgrade Paths</a></td><td>3.1.0 이상 → 최신 3.x, 버전별 주의점</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html">Upgrading to 3.71.0 and Beyond</a></td><td>OrientDB 종료, 3.70.5, Java, CE와 PostgreSQL</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/migrating-to-a-new-database.html">Migrating to a New Database</a></td><td>DB migrator 명령·전제·전환 후 작업</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/orientdb-downloads.html">OrientDB Downloads</a></td><td>3.70.5 bundle·migrator</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/instance-migrator.html">Instance Migrator</a></td><td></td></tr>
+<tr><td><a href="https://help.sonatype.com/en/reverting-back-to-orientdb.html">Reverting Back to OrientDB</a></td><td></td></tr>
+<tr><td><a href="https://help.sonatype.com/en/upgrading-a-standalone-instance.html">Upgrading a Standalone Instance</a></td><td>in-place 절차, downgrade 미지원</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/tasks.html">Tasks</a></td><td>Export databases for backup, Reconcile, Rebuild search, Backup H2</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/prepare-a-backup.html">Prepare a Backup</a></td><td></td></tr>
+<tr><td><a href="https://help.sonatype.com/en/configure-and-run-the-backup-task.html">Backup and Restore H2 Database</a></td><td></td></tr>
+<tr><td><a href="https://help.sonatype.com/en/backup-and-restore-in-amazon-web-services.html">Backup and Restore in AWS</a></td><td></td></tr>
+<tr><td><a href="https://help.sonatype.com/en/ce-onboarding.html">CE Onboarding</a></td><td>사용량 한도</td></tr>
+<tr><td><a href="https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html">System Requirements</a></td><td></td></tr>
+<tr><td><a href="https://help.sonatype.com/en/run-as-a-service.html">Run as a Service</a></td><td></td></tr>
+<tr><td><a href="https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html">AWS CLI s3 cp</a></td><td><code>--expected-size</code>, 스트림 업로드, SSE-KMS</td></tr>
+<tr><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2024-4956">CVE-2024-4956</a></td><td></td></tr>
+<tr><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2020-10199">CVE-2020-10199</a></td><td></td></tr>
+</tbody></table></div></div></details>
+    </section>
+  </main>
+</div>
