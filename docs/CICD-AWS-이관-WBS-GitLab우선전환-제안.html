@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GitLab 우선 전환 WBS</title>
+<title>GitLab 우선 전환 일정</title>
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --surface-2:#f1f3f6; --text:#14171c; --muted:#646b76; --faint:#9aa1ab;
@@ -14,6 +14,7 @@
   --p3:#2f6feb; --p3-soft:#e8f0fe;
   --p4:#7a4ee3; --p4-soft:#f0ebfd;
   --p5:#1a7f37; --p5-soft:#e6f4ea;
+  --p6:#c2255c; --p6-soft:#fdebf1;
   --warn:#b54708; --warn-soft:#fff4e5; --today:#d92d20; --on-bar:#ffffff;
 }
 @media (prefers-color-scheme: dark){
@@ -21,7 +22,7 @@
     --bg:#0b0d11; --surface:#14171d; --surface-2:#1b1f27; --text:#e8ebf0; --muted:#9aa2ae; --faint:#6b7380;
     --line:#262b34; --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.25);
     --p0:#e0a84a; --p0-soft:#2d2414; --p1:#ff8a4c; --p1-soft:#33200f; --p2:#2fc2ad; --p2-soft:#0f2a27;
-    --p3:#6ea3ff; --p3-soft:#14233d; --p4:#a88bff; --p4-soft:#221a3a; --p5:#4cc26b; --p5-soft:#12291a;
+    --p3:#6ea3ff; --p3-soft:#14233d; --p4:#a88bff; --p4-soft:#221a3a; --p5:#4cc26b; --p5-soft:#12291a; --p6:#f06595; --p6-soft:#33141f;
     --warn:#f0a35e; --warn-soft:#3a2613; --today:#ff6b5e; --on-bar:#0b0d11;
   }
 }
@@ -29,7 +30,7 @@
   --bg:#0b0d11; --surface:#14171d; --surface-2:#1b1f27; --text:#e8ebf0; --muted:#9aa2ae; --faint:#6b7380;
   --line:#262b34; --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.25);
   --p0:#e0a84a; --p0-soft:#2d2414; --p1:#ff8a4c; --p1-soft:#33200f; --p2:#2fc2ad; --p2-soft:#0f2a27;
-  --p3:#6ea3ff; --p3-soft:#14233d; --p4:#a88bff; --p4-soft:#221a3a; --p5:#4cc26b; --p5-soft:#12291a;
+  --p3:#6ea3ff; --p3-soft:#14233d; --p4:#a88bff; --p4-soft:#221a3a; --p5:#4cc26b; --p5-soft:#12291a; --p6:#f06595; --p6-soft:#33141f;
   --warn:#f0a35e; --warn-soft:#3a2613; --today:#ff6b5e; --on-bar:#0b0d11;
 }
 *{box-sizing:border-box}
@@ -55,83 +56,53 @@ h2{display:flex;align-items:baseline;gap:10px;font-size:18px;font-weight:700;mar
 h2 small{font-size:13px;font-weight:500;color:var(--faint)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
 
-/* KPI */
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:28px}
-.kpi{padding:18px 18px 16px;position:relative;overflow:hidden}
-.kpi::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--c)}
-.kpi .d{font-size:22px;font-weight:750;letter-spacing:-.02em}
-.kpi .l{font-size:13px;color:var(--muted);margin-top:2px}
-
-/* 개요 */
-.overview{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-.ov{padding:16px 18px}
-.ov h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14px;font-weight:700}
-.ov h3 i{width:8px;height:8px;border-radius:3px;background:var(--c)}
-.ov p{margin:0;font-size:14px;color:var(--muted)}
-
 /* 간트 */
 .gwrap{padding:18px 18px 12px;overflow-x:auto}
-.gantt{display:grid;grid-template-columns:150px repeat(56,minmax(11px,1fr));grid-auto-rows:40px;min-width:780px;position:relative}
+.gantt{display:grid;grid-template-columns:150px repeat(84,minmax(10px,1fr));grid-auto-rows:58px;min-width:1000px;position:relative}
 .gh{grid-row:1;font-size:12px;color:var(--faint);text-align:left;padding:4px 0 0 6px;border-left:1px solid var(--line);line-height:1.3}
 .gh b{display:block;color:var(--muted);font-weight:650}
 .gl{grid-column:1;display:flex;align-items:center;font-size:13px;font-weight:600;border-top:1px solid var(--line);padding-right:8px}
+.gl span{line-height:1.3}
+.gl small{display:block;font-size:11px;font-weight:500;color:var(--faint)}
 .gl i{width:8px;height:8px;border-radius:3px;background:var(--c);margin-right:8px;flex:none}
 .grow{grid-column:2 / -1;border-top:1px solid var(--line)}
-.bar{align-self:center;height:22px;border-radius:7px;background:var(--c);color:var(--on-bar);font-size:11.5px;font-weight:600;display:flex;align-items:center;padding:0 8px;white-space:nowrap;overflow:hidden;z-index:2}
+.bar{align-self:center;height:22px;border-radius:7px;background:var(--c);z-index:2}
 .ms{align-self:center;justify-self:center;width:12px;height:12px;background:var(--surface);border:2.5px solid var(--c);transform:rotate(45deg);border-radius:2px;z-index:3}
-.freeze{grid-row:2 / 8;z-index:1;background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 7px);opacity:.9;border-radius:6px}
-.freeze-l{grid-row:7;align-self:center;justify-self:center;background:var(--surface);border-radius:6px;padding:1px 6px;font-size:11px;color:var(--faint);z-index:1;white-space:nowrap;padding-bottom:2px}
-.today{grid-row:1 / 8;width:2px;justify-self:center;background:var(--today);z-index:4;border-radius:2px}
+.msl{align-self:end;justify-self:center;font-size:10.5px;font-weight:650;color:var(--c);line-height:1.2;padding-bottom:3px;white-space:nowrap;z-index:3}
+.freeze{grid-row:2 / 10;z-index:1;background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 7px);opacity:.9;border-radius:6px}
+.freeze-l{grid-row:9;align-self:center;justify-self:center;background:var(--surface);border-radius:6px;padding:1px 6px;font-size:11px;color:var(--faint);z-index:1;white-space:nowrap;padding-bottom:2px}
+.today{grid-row:1 / 10;width:2px;justify-self:center;background:var(--today);z-index:4;border-radius:2px}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);padding:10px 2px 2px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .legend .lm{width:9px;height:9px;border:2px solid var(--muted);transform:rotate(45deg);border-radius:1px}
 .legend .lt{width:2px;height:12px;background:var(--today)}
 .legend .lf{width:14px;height:10px;background:repeating-linear-gradient(135deg,transparent 0 3px,var(--faint) 3px 4px);border-radius:2px}
 
-/* WBS */
-.phase{margin-top:14px;overflow:hidden}
-.ph{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--cs);border-bottom:1px solid var(--line)}
-.ph .no{width:28px;height:28px;border-radius:9px;background:var(--c);color:var(--on-bar);font-weight:750;font-size:14px;display:grid;place-items:center;flex:none}
-.ph h3{margin:0;font-size:15px;font-weight:700}
-.ph .rg{margin-left:auto;font-size:13px;color:var(--muted)}
-.rows{width:100%;border-collapse:collapse;font-size:14px}
-.rows th{font-size:12px;font-weight:600;color:var(--faint);text-align:left;padding:10px 14px 8px;border-bottom:1px solid var(--line)}
-.rows td{padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
-.rows tr:last-child td{border-bottom:0}
-.rows tbody tr:hover td{background:var(--surface-2)}
-.rows .id{width:56px;color:var(--faint);font-size:13px}
-.rows .dt{width:170px;white-space:nowrap}
-.rows .ok{width:230px;color:var(--muted)}
-.rows .ow{width:130px}
-.rows tr.key .tk{font-weight:650}
-.rows tr.key .tk::before{content:"";display:inline-block;width:8px;height:8px;border:2px solid var(--c);transform:rotate(45deg);border-radius:1px;margin-right:9px;position:relative;top:-1px}
-.who{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
+/* 상세내역 */
+.twrap{overflow-x:auto}
+.dt{width:100%;border-collapse:collapse;font-size:13.5px;min-width:520px}
+.dt thead th{font-size:12px;font-weight:600;color:var(--faint);text-align:left;padding:10px 16px;border-bottom:1px solid var(--line)}
+.dt tbody th{width:190px;text-align:left;vertical-align:top;padding:10px 16px;font-size:14px;font-weight:700;border-right:1px solid var(--line)}
+.dt tbody th i{display:inline-block;width:8px;height:8px;border-radius:3px;background:var(--c);margin-right:8px}
+.dt tbody th small{display:block;font-size:12px;font-weight:500;color:var(--faint);margin:2px 0 0 16px}
+.dt td{padding:6px 16px;vertical-align:top}
+.dt td.d{width:110px;color:var(--muted);white-space:nowrap}
+.dt tr.g td,.dt tr.g th{border-top:1px solid var(--line)}
+.dt tbody tr:first-child td,.dt tbody tr:first-child th{border-top:0}
+.dt tr.g td{padding-top:10px}
+.dt .k{font-weight:650}
+.dt td.d .k{color:var(--c)}
 
 footer{margin-top:32px;font-size:12px;color:var(--faint);text-align:center}
 
-@media (max-width:860px){
-  .kpis,.overview{grid-template-columns:repeat(2,1fr)}
-  .rows .ok{display:none}
-}
 @media (max-width:560px){
   h1{font-size:24px}
   .badge{margin:8px 0 0;top:0}
-  .kpis,.overview{grid-template-columns:1fr}
-  .rows thead{display:none}
-  .rows,.rows tbody,.rows tr,.rows td{display:block;width:auto}
-  .rows tr{padding:10px 14px;border-bottom:1px solid var(--line)}
-  .rows tr:last-child{border-bottom:0}
-  .rows td{border:0;padding:1px 0}
-  .rows .id{display:inline;margin-right:6px}
-  .rows .tk{display:inline}
-  .rows .dt,.rows .ow{display:inline-block;margin-top:4px;margin-right:8px;font-size:13px;color:var(--muted)}
-  .rows .ok{display:none}
 }
 @media print{
   body{background:#fff}
   .toggle{display:none}
   .panel{box-shadow:none}
-  .phase{break-inside:avoid}
 }
 </style>
 </head>
@@ -140,37 +111,20 @@ footer{margin-top:32px;font-size:12px;color:var(--faint);text-align:center}
 
 <header class="top">
   <div>
-    <p class="eyebrow">CI/CD AWS 이관 · WBS</p>
+    <p class="eyebrow">CI/CD AWS 이관 · 일정</p>
     <h1>GitLab 우선 전환안<span class="badge">제안 · 미확정</span></h1>
     <div class="meta">
-      <span class="chip num">2026-11-25 ~ 2027-01-15</span>
-      <span class="chip">작성 2026-11-25</span>
+      <span class="chip num">2026-11-25 ~ 2027-02-11</span>
+      <span class="chip">작성 2026-11-25 · 수정 2026-11-26</span>
     </div>
   </div>
   <button class="toggle" id="tg" type="button">테마 전환</button>
 </header>
 
-<div class="kpis">
-  <div class="panel kpi" style="--c:var(--p1)"><div class="d num">12/5 ~ 12/6</div><div class="l">GitLab 주말 컷오버</div></div>
-  <div class="panel kpi" style="--c:var(--p1)"><div class="d num">12/7 (월)</div><div class="l">GitLab 오픈</div></div>
-  <div class="panel kpi" style="--c:var(--p2)"><div class="d num">12/15 · 12/22</div><div class="l">Nexus 전환 · Jenkins prod 오픈</div></div>
-  <div class="panel kpi" style="--c:var(--p4)"><div class="d num">1/5 · 1/7</div><div class="l">웨이브1 운영 전환</div></div>
-</div>
-
 <section>
-  <h2>개요</h2>
-  <div class="overview">
-    <div class="panel ov" style="--c:var(--p1)"><h3><i></i>GitLab</h3><p>EE 19.5.4로 업그레이드, 임시 도메인으로 배포·연결 테스트 후 주말 컷오버</p></div>
-    <div class="panel ov" style="--c:var(--p2)"><h3><i></i>Nexus → Jenkins</h3><p>업그레이드 없이 리호스트, 웨이브1 대상만 전환</p></div>
-    <div class="panel ov" style="--c:var(--p3)"><h3><i></i>롤백</h3><p>GitLab은 도메인 전환(DNS 복귀), Nexus·Jenkins는 웨이브1 잡을 AS-IS로 원복</p></div>
-    <div class="panel ov" style="--c:var(--p4)"><h3><i></i>테스트</h3><p>웨이브1 대상 스모크로 축소</p></div>
-  </div>
-</section>
-
-<section>
-  <h2>일정 <small>11/23 주 ~ 1/11 주</small></h2>
+  <h2>일정 <small>11/23 주 ~ 2/8 주</small></h2>
   <div class="panel gwrap">
-    <!-- 열: 1=라벨, 2~57=11/23부터 하루 단위(열 = 날짜오프셋 + 2) -->
+    <!-- 열: 1=라벨, 2~85=11/23부터 하루 단위(열 = 날짜오프셋 + 2) -->
     <div class="gantt num">
       <div style="grid-row:1;grid-column:1"></div>
       <div class="gh" style="grid-column:2 / span 7"><b>W2</b>11/23</div>
@@ -181,117 +135,110 @@ footer{margin-top:32px;font-size:12px;color:var(--faint);text-align:center}
       <div class="gh" style="grid-column:37 / span 7"><b>W7</b>12/28</div>
       <div class="gh" style="grid-column:44 / span 7"><b>W8</b>1/4</div>
       <div class="gh" style="grid-column:51 / span 7"><b>W9</b>1/11</div>
+      <div class="gh" style="grid-column:58 / span 7"><b>W10</b>1/18</div>
+      <div class="gh" style="grid-column:65 / span 7"><b>W11</b>1/25</div>
+      <div class="gh" style="grid-column:72 / span 7"><b>W12</b>2/1</div>
+      <div class="gh" style="grid-column:79 / span 7"><b>W13</b>2/8</div>
 
       <div class="freeze" style="grid-column:33 / span 9"></div>
       <div class="freeze-l" style="grid-column:33 / span 9">변경 동결 12/24~1/1</div>
-      <div class="today" style="grid-column:4"></div>
+      <div class="today" style="grid-column:5"></div>
 
-      <div class="gl" style="grid-row:2;--c:var(--p0)"><i></i>0. 준비</div>
+      <div class="gl" style="grid-row:2;--c:var(--p0)"><i></i><span>준비<small>11/25~12/2</small></span></div>
       <div class="grow" style="grid-row:2"></div>
-      <div class="bar" style="grid-row:2;grid-column:4 / span 8;--c:var(--p0)">11/25~12/2</div>
+      <div class="bar" style="grid-row:2;grid-column:4 / span 8;--c:var(--p0)"></div>
 
-      <div class="gl" style="grid-row:3;--c:var(--p1)"><i></i>1. GitLab</div>
+      <div class="gl" style="grid-row:3;--c:var(--p0)"><i></i><span>Nexus IP→도메인<small>11/27~12/4</small></span></div>
       <div class="grow" style="grid-row:3"></div>
-      <div class="bar" style="grid-row:3;grid-column:9 / span 10;--c:var(--p1)">11/30~12/9</div>
-      <div class="ms" style="grid-row:3;grid-column:16;--c:var(--p1)" title="12/7 오픈"></div>
+      <div class="bar" style="grid-row:3;grid-column:6 / span 8;--c:var(--p0)"></div>
+      <div class="ms" style="grid-row:3;grid-column:13;--c:var(--p0)" title="12/4 변경 완료"></div>
+      <div class="msl" style="grid-row:3;grid-column:11 / span 5;--c:var(--p0)">12/4 변경 완료</div>
 
-      <div class="gl" style="grid-row:4;--c:var(--p2)"><i></i>2. Nexus</div>
+      <div class="gl" style="grid-row:4;--c:var(--p1)"><i></i><span>GitLab<small>11/30~12/9</small></span></div>
       <div class="grow" style="grid-row:4"></div>
-      <div class="bar" style="grid-row:4;grid-column:12 / span 15;--c:var(--p2)">12/3~12/17</div>
-      <div class="ms" style="grid-row:4;grid-column:24;--c:var(--p2)" title="12/15 전환"></div>
+      <div class="bar" style="grid-row:4;grid-column:9 / span 10;--c:var(--p1)"></div>
+      <div class="ms" style="grid-row:4;grid-column:16;--c:var(--p1)" title="12/7 오픈"></div>
+      <div class="msl" style="grid-row:4;grid-column:14 / span 5;--c:var(--p1)">12/7 오픈</div>
 
-      <div class="gl" style="grid-row:5;--c:var(--p3)"><i></i>3. Jenkins</div>
+      <div class="gl" style="grid-row:5;--c:var(--p2)"><i></i><span>Nexus<small>12/1~12/9</small></span></div>
       <div class="grow" style="grid-row:5"></div>
-      <div class="bar" style="grid-row:5;grid-column:12 / span 20;--c:var(--p3)">12/3~12/22</div>
-      <div class="ms" style="grid-row:5;grid-column:25;--c:var(--p3)" title="12/16 dev"></div>
-      <div class="ms" style="grid-row:5;grid-column:27;--c:var(--p3)" title="12/18 stg"></div>
-      <div class="ms" style="grid-row:5;grid-column:31;--c:var(--p3)" title="12/22 prod"></div>
+      <div class="bar" style="grid-row:5;grid-column:10 / span 9;--c:var(--p2)"></div>
+      <div class="ms" style="grid-row:5;grid-column:16;--c:var(--p2)" title="12/7 오픈"></div>
+      <div class="msl" style="grid-row:5;grid-column:14 / span 5;--c:var(--p2)">12/7 오픈</div>
 
-      <div class="gl" style="grid-row:6;--c:var(--p4)"><i></i>4. 웨이브1</div>
+      <div class="gl" style="grid-row:6;--c:var(--p3)"><i></i><span>Jenkins<small>12/3~12/28</small></span></div>
       <div class="grow" style="grid-row:6"></div>
-      <div class="bar" style="grid-row:6;grid-column:25 / span 31;--c:var(--p4)">12/16~1/15</div>
-      <div class="ms" style="grid-row:6;grid-column:45;--c:var(--p4)" title="1/5 운영 1차"></div>
-      <div class="ms" style="grid-row:6;grid-column:47;--c:var(--p4)" title="1/7 운영 2차"></div>
+      <div class="bar" style="grid-row:6;grid-column:12 / span 26;--c:var(--p3)"></div>
+      <div class="ms" style="grid-row:6;grid-column:23;--c:var(--p3)" title="12/14 dev"></div>
+      <div class="msl" style="grid-row:6;grid-column:21 / span 5;--c:var(--p3)">12/14 dev</div>
+      <div class="ms" style="grid-row:6;grid-column:30;--c:var(--p3)" title="12/21 stg"></div>
+      <div class="msl" style="grid-row:6;grid-column:28 / span 5;--c:var(--p3)">12/21 stg</div>
+      <div class="ms" style="grid-row:6;grid-column:37;--c:var(--p3)" title="12/28 prod"></div>
+      <div class="msl" style="grid-row:6;grid-column:35 / span 5;--c:var(--p3)">12/28 prod</div>
 
-      <div class="gl" style="grid-row:7;--c:var(--p5)"><i></i>완료 보고</div>
+      <div class="gl" style="grid-row:7;--c:var(--p4)"><i></i><span>웨이브1<small>12/14~1/29</small></span></div>
       <div class="grow" style="grid-row:7"></div>
-      <div class="ms" style="grid-row:7;grid-column:55;--c:var(--p5)" title="1/15 완료 보고"></div>
+      <div class="bar" style="grid-row:7;grid-column:23 / span 47;--c:var(--p4)"></div>
+      <div class="ms" style="grid-row:7;grid-column:37;--c:var(--p4)" title="12/28 dev·stg 이관"></div>
+      <div class="msl" style="grid-row:7;grid-column:35 / span 5;--c:var(--p4)">12/28 dev·stg</div>
+      <div class="ms" style="grid-row:7;grid-column:65;--c:var(--p4)" title="1/25 운영 전환"></div>
+      <div class="msl" style="grid-row:7;grid-column:63 / span 5;--c:var(--p4)">1/25 운영 전환</div>
+
+      <div class="gl" style="grid-row:8;--c:var(--p6)"><i></i><span>인수인계<small>1/11~2/11</small></span></div>
+      <div class="grow" style="grid-row:8"></div>
+      <div class="bar" style="grid-row:8;grid-column:51 / span 32;--c:var(--p6)"></div>
+
+      <div class="gl" style="grid-row:9;--c:var(--p5)"><i></i>완료 보고</div>
+      <div class="grow" style="grid-row:9"></div>
+      <div class="ms" style="grid-row:9;grid-column:69;--c:var(--p5)" title="1/29 완료 보고"></div>
+      <div class="msl" style="grid-row:9;grid-column:67 / span 5;--c:var(--p5)">1/29 완료 보고</div>
     </div>
     <div class="legend">
       <span><i class="lm"></i>주요 일정(오픈·전환)</span>
-      <span><i class="lt"></i>오늘(11/25)</span>
+      <span><i class="lt"></i>오늘(11/26)</span>
       <span><i class="lf"></i>변경 동결</span>
     </div>
   </div>
 </section>
 
 <section>
-  <h2>WBS</h2>
-
-  <div class="panel phase" style="--c:var(--p0);--cs:var(--p0-soft)">
-    <div class="ph"><span class="no">0</span><h3>준비</h3><span class="rg num">11/25 ~ 12/2</span></div>
-    <table class="rows num">
-      <thead><tr><th>ID</th><th>작업</th><th>기간</th><th>완료 기준</th><th>담당</th></tr></thead>
+  <h2>상세내역</h2>
+  <div class="panel twrap">
+    <table class="dt num">
+      <thead><tr><th>구분</th><th>일정</th><th>작업</th></tr></thead>
       <tbody>
-        <tr><td class="id">0.1</td><td class="tk">제안 확정, 임시·신규 도메인 결정</td><td class="dt">11/25~11/27</td><td class="ok">고객 합의</td><td class="ow"><span class="who">나+고객</span></td></tr>
-        <tr><td class="id">0.2</td><td class="tk">GitLab 자원 우선 생성</td><td class="dt">11/26~11/30</td><td class="ok">11/30 완료</td><td class="ow"><span class="who">Cloud Atch</span></td></tr>
-        <tr><td class="id">0.3</td><td class="tk">Nexus·Jenkins 자원 생성</td><td class="dt">11/30~12/2</td><td class="ok">12/2 완료</td><td class="ow"><span class="who">Cloud Atch</span></td></tr>
-        <tr><td class="id">0.4</td><td class="tk">컷오버 공지</td><td class="dt">11/27, 12/3</td><td class="ok">공지 발송</td><td class="ow"><span class="who">고객</span></td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="panel phase" style="--c:var(--p1);--cs:var(--p1-soft)">
-    <div class="ph"><span class="no">1</span><h3>GitLab 업그레이드 이관</h3><span class="rg num">11/30 ~ 12/9</span></div>
-    <table class="rows num">
-      <thead><tr><th>ID</th><th>작업</th><th>기간</th><th>완료 기준</th><th>담당</th></tr></thead>
-      <tbody>
-        <tr><td class="id">1.1</td><td class="tk">설치·LDAP·S3·백업, 임시 도메인 배포</td><td class="dt">11/30~12/1</td><td class="ok">임시 도메인 접속</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr><td class="id">1.2</td><td class="tk">네트워크 연결 테스트 (AD·SSH·Jenkins·웹훅·S3·DNS)</td><td class="dt">12/1</td><td class="ok">전 항목 통과</td><td class="ow"><span class="who">나+Cloud Atch</span></td></tr>
-        <tr><td class="id">1.3</td><td class="tk">본 이관(Direct Transfer)</td><td class="dt">12/2</td><td class="ok">수량 비교 일치</td><td class="ow"><span class="who">나</span></td></tr>
-        <tr><td class="id">1.4</td><td class="tk">재할당·증분 동기화, 핵심 사용자 확인</td><td class="dt">12/3~12/4</td><td class="ok">Go/No-Go 1차</td><td class="ow"><span class="who">나+고객</span></td></tr>
-        <tr class="key"><td class="id">1.5</td><td class="tk">쓰기 중지 → 최종 동기화</td><td class="dt">12/5(토)</td><td class="ok">차이 0건</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr class="key"><td class="id">1.6</td><td class="tk">도메인 전환, 웹훅·토큰 재등록, Jenkins 빌드 확인</td><td class="dt">12/6(일)</td><td class="ok">Go/No-Go 2차</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr class="key"><td class="id">1.7</td><td class="tk">오픈·하이퍼케어</td><td class="dt">12/7~12/9</td><td class="ok">롤백 시한 12/9</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="panel phase" style="--c:var(--p2);--cs:var(--p2-soft)">
-    <div class="ph"><span class="no">2</span><h3>Nexus 리호스트</h3><span class="rg num">12/3 ~ 12/17</span></div>
-    <table class="rows num">
-      <thead><tr><th>ID</th><th>작업</th><th>기간</th><th>완료 기준</th><th>담당</th></tr></thead>
-      <tbody>
-        <tr><td class="id">2.1</td><td class="tk">동일 버전 설치·데이터 복사</td><td class="dt">12/3~12/10</td><td class="ok">수량 일치</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr><td class="id">2.2</td><td class="tk">웨이브1 주소 변경 준비·스모크</td><td class="dt">12/9~12/11</td><td class="ok">업로드 성공</td><td class="ow"><span class="who">나</span></td></tr>
-        <tr class="key"><td class="id">2.3</td><td class="tk">전환</td><td class="dt">12/15(화)</td><td class="ok">롤백 시한 12/17</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="panel phase" style="--c:var(--p3);--cs:var(--p3-soft)">
-    <div class="ph"><span class="no">3</span><h3>Jenkins 리호스트</h3><span class="rg num">12/3 ~ 12/22</span></div>
-    <table class="rows num">
-      <thead><tr><th>ID</th><th>작업</th><th>기간</th><th>완료 기준</th><th>담당</th></tr></thead>
-      <tbody>
-        <tr><td class="id">3.1</td><td class="tk">dev·stg·prod 동일 버전 설치</td><td class="dt">12/3~12/9</td><td class="ok">3대 기동</td><td class="ow"><span class="who">엔지니어</span></td></tr>
-        <tr><td class="id">3.2</td><td class="tk">웨이브1 잡·자격증명 복사, 주소 보정</td><td class="dt">12/10~12/14</td><td class="ok">잡 수 일치</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr class="key"><td class="id">3.3</td><td class="tk">dev · stg · prod 오픈</td><td class="dt">12/16 · 12/18 · 12/22</td><td class="ok">빌드 성공</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="panel phase" style="--c:var(--p4);--cs:var(--p4-soft)">
-    <div class="ph"><span class="no">4</span><h3>웨이브1 전환</h3><span class="rg num">12/16 ~ 1/15</span></div>
-    <table class="rows num">
-      <thead><tr><th>ID</th><th>작업</th><th>기간</th><th>완료 기준</th><th>담당</th></tr></thead>
-      <tbody>
-        <tr><td class="id">4.1</td><td class="tk">dev 배포·확인 (신규 GitLab·Nexus·Jenkins 기준)</td><td class="dt">12/16~12/18</td><td class="ok">약 17개 dev 배포 성공</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr><td class="id">4.2</td><td class="tk">stg 배포·고객 검수 (연말 검수 인력 사전 확인)</td><td class="dt">12/21~12/31</td><td class="ok">검수 완료 서명</td><td class="ow"><span class="who">고객</span></td></tr>
-        <tr class="key"><td class="id">4.3</td><td class="tk">운영 전환 1차 (약 9개)</td><td class="dt">1/5(화)</td><td class="ok">운영 배포·서비스 확인</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr class="key"><td class="id">4.4</td><td class="tk">운영 전환 2차 (약 8개)</td><td class="dt">1/7(목)</td><td class="ok">운영 배포·서비스 확인</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr><td class="id">4.5</td><td class="tk">예비일 (1·2차 미완료분)</td><td class="dt">1/12(화)</td><td class="ok">미완료 0건, 남으면 웨이브2로 이월</td><td class="ow"><span class="who">나+엔지니어</span></td></tr>
-        <tr class="key"><td class="id">4.6</td><td class="tk">완료 보고: 회고, Nexus·Jenkins 업그레이드 계획, 웨이브2~9 일정</td><td class="dt">1/15(금)</td><td class="ok">완료 보고서</td><td class="ow"><span class="who">나</span></td></tr>
+        <tr class="g" style="--c:var(--p0)"><th rowspan="4" style="--c:var(--p0)"><i></i>준비<small>11/25~12/2</small></th><td class="d"><span>11/25~27</span></td><td><span>제안 확정·도메인 결정</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>~11/30</span></td><td><span>GitLab·Nexus 자원 생성</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>~12/2</span></td><td><span>Jenkins 자원 생성</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>12/3</span></td><td><span>컷오버 공지 (사전 11/27)</span></td></tr>
+        <tr class="g" style="--c:var(--p0)"><th rowspan="4" style="--c:var(--p0)"><i></i>Nexus IP→도메인<small>11/27~12/4</small></th><td class="d"><span>11/27</span></td><td><span>도메인 해석 확인</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>11/27~30</span></td><td><span>전체 소스 IP 참조 조사</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>12/1~4</span></td><td><span>IP→도메인 변경·빌드 확인</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span class="k">12/4</span></td><td><span class="k">변경 완료 확인</span></td></tr>
+        <tr class="g" style="--c:var(--p1)"><th rowspan="5" style="--c:var(--p1)"><i></i>GitLab<small>11/30~12/9</small></th><td class="d"><span>11/30</span></td><td><span>CE 17.1.2 설치</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span>12/1~2</span></td><td><span>리허설: 백업·복원·테스트</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span>12/2~3</span></td><td><span>리허설: 업그레이드</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span>12/5~6</span></td><td><span>주말 컷오버</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span class="k">12/7</span></td><td><span class="k">오픈 (하이퍼케어 ~12/9)</span></td></tr>
+        <tr class="g" style="--c:var(--p2)"><th rowspan="4" style="--c:var(--p2)"><i></i>Nexus<small>12/1~12/9</small></th><td class="d"><span>12/1~3</span></td><td><span>설치·데이터 복사</span></td></tr>
+        <tr style="--c:var(--p2)"><td class="d"><span>12/3~4</span></td><td><span>주소 변경 준비·스모크</span></td></tr>
+        <tr style="--c:var(--p2)"><td class="d"><span>12/5~6</span></td><td><span>최종 복사·전환</span></td></tr>
+        <tr style="--c:var(--p2)"><td class="d"><span class="k">12/7</span></td><td><span class="k">오픈 (하이퍼케어 ~12/9)</span></td></tr>
+        <tr class="g" style="--c:var(--p3)"><th rowspan="6" style="--c:var(--p3)"><i></i>Jenkins<small>12/3~12/28</small></th><td class="d"><span>12/3~9</span></td><td><span>dev·stg·prod 설치</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span>12/8~10</span></td><td><span>잡·자격증명 복사, 주소 보정</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span>12/11</span></td><td><span>job 동작 확인 (빌드·배포 잡 시험 실행)</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span class="k">12/14</span></td><td><span class="k">dev 오픈</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span class="k">12/21</span></td><td><span class="k">stg 오픈</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span class="k">12/28</span></td><td><span class="k">prod 오픈</span></td></tr>
+        <tr class="g" style="--c:var(--p4)"><th rowspan="5" style="--c:var(--p4)"><i></i>웨이브1<small>12/14~1/29</small></th><td class="d"><span>12/14~24</span></td><td><span>dev·stg 이관 준비</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span class="k">12/28</span></td><td><span class="k">dev·stg 이관</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span>12/29~1/8</span></td><td><span>stg 고객 검수</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span>1/11~22</span></td><td><span>운영 전환 리허설</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span class="k">1/25</span></td><td><span class="k">운영 전환 (예비 1/27)</span></td></tr>
+        <tr class="g" style="--c:var(--p6)"><th rowspan="3" style="--c:var(--p6)"><i></i>인수인계<small>1/11~2/11</small></th><td class="d"><span>1/11~</span></td><td><span>운영 절차·문서·계정 전달</span></td></tr>
+        <tr style="--c:var(--p6)"><td class="d"><span>1/25</span></td><td><span>운영 전환 동행</span></td></tr>
+        <tr style="--c:var(--p6)"><td class="d"><span>~2/11</span></td><td><span>인수인계 확인</span></td></tr>
+        <tr class="g" style="--c:var(--p5)"><th rowspan="1" style="--c:var(--p5)"><i></i>완료 보고<small>1/29</small></th><td class="d"><span class="k">1/29</span></td><td><span class="k">회고·웨이브2~9 일정 보고</span></td></tr>
       </tbody>
     </table>
   </div>

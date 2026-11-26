@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jenkins 병행 운영 일정</title>
+<style>
+:root{
+  --bg:#f6f7f9; --surface:#ffffff; --surface-2:#f1f3f6; --text:#14171c; --muted:#646b76; --faint:#9aa1ab;
+  --line:#e4e7ec; --shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.06);
+  --p0:#b7791f; --p0-soft:#fbf3e4;
+  --p1:#e8590c; --p1-soft:#fdeee6;
+  --p2:#0e9384; --p2-soft:#e3f5f2;
+  --p3:#2f6feb; --p3-soft:#e8f0fe;
+  --p4:#7a4ee3; --p4-soft:#f0ebfd;
+  --p5:#1a7f37; --p5-soft:#e6f4ea;
+  --p6:#c2255c; --p6-soft:#fdebf1;
+  --warn:#b54708; --warn-soft:#fff4e5; --today:#d92d20; --on-bar:#ffffff;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0b0d11; --surface:#14171d; --surface-2:#1b1f27; --text:#e8ebf0; --muted:#9aa2ae; --faint:#6b7380;
+    --line:#262b34; --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.25);
+    --p0:#e0a84a; --p0-soft:#2d2414; --p1:#ff8a4c; --p1-soft:#33200f; --p2:#2fc2ad; --p2-soft:#0f2a27;
+    --p3:#6ea3ff; --p3-soft:#14233d; --p4:#a88bff; --p4-soft:#221a3a; --p5:#4cc26b; --p5-soft:#12291a; --p6:#f06595; --p6-soft:#33141f;
+    --warn:#f0a35e; --warn-soft:#3a2613; --today:#ff6b5e; --on-bar:#0b0d11;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0b0d11; --surface:#14171d; --surface-2:#1b1f27; --text:#e8ebf0; --muted:#9aa2ae; --faint:#6b7380;
+  --line:#262b34; --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.25);
+  --p0:#e0a84a; --p0-soft:#2d2414; --p1:#ff8a4c; --p1-soft:#33200f; --p2:#2fc2ad; --p2-soft:#0f2a27;
+  --p3:#6ea3ff; --p3-soft:#14233d; --p4:#a88bff; --p4-soft:#221a3a; --p5:#4cc26b; --p5-soft:#12291a; --p6:#f06595; --p6-soft:#33141f;
+  --warn:#f0a35e; --warn-soft:#3a2613; --today:#ff6b5e; --on-bar:#0b0d11;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 "Pretendard","Pretendard Variable","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding:40px 16px 72px}
+.num{font-variant-numeric:tabular-nums}
+
+/* 헤더 */
+.top>div{min-width:0}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.02em;margin:0 0 6px}
+h1{font-size:30px;line-height:1.25;margin:0;letter-spacing:-.025em;font-weight:750}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;padding:4px 10px;border-radius:999px;background:var(--warn-soft);color:var(--warn);vertical-align:middle;margin-left:10px;position:relative;top:-3px}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.chip{max-width:100%;font-size:13px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
+.toggle{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.toggle:hover{color:var(--text)}
+
+/* 섹션 */
+section{margin-top:40px}
+h2{display:flex;align-items:baseline;gap:10px;font-size:18px;font-weight:700;margin:0 0 14px;letter-spacing:-.02em}
+h2 small{font-size:13px;font-weight:500;color:var(--faint)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+
+/* 구조도 */
+.dgwrap{padding:16px 18px 14px}
+.dg{display:block;width:100%;height:auto;font-family:inherit}
+.dg .zone{fill:none;stroke:var(--faint);stroke-width:1.5;stroke-dasharray:6 5}
+.dg .zl{font-size:13px;font-weight:700;fill:var(--muted)}
+.dg .node{fill:var(--surface-2);stroke:var(--c);stroke-width:2}
+.dg .nt{font-size:15px;font-weight:700;fill:var(--text)}
+.dg .ns{font-size:12px;fill:var(--muted)}
+.dg .ln{stroke:var(--muted);stroke-width:1.8;fill:none}
+.dg .lt{font-size:11.5px;fill:var(--muted);font-weight:600}
+.dg .ah{fill:var(--muted)}
+.dgnote{margin:8px 2px 0;font-size:13px;color:var(--muted)}
+
+/* 간트 */
+.gwrap{padding:18px 18px 12px;overflow-x:auto}
+.gantt{display:grid;grid-template-columns:150px repeat(84,minmax(10px,1fr));grid-auto-rows:58px;min-width:1000px;position:relative}
+.gh{grid-row:1;font-size:12px;color:var(--faint);text-align:left;padding:4px 0 0 6px;border-left:1px solid var(--line);line-height:1.3}
+.gh b{display:block;color:var(--muted);font-weight:650}
+.gl{grid-column:1;display:flex;align-items:center;font-size:13px;font-weight:600;border-top:1px solid var(--line);padding-right:8px}
+.gl span{line-height:1.3}
+.gl small{display:block;font-size:11px;font-weight:500;color:var(--faint)}
+.gl i{width:8px;height:8px;border-radius:3px;background:var(--c);margin-right:8px;flex:none}
+.grow{grid-column:2 / -1;border-top:1px solid var(--line)}
+.bar{align-self:center;height:22px;border-radius:7px;background:var(--c);z-index:2}
+.ms{align-self:center;justify-self:center;width:12px;height:12px;background:var(--surface);border:2.5px solid var(--c);transform:rotate(45deg);border-radius:2px;z-index:3}
+.msl{align-self:end;justify-self:center;font-size:10.5px;font-weight:650;color:var(--c);line-height:1.2;padding-bottom:3px;white-space:nowrap;z-index:3}
+.freeze{grid-row:2 / 10;z-index:1;background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 7px);opacity:.9;border-radius:6px}
+.freeze-l{grid-row:9;align-self:center;justify-self:center;background:var(--surface);border-radius:6px;padding:1px 6px;font-size:11px;color:var(--faint);z-index:1;white-space:nowrap;padding-bottom:2px}
+.today{grid-row:1 / 10;width:2px;justify-self:center;background:var(--today);z-index:4;border-radius:2px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);padding:10px 2px 2px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend .lm{width:9px;height:9px;border:2px solid var(--muted);transform:rotate(45deg);border-radius:1px}
+.legend .lt{width:2px;height:12px;background:var(--today)}
+.legend .lf{width:14px;height:10px;background:repeating-linear-gradient(135deg,transparent 0 3px,var(--faint) 3px 4px);border-radius:2px}
+
+/* 상세내역 */
+.twrap{overflow-x:auto}
+.dt{width:100%;border-collapse:collapse;font-size:13.5px;min-width:520px}
+.dt thead th{font-size:12px;font-weight:600;color:var(--faint);text-align:left;padding:10px 16px;border-bottom:1px solid var(--line)}
+.dt tbody th{width:190px;text-align:left;vertical-align:top;padding:10px 16px;font-size:14px;font-weight:700;border-right:1px solid var(--line)}
+.dt tbody th i{display:inline-block;width:8px;height:8px;border-radius:3px;background:var(--c);margin-right:8px}
+.dt tbody th small{display:block;font-size:12px;font-weight:500;color:var(--faint);margin:2px 0 0 16px}
+.dt td{padding:6px 16px;vertical-align:top}
+.dt td.d{width:110px;color:var(--muted);white-space:nowrap}
+.dt tr.g td,.dt tr.g th{border-top:1px solid var(--line)}
+.dt tbody tr:first-child td,.dt tbody tr:first-child th{border-top:0}
+.dt tr.g td{padding-top:10px}
+.dt .k{font-weight:650}
+.dt td.d .k{color:var(--c)}
+
+footer{margin-top:32px;font-size:12px;color:var(--faint);text-align:center}
+
+@media (max-width:560px){
+  h1{font-size:24px}
+  .badge{margin:8px 0 0;top:0}
+}
+@media print{
+  body{background:#fff}
+  .toggle{display:none}
+  .panel{box-shadow:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div>
+    <p class="eyebrow">CI/CD AWS 이관 · 일정 · 대안</p>
+    <h1>Jenkins 병행 운영안<span class="badge">제안 · 미확정</span></h1>
+    <div class="meta">
+      <span class="chip num">2026-11-25 ~ 2027-02-11</span>
+      <span class="chip">작성 2026-11-26</span>
+      <span class="chip">GitLab·Nexus: 전환안과 동일</span>
+      <span class="chip">Jenkins: 웨이브1 잡만 AWS, 온프렘과 도메인 분리 병행</span>
+    </div>
+  </div>
+  <button class="toggle" id="tg" type="button">테마 전환</button>
+</header>
+
+<section>
+  <h2>운영 구조 <small>Jenkins 이원화</small></h2>
+  <div class="panel dgwrap">
+    <svg class="dg" viewBox="0 0 1000 400" role="img" aria-label="GitLab·Nexus는 AWS 공통, Jenkins는 온프렘(웨이브1 외)과 AWS(웨이브1)로 나눠 각자 배포">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
+      <rect class="zone" x="200" y="14" width="600" height="114" rx="14"/>
+      <text class="zl" x="216" y="36">AWS · 공통 (12/7 전환)</text>
+      <g style="--c:var(--p1)"><rect class="node" x="250" y="46" width="220" height="62" rx="10"/><text class="nt" x="360.0" y="74.0" text-anchor="middle">GitLab</text><text class="ns" x="360.0" y="92.0" text-anchor="middle">EE 19.5.4 · 소스·웹훅</text></g>
+      <g style="--c:var(--p2)"><rect class="node" x="530" y="46" width="220" height="62" rx="10"/><text class="nt" x="640.0" y="74.0" text-anchor="middle">Nexus</text><text class="ns" x="640.0" y="92.0" text-anchor="middle">아티팩트 저장소</text></g>
+      <rect class="zone" x="20" y="170" width="440" height="215" rx="14"/>
+      <text class="zl" x="36" y="192">온프렘 · 기존 도메인</text>
+      <g style="--c:var(--p0)"><rect class="node" x="70" y="205" width="340" height="62" rx="10"/><text class="nt" x="240.0" y="233.0" text-anchor="middle">Jenkins (온프렘)</text><text class="ns" x="240.0" y="251.0" text-anchor="middle">웨이브1 외 잡 · 기존과 동일하게 운영</text></g>
+      <g style="--c:var(--p0)"><rect class="node" x="70" y="310" width="340" height="56" rx="10"/><text class="nt" x="240.0" y="335.0" text-anchor="middle">웨이브2~9 서비스</text><text class="ns" x="240.0" y="353.0" text-anchor="middle">온프렘 서버 배포</text></g>
+      <rect class="zone" x="540" y="170" width="440" height="215" rx="14"/>
+      <text class="zl" x="556" y="192">AWS · 신규 도메인</text>
+      <g style="--c:var(--p3)"><rect class="node" x="590" y="205" width="340" height="62" rx="10"/><text class="nt" x="760.0" y="233.0" text-anchor="middle">Jenkins (wave1 job)</text><text class="ns" x="760.0" y="251.0" text-anchor="middle">dev·stg·prod · 웨이브1 잡만 이관</text></g>
+      <g style="--c:var(--p4)"><rect class="node" x="590" y="310" width="340" height="56" rx="10"/><text class="nt" x="760.0" y="335.0" text-anchor="middle">웨이브1 서비스</text><text class="ns" x="760.0" y="353.0" text-anchor="middle">EC2 2대 블루그린 (SSM 배포)</text></g>
+      <path class="ln" d="M500,150 L500,128" marker-end="url(#ah)"/>
+      <circle class="ah" cx="500" cy="150" r="4"/>
+      <path class="ln" d="M500,150 L240,205" marker-end="url(#ah)"/>
+      <text class="lt" x="180" y="150">웹훅·소스 ↓ / 아티팩트 ↑</text>
+      <text class="lt" x="180" y="166">(웨이브1 외 저장소)</text>
+      <path class="ln" d="M500,150 L760,205" marker-end="url(#ah)"/>
+      <text class="lt" x="660" y="150">웹훅·소스 ↓ / 아티팩트 ↑</text>
+      <text class="lt" x="660" y="166">(웨이브1 저장소)</text>
+      <path class="ln" d="M240,267 L240,310" marker-end="url(#ah)"/>
+      <text class="lt" x="250" y="293">배포</text>
+      <path class="ln" d="M760,267 L760,310" marker-end="url(#ah)"/>
+      <text class="lt" x="770" y="293">배포</text>
+    </svg>
+    <p class="dgnote">웨이브1 저장소의 웹훅만 AWS Jenkins로 돌리고, 나머지는 온프렘 Jenkins가 그대로 빌드·배포함. 두 Jenkins 모두 AWS의 GitLab·Nexus를 씀</p>
+  </div>
+</section>
+
+<section>
+  <h2>일정 <small>11/23 주 ~ 2/8 주</small></h2>
+  <div class="panel gwrap">
+    <!-- 열: 1=라벨, 2~85=11/23부터 하루 단위(열 = 날짜오프셋 + 2) -->
+    <div class="gantt num">
+      <div style="grid-row:1;grid-column:1"></div>
+      <div class="gh" style="grid-column:2 / span 7"><b>W2</b>11/23</div>
+      <div class="gh" style="grid-column:9 / span 7"><b>W3</b>11/30</div>
+      <div class="gh" style="grid-column:16 / span 7"><b>W4</b>12/7</div>
+      <div class="gh" style="grid-column:23 / span 7"><b>W5</b>12/14</div>
+      <div class="gh" style="grid-column:30 / span 7"><b>W6</b>12/21</div>
+      <div class="gh" style="grid-column:37 / span 7"><b>W7</b>12/28</div>
+      <div class="gh" style="grid-column:44 / span 7"><b>W8</b>1/4</div>
+      <div class="gh" style="grid-column:51 / span 7"><b>W9</b>1/11</div>
+      <div class="gh" style="grid-column:58 / span 7"><b>W10</b>1/18</div>
+      <div class="gh" style="grid-column:65 / span 7"><b>W11</b>1/25</div>
+      <div class="gh" style="grid-column:72 / span 7"><b>W12</b>2/1</div>
+      <div class="gh" style="grid-column:79 / span 7"><b>W13</b>2/8</div>
+
+      <div class="freeze" style="grid-column:33 / span 9"></div>
+      <div class="freeze-l" style="grid-column:33 / span 9">변경 동결 12/24~1/1</div>
+      <div class="today" style="grid-column:5"></div>
+
+      <div class="gl" style="grid-row:2;--c:var(--p0)"><i></i><span>준비<small>11/25~12/2</small></span></div>
+      <div class="grow" style="grid-row:2"></div>
+      <div class="bar" style="grid-row:2;grid-column:4 / span 8;--c:var(--p0)"></div>
+
+      <div class="gl" style="grid-row:3;--c:var(--p0)"><i></i><span>Nexus IP→도메인<small>11/27~12/4</small></span></div>
+      <div class="grow" style="grid-row:3"></div>
+      <div class="bar" style="grid-row:3;grid-column:6 / span 8;--c:var(--p0)"></div>
+      <div class="ms" style="grid-row:3;grid-column:13;--c:var(--p0)" title="12/4 변경 완료"></div>
+      <div class="msl" style="grid-row:3;grid-column:11 / span 5;--c:var(--p0)">12/4 변경 완료</div>
+
+      <div class="gl" style="grid-row:4;--c:var(--p1)"><i></i><span>GitLab<small>11/30~12/9</small></span></div>
+      <div class="grow" style="grid-row:4"></div>
+      <div class="bar" style="grid-row:4;grid-column:9 / span 10;--c:var(--p1)"></div>
+      <div class="ms" style="grid-row:4;grid-column:16;--c:var(--p1)" title="12/7 오픈"></div>
+      <div class="msl" style="grid-row:4;grid-column:14 / span 5;--c:var(--p1)">12/7 오픈</div>
+
+      <div class="gl" style="grid-row:5;--c:var(--p2)"><i></i><span>Nexus<small>12/1~12/9</small></span></div>
+      <div class="grow" style="grid-row:5"></div>
+      <div class="bar" style="grid-row:5;grid-column:10 / span 9;--c:var(--p2)"></div>
+      <div class="ms" style="grid-row:5;grid-column:16;--c:var(--p2)" title="12/7 오픈"></div>
+      <div class="msl" style="grid-row:5;grid-column:14 / span 5;--c:var(--p2)">12/7 오픈</div>
+
+      <div class="gl" style="grid-row:6;--c:var(--p3)"><i></i><span>Jenkins (wave1 job)<small>12/3~12/28</small></span></div>
+      <div class="grow" style="grid-row:6"></div>
+      <div class="bar" style="grid-row:6;grid-column:12 / span 26;--c:var(--p3)"></div>
+      <div class="ms" style="grid-row:6;grid-column:23;--c:var(--p3)" title="12/14 dev"></div>
+      <div class="msl" style="grid-row:6;grid-column:21 / span 5;--c:var(--p3)">12/14 dev</div>
+      <div class="ms" style="grid-row:6;grid-column:30;--c:var(--p3)" title="12/21 stg"></div>
+      <div class="msl" style="grid-row:6;grid-column:28 / span 5;--c:var(--p3)">12/21 stg</div>
+      <div class="ms" style="grid-row:6;grid-column:37;--c:var(--p3)" title="12/28 prod"></div>
+      <div class="msl" style="grid-row:6;grid-column:35 / span 5;--c:var(--p3)">12/28 prod</div>
+
+      <div class="gl" style="grid-row:7;--c:var(--p4)"><i></i><span>웨이브1<small>12/14~1/29</small></span></div>
+      <div class="grow" style="grid-row:7"></div>
+      <div class="bar" style="grid-row:7;grid-column:23 / span 47;--c:var(--p4)"></div>
+      <div class="ms" style="grid-row:7;grid-column:37;--c:var(--p4)" title="12/28 dev·stg 이관"></div>
+      <div class="msl" style="grid-row:7;grid-column:35 / span 5;--c:var(--p4)">12/28 dev·stg</div>
+      <div class="ms" style="grid-row:7;grid-column:65;--c:var(--p4)" title="1/25 운영 전환"></div>
+      <div class="msl" style="grid-row:7;grid-column:63 / span 5;--c:var(--p4)">1/25 운영 전환</div>
+
+      <div class="gl" style="grid-row:8;--c:var(--p6)"><i></i><span>인수인계<small>1/11~2/11</small></span></div>
+      <div class="grow" style="grid-row:8"></div>
+      <div class="bar" style="grid-row:8;grid-column:51 / span 32;--c:var(--p6)"></div>
+
+      <div class="gl" style="grid-row:9;--c:var(--p5)"><i></i>완료 보고</div>
+      <div class="grow" style="grid-row:9"></div>
+      <div class="ms" style="grid-row:9;grid-column:69;--c:var(--p5)" title="1/29 완료 보고"></div>
+      <div class="msl" style="grid-row:9;grid-column:67 / span 5;--c:var(--p5)">1/29 완료 보고</div>
+    </div>
+    <div class="legend">
+      <span><i class="lm"></i>주요 일정(오픈·전환)</span>
+      <span><i class="lt"></i>오늘(11/26)</span>
+      <span><i class="lf"></i>변경 동결</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>상세내역</h2>
+  <div class="panel twrap">
+    <table class="dt num">
+      <thead><tr><th>구분</th><th>일정</th><th>작업</th></tr></thead>
+      <tbody>
+        <tr class="g" style="--c:var(--p0)"><th rowspan="4" style="--c:var(--p0)"><i></i>준비<small>11/25~12/2</small></th><td class="d"><span>11/25~27</span></td><td><span>제안 확정·도메인 결정 (AWS Jenkins 별도 도메인 포함)</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>~11/30</span></td><td><span>GitLab·Nexus 자원 생성</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>~12/2</span></td><td><span>Jenkins 자원 생성</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>12/3</span></td><td><span>컷오버 공지 (사전 11/27)</span></td></tr>
+        <tr class="g" style="--c:var(--p0)"><th rowspan="4" style="--c:var(--p0)"><i></i>Nexus IP→도메인<small>11/27~12/4</small></th><td class="d"><span>11/27</span></td><td><span>도메인 해석 확인</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>11/27~30</span></td><td><span>전체 소스 IP 참조 조사</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span>12/1~4</span></td><td><span>IP→도메인 변경·빌드 확인</span></td></tr>
+        <tr style="--c:var(--p0)"><td class="d"><span class="k">12/4</span></td><td><span class="k">변경 완료 확인</span></td></tr>
+        <tr class="g" style="--c:var(--p1)"><th rowspan="5" style="--c:var(--p1)"><i></i>GitLab<small>11/30~12/9</small></th><td class="d"><span>11/30</span></td><td><span>CE 17.1.2 설치</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span>12/1~2</span></td><td><span>리허설: 백업·복원·테스트</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span>12/2~3</span></td><td><span>리허설: 업그레이드</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span>12/5~6</span></td><td><span>주말 컷오버</span></td></tr>
+        <tr style="--c:var(--p1)"><td class="d"><span class="k">12/7</span></td><td><span class="k">오픈 (하이퍼케어 ~12/9)</span></td></tr>
+        <tr class="g" style="--c:var(--p2)"><th rowspan="4" style="--c:var(--p2)"><i></i>Nexus<small>12/1~12/9</small></th><td class="d"><span>12/1~3</span></td><td><span>설치·데이터 복사</span></td></tr>
+        <tr style="--c:var(--p2)"><td class="d"><span>12/3~4</span></td><td><span>주소 변경 준비·스모크</span></td></tr>
+        <tr style="--c:var(--p2)"><td class="d"><span>12/5~6</span></td><td><span>최종 복사·전환</span></td></tr>
+        <tr style="--c:var(--p2)"><td class="d"><span class="k">12/7</span></td><td><span class="k">오픈 (하이퍼케어 ~12/9)</span></td></tr>
+        <tr class="g" style="--c:var(--p3)"><th rowspan="7" style="--c:var(--p3)"><i></i>Jenkins (wave1 job)<small>12/3~12/28</small></th><td class="d"><span>12/3~9</span></td><td><span>dev·stg·prod 설치, AWS 전용 도메인 등록</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span>12/6~7</span></td><td><span>온프렘 Jenkins 유지: AWS GitLab·Nexus 연결 확인</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span>12/8~10</span></td><td><span>웨이브1 잡·자격증명만 복사, 주소 보정</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span>12/11</span></td><td><span>job 동작 확인 (빌드·배포 잡 시험 실행)</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span class="k">12/14</span></td><td><span class="k">dev 오픈 (웨이브1 전용)</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span class="k">12/21</span></td><td><span class="k">stg 오픈 (웨이브1 전용)</span></td></tr>
+        <tr style="--c:var(--p3)"><td class="d"><span class="k">12/28</span></td><td><span class="k">prod 오픈 (웨이브1 전용)</span></td></tr>
+        <tr class="g" style="--c:var(--p4)"><th rowspan="5" style="--c:var(--p4)"><i></i>웨이브1<small>12/14~1/29</small></th><td class="d"><span>12/14~24</span></td><td><span>dev·stg 이관 준비</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span class="k">12/28</span></td><td><span class="k">dev·stg 이관 (웹훅→AWS Jenkins, 온프렘 잡 비활성화)</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span>12/29~1/8</span></td><td><span>stg 고객 검수</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span>1/11~22</span></td><td><span>운영 전환 리허설</span></td></tr>
+        <tr style="--c:var(--p4)"><td class="d"><span class="k">1/25</span></td><td><span class="k">운영 전환 (온프렘 prod 잡 비활성화, 예비 1/27)</span></td></tr>
+        <tr class="g" style="--c:var(--p6)"><th rowspan="3" style="--c:var(--p6)"><i></i>인수인계<small>1/11~2/11</small></th><td class="d"><span>1/11~</span></td><td><span>운영 절차·문서·계정 전달</span></td></tr>
+        <tr style="--c:var(--p6)"><td class="d"><span>1/25</span></td><td><span>운영 전환 동행</span></td></tr>
+        <tr style="--c:var(--p6)"><td class="d"><span>~2/11</span></td><td><span>인수인계 확인</span></td></tr>
+        <tr class="g" style="--c:var(--p5)"><th rowspan="1" style="--c:var(--p5)"><i></i>완료 보고<small>1/29</small></th><td class="d"><span class="k">1/29</span></td><td><span class="k">회고·웨이브2~9 일정 보고</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>대안 문서 · 웨이브1 외 잡은 온프렘 Jenkins에서 계속 배포 · 고객 합의 후 확정</footer>
+
+</div>
+<script>
+(function(){
+  var r=document.documentElement,k="wbs-theme";
+  try{var s=localStorage.getItem(k);if(s)r.setAttribute("data-theme",s);}catch(e){}
+  document.getElementById("tg").addEventListener("click",function(){
+    var cur=r.getAttribute("data-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
+    var nx=cur==="dark"?"light":"dark";
+    r.setAttribute("data-theme",nx);
+    try{localStorage.setItem(k,nx);}catch(e){}
+  });
+})();
+</script>
+</body>
+</html>
