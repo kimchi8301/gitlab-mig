@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GitLab 우선 전환 일정</title>
+<title>단계별 일괄전환 일정</title>
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --surface-2:#f1f3f6; --text:#14171c; --muted:#646b76; --faint:#9aa1ab;
@@ -40,13 +40,14 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 "Pretendard",
 .num{font-variant-numeric:tabular-nums}
 
 /* 헤더 */
+.top>div{min-width:0}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
 .eyebrow{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.02em;margin:0 0 6px}
 h1{font-size:30px;line-height:1.25;margin:0;letter-spacing:-.025em;font-weight:750}
 .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;padding:4px 10px;border-radius:999px;background:var(--warn-soft);color:var(--warn);vertical-align:middle;margin-left:10px;position:relative;top:-3px}
 .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
-.chip{font-size:13px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
+.chip{max-width:100%;font-size:13px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
 .toggle{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
 .toggle:hover{color:var(--text)}
 
@@ -55,6 +56,19 @@ section{margin-top:40px}
 h2{display:flex;align-items:baseline;gap:10px;font-size:18px;font-weight:700;margin:0 0 14px;letter-spacing:-.02em}
 h2 small{font-size:13px;font-weight:500;color:var(--faint)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+
+/* 구조도 */
+.dgwrap{padding:16px 18px 14px}
+.dg{display:block;width:100%;height:auto;font-family:inherit}
+.dg .zone{fill:none;stroke:var(--faint);stroke-width:1.5;stroke-dasharray:6 5}
+.dg .zl{font-size:13px;font-weight:700;fill:var(--muted)}
+.dg .node{fill:var(--surface-2);stroke:var(--c);stroke-width:2}
+.dg .nt{font-size:15px;font-weight:700;fill:var(--text)}
+.dg .ns{font-size:12px;fill:var(--muted)}
+.dg .ln{stroke:var(--muted);stroke-width:1.8;fill:none}
+.dg .lt{font-size:11.5px;fill:var(--muted);font-weight:600}
+.dg .ah{fill:var(--muted)}
+.dgnote{margin:8px 2px 0;font-size:13px;color:var(--muted)}
 
 /* 간트 */
 .gwrap{padding:18px 18px 12px;overflow-x:auto}
@@ -112,7 +126,7 @@ footer{margin-top:32px;font-size:12px;color:var(--faint);text-align:center}
 <header class="top">
   <div>
     <p class="eyebrow">CI/CD AWS 이관 · 일정</p>
-    <h1>GitLab 우선 전환안<span class="badge">제안 · 미확정</span></h1>
+    <h1>단계별 일괄전환안<span class="badge">제안 · 미확정</span></h1>
     <div class="meta">
       <span class="chip num">2026-11-25 ~ 2027-02-11</span>
       <span class="chip">작성 2026-11-25 · 수정 2026-11-26</span>
@@ -120,6 +134,33 @@ footer{margin-top:32px;font-size:12px;color:var(--faint);text-align:center}
   </div>
   <button class="toggle" id="tg" type="button">테마 전환</button>
 </header>
+
+<section>
+  <h2>운영 구조 <small>Jenkins 일원화</small></h2>
+  <div class="panel dgwrap">
+    <svg class="dg" viewBox="0 0 1000 400" role="img" aria-label="GitLab·Nexus·Jenkins 모두 AWS로 옮기고, AWS Jenkins가 웨이브1은 AWS로, 나머지는 온프렘 서버로 배포">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
+      <rect class="zone" x="300" y="14" width="680" height="372" rx="14"/>
+      <text class="zl" x="316" y="36">AWS · 기존 도메인 유지 (DNS 전환)</text>
+      <g style="--c:var(--p1)"><rect class="node" x="360" y="46" width="260" height="62" rx="10"/><text class="nt" x="490.0" y="74.0" text-anchor="middle">GitLab</text><text class="ns" x="490.0" y="92.0" text-anchor="middle">EE 19.5.4 · 12/7 오픈</text></g>
+      <g style="--c:var(--p2)"><rect class="node" x="680" y="46" width="260" height="62" rx="10"/><text class="nt" x="810.0" y="74.0" text-anchor="middle">Nexus</text><text class="ns" x="810.0" y="92.0" text-anchor="middle">아티팩트 · 12/7 오픈</text></g>
+      <g style="--c:var(--p3)"><rect class="node" x="480" y="190" width="340" height="62" rx="10"/><text class="nt" x="650.0" y="218.0" text-anchor="middle">Jenkins (전체 잡)</text><text class="ns" x="650.0" y="236.0" text-anchor="middle">dev 12/14 · stg 12/21 · prod 12/28</text></g>
+      <g style="--c:var(--p4)"><rect class="node" x="680" y="310" width="260" height="56" rx="10"/><text class="nt" x="810.0" y="335.0" text-anchor="middle">웨이브1 서비스</text><text class="ns" x="810.0" y="353.0" text-anchor="middle">EC2 2대 블루그린 (SSM 배포)</text></g>
+      <rect class="zone" x="20" y="250" width="250" height="136" rx="14"/>
+      <text class="zl" x="36" y="272">온프렘</text>
+      <g style="--c:var(--p0)"><rect class="node" x="40" y="310" width="210" height="56" rx="10"/><text class="nt" x="145.0" y="335.0" text-anchor="middle">웨이브2~9 서비스</text><text class="ns" x="145.0" y="353.0" text-anchor="middle">웨이브별 순차 이관</text></g>
+      <path class="ln" d="M490,108 V150 H810 V108"/>
+      <circle class="ah" cx="650" cy="150" r="4"/>
+      <path class="ln" d="M650,150 V190" marker-start="url(#ah)" marker-end="url(#ah)"/>
+      <text class="lt" x="662" y="176">웹훅·소스 ↓ / 아티팩트 ↑</text>
+      <path class="ln" d="M760,252 L810,310" marker-end="url(#ah)"/>
+      <text class="lt" x="800" y="280">배포 (웨이브1)</text>
+      <path class="ln" d="M560,252 V338 H252" marker-end="url(#ah)"/>
+      <text class="lt" x="290" y="328">배포 (웨이브2~9, 이관 전까지)</text>
+    </svg>
+    <p class="dgnote">GitLab·Nexus·Jenkins를 모두 AWS로 옮기고 기존 도메인을 DNS로 전환함. Jenkins 하나가 웨이브1은 AWS EC2로, 나머지는 이관 전까지 온프렘 서버로 배포함</p>
+  </div>
+</section>
 
 <section>
   <h2>일정 <small>11/23 주 ~ 2/8 주</small></h2>
