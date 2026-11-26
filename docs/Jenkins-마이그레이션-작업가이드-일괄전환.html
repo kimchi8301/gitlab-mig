@@ -44,7 +44,8 @@
   nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   nav.toc a { display: block; padding: 4px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; }
   nav.toc a:hover, nav.toc a:focus-visible { color: var(--fg); background: var(--code-bg); outline: none; }
-  nav.toc a.is-new { color: var(--new); font-weight: 600; }
+nav.toc a.active { color: var(--fg); background: var(--code-bg); font-weight: 700; box-shadow: inset 3px 0 0 var(--new); }
+  
   main { min-width: 0; display: flex; flex-direction: column; gap: 36px; }
 
   header.doc h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; font-weight: 700; text-wrap: balance; }
@@ -126,30 +127,37 @@
   details > summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
   details[open] { padding-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
   details[open] > summary { border-bottom: 1px solid var(--line); }
+
+  /* layout-wide: 화면 폭 활용 (목차 좌측 고정, 본문 전체 폭) */
+  .page { max-width: none; margin: 0; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; }
+  body { padding-left: 12px; padding-right: 28px; }
+  p, ul, ol { max-width: none; }
+  nav.toc { max-height: calc(100vh - 40px); overflow-y: auto; }
+  @media (max-width: 860px) { .page { grid-template-columns: minmax(0, 1fr); } nav.toc { max-height: none; } }
 </style>
 <div class="page">
   <nav class="toc" aria-label="목차">
     <strong>목차</strong>
     <ol>
-      <li><a href="#ov" class="is-new">한눈에 보기</a></li>
+      <li><a href="#ov">한눈에 보기</a></li>
       <li><a href="#s0">0. 결론</a></li>
-      <li><a href="#s1" class="is-new">1. Phase별 상태 매트릭스</a></li>
-      <li><a href="#s2">2. 사전 확인 (preflight)</a></li>
-      <li><a href="#s3" class="is-new">3. 버전 격차 (2.541 → 2.580)</a></li>
+      <li><a href="#s1">1. Phase별 상태</a></li>
+      <li><a href="#s2">2. 사전 확인</a></li>
+      <li><a href="#s3">3. 버전 격차</a></li>
       <li><a href="#s4">4. AWS 준비</a></li>
-      <li><a href="#s5" class="is-new">5. 홈 백업과 S3 전송</a></li>
-      <li><a href="#scmp" class="is-new">Rocky·Windows 절차 비교</a></li>
-      <li><a href="#s6" class="is-new">6. Rocky 3대 복원·업그레이드</a></li>
-      <li><a href="#s7" class="is-new">7. Windows 2022 3대 복원·업그레이드</a></li>
-      <li><a href="#s8" class="is-new">8. 복원 직후 빌드 정지</a></li>
+      <li><a href="#s5">5. 홈 백업·S3</a></li>
+      <li><a href="#scmp">Rocky·Win 비교</a></li>
+      <li><a href="#s6">6. Rocky 3대</a></li>
+      <li><a href="#s7">7. Windows 3대</a></li>
+      <li><a href="#s8">8. 복원 뒤 빌드 정지</a></li>
       <li><a href="#s9">9. 에이전트 Java 21</a></li>
-      <li><a href="#s10" class="is-new">10. Phase별 활성화</a></li>
+      <li><a href="#s10">10. Phase별 활성화</a></li>
       <li><a href="#s11">11. 검증</a></li>
-      <li><a href="#s12" class="is-new">12. 온프레미스 Deprecated</a></li>
+      <li><a href="#s12">12. 온프레 Deprecated</a></li>
       <li><a href="#s13">13. 롤백</a></li>
-      <li><a href="#s14" class="is-new">14. 병행 기간 보안 위험</a></li>
+      <li><a href="#s14">14. 병행 보안 위험</a></li>
       <li><a href="#sv">검증 결과</a></li>
-      <li><a href="#s15">15. 작업 전 확인 필요</a></li>
+      <li><a href="#s15">15. 작업 전 확인</a></li>
       <li><a href="#refs">참고 문서</a></li>
     </ol>
   </nav>
@@ -159,16 +167,15 @@
       <h1>Jenkins 온프레미스 → AWS 마이그레이션 작업 가이드 (일괄 전환, 환경별 Phase)</h1>
       <ul>
         <li>기준: 전환방안 v3 그림(<code>gitlab-dx/전환방안-v3.20261120.drawio</code>), Jenkins 공식 문서(2026-11-23 조회, 최신 LTS 2.580.2)</li>
-        <li>기존 <a href="Jenkins-마이그레이션-작업가이드.html">Jenkins-마이그레이션-작업가이드.html</a>(wave별 순차 이관, AS-IS 2.346.x 가정)을 일괄 전환 Phase 구조로 다시 씀. 기존 가이드는 그대로 둠</li>
-        <li><strong>방식 변경 (2026-11-23 결정)</strong>: "신규 2.580.2 설치본에 홈 복원" → "같은 버전(2.541.3) 복원 → 기동·백업 검증 → EBS 스냅샷 → 2.580.2 업그레이드 → 배포 확인 → 온프레미스 Deprecated"</li>
-        <li>읽는 법: 각 장은 표 먼저, 명령·근거 원문은 "상세"를 펼쳐 봄</li>
+        <li><a href="Jenkins-마이그레이션-작업가이드.html">기존 가이드</a>(wave 순차, AS-IS 2.346.x 가정)를 Phase 구조로 재작성. 기존 가이드는 유지</li>
+        <li><strong>방식 (2026-11-23 결정)</strong>: 같은 버전(2.541.3) 복원 → 검증 → 스냅샷 → 2.580.2 업그레이드 → 배포 확인 → 온프레 Deprecated</li>
+        <li>읽는 법: 표 먼저, 명령·근거는 "상세"·"명령"을 펼침. 담당 표기 없으면 이관 담당</li>
       </ul>
       <div class="legend">
         <span><span class="ok">확인</span> 공식 문서·소스·로컬 시험으로 확인</span>
         <span><span class="chk">미확인</span> 공식 문서에 없음 또는 추론, 리허설에서 확인</span>
         <span><span class="tag-new">일괄 전환</span> 기존 가이드에 없던 내용</span>
       </div>
-      <div class="legend"><span class="st st-act">활성</span> 빌드·배포 실행 <span class="st st-wait">대기</span> 복원·업그레이드 끝, 빌드 정지(8장) <span class="st st-dep">Deprecated</span> AWS 배포 확인 후 온프레미스 내림(12장) <span class="st st-on">운영</span> 온프레미스 계속 운영 <span class="st st-off">종료</span> 이미 Deprecated</div>
     </header>
     <section id="ov">
 <h2>한눈에 보기</h2>
@@ -179,246 +186,212 @@
     <section id="s0">
 <h2>0. 결론</h2>
 <ul>
-<li><strong>P1: AS-IS 6대(Rocky 9.5 ×3, Windows Server 2016 ×3, 2.541.3) 홈을 S3로 백업 → AWS 6대에 같은 버전 2.541.3으로 복원</strong> (플러그인도 AS-IS 버전 그대로) → 빌드 정지 상태로 기동·백업 검증 → 업그레이드 직전 EBS 스냅샷. 온프레미스 6대는 계속 운영</li>
-<li><strong>P2: 6대를 제자리에서 2.580.2로 업그레이드</strong> (Rocky RPM, Windows MSI, 플러그인 최신화, Java 21 확인) → dev 활성 → dev 배포 확인 → stg 활성 → stg 배포 확인. 확인이 끝난 환경만 온프레미스 Deprecated. prd는 업그레이드한 채 대기</li>
-<li><strong>P3: GitLab·Nexus 운영 전환 완료 확인 → prd 활성 → 운영 배포 확인 → 온프레미스 prd Deprecated</strong></li>
-<li>업그레이드가 잘못되면 직전 스냅샷(2.541.3, 검증 끝난 상태)으로 되돌림 → "복원 문제"와 "업그레이드 문제"를 나눠서 봄 (13장)</li>
-<li>서비스 앱 AWS 이관(P4 Wave)은 범위 밖. 그동안 AWS Jenkins가 온프레미스 서비스에 배포("onprem 배포")</li>
+<li><strong>P1</strong>: 6대(2.541.3) 홈 → S3 → AWS 같은 버전 복원 → 정지 기동·검증 → 스냅샷</li>
+<li><strong>P2</strong>: 6대 제자리 2.580.2 → dev·stg 순서로 활성·확인 → 해당 온프레 Deprecated</li>
+<li><strong>P3</strong>: GitLab·Nexus 전환 확인 → prd 활성·확인 → 온프레 prd Deprecated</li>
+<li>업그레이드 실패 → 직전 스냅샷(2.541.3)으로 복귀 → 복원·업그레이드 문제 분리 (13장)</li>
+<li>P4 서비스 앱 이관은 범위 밖. 그동안 AWS Jenkins → 온프레 서비스 배포</li>
 </ul>
-<div class="tbl">
-        <table>
-          <thead><tr><th>AS-IS (온프레미스)</th><th>P1 복원 (AWS, 단일 AZ)</th><th>P2 업그레이드</th><th>활성 → Deprecated</th></tr></thead>
-          <tbody>
-            <tr><td>Rocky 9.5 dev · 2.541.3</td><td>Rocky 9.5 · 2.541.3 (RPM 고정, systemd)</td><td>2.580.2 (<code>dnf</code> 업그레이드)</td><td><strong>P2</strong> 활성 → dev 배포 확인 → 온프레미스 dev Deprecated</td></tr>
-            <tr><td>Rocky 9.5 stg · 2.541.3</td><td>같음</td><td>같음</td><td><strong>P2</strong> (dev 확인 뒤) 활성 → stg 배포 확인 → 온프레미스 stg Deprecated</td></tr>
-            <tr><td>Rocky 9.5 prd · 2.541.3</td><td>같음</td><td>같음 (업그레이드 후 대기)</td><td><strong>P3</strong> 활성 → 운영 배포 확인 → 온프레미스 prd Deprecated</td></tr>
-            <tr><td>Windows Server 2016 dev · 2.541.3</td><td>Windows Server 2022 · 2.541.3 (MSI, Windows 서비스)</td><td>2.580.2 (MSI 업그레이드)</td><td><strong>P2</strong> (Rocky dev와 같은 시점)</td></tr>
-            <tr><td>Windows Server 2016 stg · 2.541.3</td><td>같음</td><td>같음</td><td><strong>P2</strong> (Rocky stg와 같은 시점)</td></tr>
-            <tr><td>Windows Server 2016 prd · 2.541.3</td><td>같음</td><td>같음 (업그레이드 후 대기)</td><td><strong>P3</strong> (Rocky prd와 같은 시점)</td></tr>
-          </tbody>
-        </table>
-      </div>
-<div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody><tr><td>규모</td><td>job 약 490개, 자격증명 552개 (v3 그림 기준, 6대 합계로 봄)</td><td><span class="chk">미확인</span> preflight로 대별 집계</td></tr>
-<tr><td>방식</td><td>같은 버전 복원(코어·플러그인 AS-IS 그대로) → 백업 검증 → 스냅샷 → 제자리 업그레이드(코어 2.580.2, 플러그인 업그레이드 전·후 갱신)</td><td>Rocky 스크립트 00~06 + 작업 필요(6.5), Windows는 7장 수동</td></tr>
-<tr><td>바뀐 점 (이전 안 대비)</td><td>P1에는 활성 없음(6대 모두 대기), dev 활성이 P2로 옮겨감. 업그레이드 직전 스냅샷이 롤백 기준점이 됨. 활성 직전 증분 반영이 "업그레이드 뒤" 시점이 됨(10.2)</td><td>-</td></tr>
-<tr><td>버전 격차 핵심</td><td>2.555 Java 21 필수(컨트롤러·에이전트), 플러그인은 코어 업그레이드 전·후 모두 갱신, 2.580 분리 플러그인 9개 제거</td><td><span class="ok">확인</span> 업그레이드 가이드</td></tr>
-<tr><td>Java</td><td>P1부터 Java 21로 실행 (2.541.x는 Java 21 지원 범위). P2에서는 2.580.2가 Java 21로 뜨는지만 확인</td><td><span class="ok">확인</span> <a href="https://www.jenkins.io/doc/book/platform-information/support-policy-java/">Java 지원 정책</a></td></tr>
-<tr><td>AS-IS 버전 불일치</td><td>이 문서·v3 그림 2.541.3 vs 기존 가이드·CLAUDE.md 2.346.x 추정 → 2장에서 확인. 복원 버전은 <strong>대별 AS-IS 버전과 같게</strong> 맞춤</td><td><span class="chk">미확인</span></td></tr></tbody></table></div>
-<div class="note"><strong>가장 강한 반론.</strong> 업그레이드를 6대에서 각각 하므로 작업이 늘어남(설치 2번, 플러그인 갱신 2번, 검증 2번). 또 stg·prd는 업그레이드한 뒤 활성까지 기다리므로, 활성 직전 증분이 "2.541.3 홈 → 2.580.2"가 됨 → 10.2에서 "해당 환경만 2.541.3 재복원 → 업그레이드 재실행"을 권장함. 대기 기간에는 운영 자격증명이 양쪽에 있는 위험도 생김(14장).</div>
-<details><summary>상세 (원문)</summary><ul>
-        <li>규모: job 약 490개, 자격증명 552개 (v3 그림 기준, 6대 합계로 봄 <span class="chk">미확인</span> — preflight로 대별 집계)</li>
-        <li>방식: 기존 가이드 "경로 C"(신규 설치 + 홈 복원, 플러그인 최신판)에서 <strong>같은 버전 복원 + 제자리 업그레이드</strong>로 바꿈. P1에는 AS-IS와 같은 2.541.3을 설치하고 홈·<code>secrets/</code>·플러그인을 그대로 복원해, 백업이 온전한지(job 수, 자격증명 복호화)만 봄. P2에 코어·플러그인을 올림</li>
-        <li>장점: 복원(백업 검증)과 업그레이드를 다른 Phase로 나눠, 문제가 생겼을 때 원인이 백업인지 버전인지 바로 가름. 업그레이드 직전 EBS 스냅샷으로 업그레이드만 되돌릴 수 있음</li>
-        <li>Rocky는 <code>migration-scripts/jenkins/server/</code> 스크립트(00~06)를 쓰되 같은 버전 복원·업그레이드에 맞지 않는 곳은 6.5 "작업 필요"로 둠. Windows는 스크립트가 없어 7장의 수동 절차로 함</li>
-        <li><span class="ok">확인</span> AS-IS가 2.541.3이면 2.479의 <code>javax</code> → <code>jakarta</code> 전환, Java 11·17 전환 같은 큰 변경은 이미 지난 상태임. 남은 변경은 <strong>2.555의 Java 21 필수</strong>, 코어 업그레이드 전·후 플러그인 갱신, 2.580의 분리 플러그인 9개 제거임 (3장)</li>
-        <li><strong>AS-IS 버전은 문서마다 다름</strong>(이 문서·v3 그림은 2.541.3, 기존 가이드·CLAUDE.md는 2.346.x 추정). 대별 실제 버전은 2장 preflight에서 확인하고, 같은 버전으로 복원함. 2.541 미만이면 3.3 분기</li>
-      </ul></details>
+<div class="tbl"><table><thead><tr><th>서버 (AS-IS → TO-BE)</th><th>P1 복원 (단일 AZ)</th><th>P2 업그레이드</th></tr></thead><tbody>
+<tr><td>Rocky 9.5 ×3 → Rocky 9.5</td><td>2.541.3 RPM 고정, systemd</td><td>2.580.2 (<code>dnf</code>)</td></tr>
+<tr><td>Win2016 ×3 → Win2022</td><td>2.541.3 MSI, Windows 서비스</td><td>2.580.2 (MSI)</td></tr>
+</tbody></table></div>
+<ul>
+<li>환경별 활성 시점은 1.1. 같은 환경의 Rocky·Windows는 같은 시점</li>
+</ul>
+<div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>규모</td><td>job 약 490 · 자격증명 552 (6대 합계로 봄)</td><td><span class="chk">미확인</span> preflight 대별 집계</td></tr>
+<tr><td>도구</td><td>Rocky 스크립트 00~06 + 6.5 보완, Windows 7장 수동</td><td>-</td></tr>
+<tr><td>이전 안 대비</td><td>P1 활성 없음, dev 활성 P2로, 스냅샷 = 롤백 기준</td><td>-</td></tr>
+<tr><td>버전 격차</td><td>2.555 Java 21 필수 · 플러그인 전·후 갱신 · 2.580 분리 플러그인 9개</td><td><span class="ok">확인</span> 업그레이드 가이드</td></tr>
+<tr><td>Java</td><td>P1부터 Java 21 (2.541.x 지원 범위), P2는 기동 확인만</td><td><span class="ok">확인</span> <a href="https://www.jenkins.io/doc/book/platform-information/support-policy-java/">Java 지원 정책</a></td></tr>
+<tr><td>AS-IS 버전</td><td>v3 2.541.3 vs 기존 가이드 2.346.x → 2장 확인, 대별 같은 버전 복원</td><td><span class="chk">미확인</span></td></tr>
+</tbody></table></div>
+<div class="note"><strong>가장 강한 반론.</strong> 6대 각각 업그레이드 → 설치·플러그인 갱신·검증이 2번씩. stg·prd는 활성 직전 증분이 "2.541.3 홈 → 2.580.2"가 됨 → 10.2 재복원 권장. 대기 중 운영 자격증명 양쪽 존재(14장).</div>
 </section>
 
     <section id="s1">
 <h2>1. Phase별 Jenkins 상태 <span class="tag-new">일괄 전환</span></h2>
-<h3>1.1 6대 × Phase 상태 매트릭스</h3>
+<h3>1.1 환경 × Phase 상태 매트릭스</h3>
 <div class="legend"><span class="st st-act">활성</span> 빌드·배포 실행 <span class="st st-wait">대기</span> 복원·업그레이드 끝, 빌드 정지(8장) <span class="st st-dep">Deprecated</span> AWS 배포 확인 후 온프레미스 내림(12장) <span class="st st-on">운영</span> 온프레미스 계속 운영 <span class="st st-off">종료</span> 이미 Deprecated</div>
 <ul>
-<li>칸 안의 ①②③④는 그 Phase 안에서 일어나는 순서. <strong>Deprecated(④)는 같은 칸의 AWS 배포 확인(③)이 끝난 뒤</strong>에만 함</li>
-<li>P2 안의 순서: 6대 업그레이드(①) → dev ②~④ → stg ②~④. prd는 ①만 하고 P3까지 대기</li>
+<li>①~④ = Phase 안 순서. <strong>Deprecated(④)는 같은 칸 배포 확인(③) 뒤에만</strong></li>
+<li>P2: 6대 업그레이드(①) → dev ②~④ → stg ②~④. prd는 ①만 하고 대기</li>
+<li>각 행 = Rocky 1대 + Windows 1대 (Win2016 → 2022), 상태 같음</li>
 </ul>
-<div class="tbl"><table class="matrix"><thead><tr><th>서버 · TO-BE 설치</th><th>P1 Backup &amp; Restore</th><th>P2 Version 업그레이드</th><th>P3 운영 반영</th><th>P4 Wave1~N</th></tr></thead><tbody><tr><td><strong>Rocky 9.5 dev</strong><br><small>RPM + systemd</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·백업 검증 → ③ EBS 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드 → ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ dev 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><small>GitLab·Nexus 주소 AWS로</small><br><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
-<tr><td><strong>Rocky 9.5 stg</strong><br><small>RPM + systemd</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·백업 검증 → ③ EBS 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드 → (dev ④ 뒤) ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ stg 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><small>GitLab·Nexus 주소 AWS로</small><br><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
-<tr><td><strong>Rocky 9.5 prd</strong><br><small>RPM + systemd</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·백업 검증 → ③ EBS 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① GitLab·Nexus 전환 확인 → ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ 운영 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
-<tr><td><strong>Win2016 → 2022 dev</strong><br><small>MSI + Windows 서비스</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·백업 검증 → ③ EBS 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드 → ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ dev 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><small>GitLab·Nexus 주소 AWS로</small><br><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
-<tr><td><strong>Win2016 → 2022 stg</strong><br><small>MSI + Windows 서비스</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·백업 검증 → ③ EBS 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드 → (dev ④ 뒤) ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ stg 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><small>GitLab·Nexus 주소 AWS로</small><br><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
-<tr><td><strong>Win2016 → 2022 prd</strong><br><small>MSI + Windows 서비스</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·백업 검증 → ③ EBS 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① GitLab·Nexus 전환 확인 → ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ 운영 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr></tbody></table></div>
-<h3>1.2 Phase별 Jenkins 연결 대상</h3>
-<div class="tbl">
-        <table>
-          <thead><tr><th>Phase</th><th>AWS Jenkins (Rocky·Windows 각각)</th><th>온프레미스 Jenkins</th><th>job의 GitLab·Nexus 주소</th></tr></thead>
-          <tbody>
-            <tr><td>P1 Backup &amp; Restore</td><td>6대 모두 <strong>2.541.3</strong> 설치 → 홈·플러그인(AS-IS 버전) 복원 → 빌드 정지 기동 → job 수·자격증명 해시 검증 → 정지 → EBS 스냅샷. <strong>활성 없음</strong></td><td>6대 모두 계속 운영</td><td>온프레미스 그대로. AWS Jenkins는 연결 차단(8장 4층)</td></tr>
-            <tr><td>P2 Version 업그레이드</td><td>6대 모두 <strong>2.580.2</strong>로 업그레이드(플러그인 최신화, Java 21 확인) → <strong>dev 활성</strong> → dev 배포 확인 → <strong>stg 활성</strong> → stg 배포 확인. prd는 업그레이드한 채 대기</td><td>dev: dev 배포 확인 뒤 Deprecated → stg: stg 배포 확인 뒤 Deprecated. prd 계속 운영</td><td>온프레미스 그대로 (AWS GitLab·Nexus는 업그레이드 중, Jenkins 영향 없음)</td></tr>
-            <tr><td>P3 운영 반영</td><td>GitLab·Nexus 운영 전환 완료 확인 → <strong>prd 활성</strong> → 운영 배포 확인. dev·stg·prd 모두 AWS GitLab·Nexus로 전환</td><td>prd: 운영 배포 확인 뒤 Deprecated</td><td>AWS GitLab·Nexus로 전환 (DNS 또는 job 주소 변경)</td></tr>
-            <tr><td>P4 Wave1~N</td><td>변화 없음(전체 활성). 서비스 앱을 AWS(서비스당 EC2 2대, 블루그린, SSM 배포)로 wave별 이관. 미이관 서비스는 AWS Jenkins가 온프레미스로 배포</td><td>없음</td><td>AWS</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table class="matrix"><thead><tr><th>환경</th><th>P1 Backup &amp; Restore</th><th>P2 Version 업그레이드</th><th>P3 운영 반영</th><th>P4 Wave1~N</th></tr></thead><tbody>
+<tr><td><strong>dev</strong><br><small>Rocky RPM · Win MSI</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·검증 → ③ 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드 → ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ dev 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><small>GitLab·Nexus 주소 AWS로</small><br><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
+<tr><td><strong>stg</strong><br><small>Rocky RPM · Win MSI</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·검증 → ③ 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드 → (dev ④ 뒤) ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ stg 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><small>GitLab·Nexus 주소 AWS로</small><br><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
+<tr><td><strong>prd</strong><br><small>Rocky RPM · Win MSI</small></td><td><small>① 2.541.3 복원 → ② 정지 기동·검증 → ③ 스냅샷</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① 2.580.2 업그레이드</small><br><span class="st st-wait">AWS 대기</span><br><span class="st st-on">온프레 운영</span></td><td><small>① GitLab·Nexus 전환 확인 → ② 증분·활성</small><br><span class="st st-act">AWS 활성</span><br><small>③ 운영 배포 확인 후</small><br><span class="st st-dep">④ 온프레 Deprecated</span></td><td><span class="st st-act">AWS 활성</span><br><span class="st st-off">온프레 종료</span></td></tr>
+</tbody></table></div>
+<h3>1.2 Phase별 job 연결 대상</h3>
+<div class="tbl"><table><thead><tr><th>Phase</th><th>job의 GitLab·Nexus 주소</th><th>비고</th></tr></thead><tbody>
+<tr><td>P1</td><td>온프레 그대로</td><td>AWS Jenkins는 연결 차단(8장 4층)</td></tr>
+<tr><td>P2</td><td>온프레 그대로</td><td>AWS GitLab·Nexus 업그레이드 중, Jenkins 영향 없음</td></tr>
+<tr><td>P3</td><td>AWS로 전환 (DNS 또는 job 주소)</td><td>dev·stg·prd 모두</td></tr>
+<tr><td>P4</td><td>AWS</td><td>서비스 앱 wave 이관(EC2 2대·블루그린·SSM), 미이관은 온프레 배포</td></tr>
+</tbody></table></div>
 <ul>
-<li>P2의 AWS Jenkins(dev·stg)는 <strong>온프레미스 GitLab·Nexus를 그대로 씀</strong> → job의 저장소·Nexus 주소는 P3까지 유지</li>
-<li><strong>P2 dev 활성부터</strong> AWS → 온프레미스 경로와 온프레미스 GitLab → AWS Jenkins 웹훅 경로 필요 (4.3). P1에는 필요 없음</li>
-<li>신·구 Jenkins 병행은 P1~P3로 한정. AWS 안의 2.541.3은 P1~P2 업그레이드 전까지만</li>
+<li><strong>P2 dev 활성부터</strong> AWS → 온프레 경로·웹훅 경로 필요 (4.3). P1엔 불필요</li>
+<li>도메인 재사용이면 P3에 DNS만 변경 <span class="chk">미확인</span> 고객 합의</li>
+<li>신·구 병행은 P1~P3 한정 (2개 버전 장기 운영·혼선 회피). AWS 2.541.3은 P2 업그레이드 전까지만</li>
 </ul>
-<details><summary>상세</summary><ul>
-        <li>P2의 AWS Jenkins(dev, 이어서 stg)는 <strong>온프레미스 GitLab·Nexus를 그대로 씀</strong>. 쓰기 주체가 온프레미스이므로 job 안의 저장소·Nexus 주소는 P3까지 바꾸지 않음. 기존 도메인을 재사용하면 P3에 DNS만 바꿈 (논의정리 "일괄 오픈 + 기존 도메인 재사용" 권장안) <span class="chk">미확인</span> 도메인 재사용은 고객 합의 사항</li>
-        <li>따라서 <strong>P2 dev 활성 전</strong>에 AWS → 온프레미스 경로(GitLab clone, Nexus 받기·올리기, 서비스 서버 배포·에이전트 접속)와 온프레미스 GitLab → AWS Jenkins 웹훅 경로를 dev부터 환경별로 엶 (4.3)</li>
-        <li>P1은 복원·백업 검증만 하므로 6대 모두 외부 연결이 막힌 대기 상태로 끝남. 온프레미스 6대는 P1 내내 그대로 운영함</li>
-        <li>신·구 버전 병행은 P1~P3로 한정함 (v3 그림의 최종안 설계 이유: 2개 버전 장기 운영과 dev/운영 혼선 회피)</li>
-      </ul></details>
 </section>
 
     <section id="s2">
 <h2>2. 사전 확인 (preflight, 온프레미스 읽기 전용)</h2>
 <ul>
-<li>세부 명령: <a href="ASIS-확인항목-Jenkins.md">ASIS-확인항목-Jenkins.md</a> (Tomcat·2.346 가정 문서 → 설치 형태가 다르면 해당 항목만 바꿔 읽음)</li>
+<li>세부 명령: <a href="ASIS-확인항목-Jenkins.md">ASIS-확인항목-Jenkins.md</a> (Tomcat·2.346 가정 → 형태 다르면 해당 항목만)</li>
 <li>Rocky는 <code>00-preflight.sh</code>가 대부분 집계</li>
-<li><strong>AS-IS 버전부터 확인</strong>: v3 그림 2.541.3 vs 기존 가이드·CLAUDE.md 2.346.x(Tomcat) 추정 → 서버별 값 기록. <strong>P1 복원 버전 = 그 값</strong>(같은 버전 복원). 2.541 미만이면 3.3 분기</li>
+<li><strong>AS-IS 버전부터</strong>: 서버별 기록 → <strong>P1 복원 버전 = 그 값</strong>. 2.541 미만이면 3.3</li>
 </ul>
-<div class="tbl">
-        <table>
-          <thead><tr><th>항목</th><th>Rocky (AS-IS)</th><th>Windows Server 2016 (AS-IS)</th><th>쓰는 곳</th></tr></thead>
-          <tbody>
-            <tr><td><strong>정확한 버전</strong></td><td><code>sudo ./00-preflight.sh</code> → <code>summary.txt</code>의 버전. 또는 <code>grep -m1 '&lt;version&gt;' $JH/config.xml</code>, <code>curl -sI http://localhost:&lt;port&gt;/login | grep -i X-Jenkins</code></td><td><code>Select-String -Path "$JH\config.xml" -Pattern '&lt;version&gt;' | Select-Object -First 1</code>, 응답 헤더 <code>X-Jenkins</code></td><td>P1 설치 버전(같은 버전 복원), 3장 업그레이드 가이드 범위</td></tr>
-            <tr><td>설치 형태</td><td><code>rpm -q jenkins</code>, <code>systemctl cat jenkins</code>, Tomcat이면 <code>ps -ef | grep [c]atalina</code></td><td><code>Get-Service *jenkins*</code>, 설치 폴더의 <code>jenkins.xml</code></td><td><span class="ok">확인</span> Tomcat 9는 2.462.3까지만 됨 → 2.541.3이면 Tomcat 9가 아님 (ASIS 확인항목 1.1)</td></tr>
-            <tr><td>JENKINS_HOME</td><td>systemd override의 <code>JENKINS_HOME</code>, 기본 <code>/var/lib/jenkins</code></td><td><code>jenkins.xml</code>의 <code>&lt;env name="JENKINS_HOME" …&gt;</code>. <span class="ok">확인</span> MSI 기본값은 서비스 계정의 <code>%LocalAppData%\Jenkins\.jenkins</code>, LocalSystem이면 <code>%ProgramData%\Jenkins\.jenkins</code> (jenkinsci/packaging <code>jenkins.wxs</code>)</td><td>5장 백업 경로</td></tr>
-            <tr><td>컨트롤러 Java</td><td><code>ps -ef | grep [j]enkins</code>의 java 경로 → <code>-version</code></td><td><code>jenkins.xml</code>의 <code>&lt;executable&gt;</code> → <code>&amp; "&lt;java.exe&gt;" -version</code></td><td><span class="ok">확인</span> Java 17은 2.541.3이 마지막 LTS → TO-BE는 P1부터 21 (2.541.x는 21 지원)</td></tr>
-            <tr><td>JVM 옵션·힙</td><td>override의 <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>의 <code>&lt;arguments&gt;</code> (<code>-Xmx</code>, <code>-D…</code>)</td><td><span class="ok">확인</span> MSI 기본 인수는 <code>-Xmx256m</code> → TO-BE에서 반드시 올림 (7.2)</td></tr>
-            <tr><td>job·자격증명 수</td><td><code>00-preflight.sh</code> (<code>source-jobs.txt</code>)</td><td><code>(Get-ChildItem "$JH\jobs" -Recurse -Filter config.xml | Where-Object FullName -notmatch '\\builds\\').Count</code></td><td>490·552와 대조, 11장 비교 기준</td></tr>
-            <tr><td>플러그인·버전</td><td><code>00-preflight.sh</code> (<code>source-plugins.txt</code>: 이름·버전·disabled·pinned)</td><td><code>$JH\plugins\*.jpi</code>·<code>*.hpi</code> 목록과 MANIFEST <code>Plugin-Version</code></td><td>P1 복원 후 같은 목록·버전인지(11장 #2), P2 갱신 전후 비교</td></tr>
-            <tr><td>내장 노드 실행기</td><td><code>config.xml</code>의 <code>&lt;numExecutors&gt;</code></td><td>같음</td><td>컨트롤러에서 빌드하는 job이 있으면 실행기 0 격리(8장)와 충돌 → 활성 때 값 결정</td></tr>
-            <tr><td>에이전트</td><td><code>nodes/*/config.xml</code>의 launcher, 각 에이전트 <code>java -version</code></td><td>같음 (Windows 에이전트는 서비스형 여부도)</td><td>9장 Java 21 준비 대상</td></tr>
-            <tr><td>홈 용량·파일 수</td><td><code>du -sh</code>, <code>find $JH | wc -l</code></td><td><code>Get-ChildItem $JH -Recurse -File | Measure-Object Length -Sum</code></td><td>5장 전송 시간(200GB ≈ 30분 @1Gbps)</td></tr>
-            <tr><td>절대 경로 참조</td><td><code>grep -rl "$JH" $JH/jobs --include=config.xml</code></td><td><code>Select-String</code>로 <code>C:\</code>·기존 홈 경로를 job <code>config.xml</code>에서 검색</td><td>TO-BE 홈 경로를 AS-IS와 같게 할지 결정 (7.2)</td></tr>
-            <tr><td>빌드 도구</td><td>Global Tool Configuration의 JDK·Maven·Gradle</td><td>같음 + MSBuild·.NET SDK 등</td><td>TO-BE 설치 목록</td></tr>
-            <tr><td>연동</td><td colspan="2">GitLab 웹훅·트리거 토큰, Nexus URL, 배포 대상 서버, LDAP, 메일. 접속 로그로 외부 호출 확인 (ASIS 확인항목 1.4·1.7)</td><td>4.3 네트워크, 10장 전환</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>항목</th><th>쓰는 곳·주의</th></tr></thead><tbody>
+<tr><td><strong>정확한 버전</strong></td><td>P1 설치 버전, 3장 가이드 범위</td></tr>
+<tr><td>설치 형태</td><td><span class="ok">확인</span> Tomcat 9는 2.462.3까지 → 2.541.3이면 Tomcat 아님</td></tr>
+<tr><td>JENKINS_HOME</td><td>5장 백업 경로</td></tr>
+<tr><td>컨트롤러 Java</td><td><span class="ok">확인</span> Java 17 마지막 LTS = 2.541.3 → TO-BE는 P1부터 21</td></tr>
+<tr><td>JVM 옵션·힙</td><td><span class="ok">확인</span> MSI 기본 <code>-Xmx256m</code> → 반드시 올림 (7.2)</td></tr>
+<tr><td>job·자격증명 수</td><td>490·552 대조, 11장 비교 기준</td></tr>
+<tr><td>플러그인·버전</td><td>P1 동일 여부(11장 #2), P2 전후 비교</td></tr>
+<tr><td>내장 노드 실행기</td><td>컨트롤러 빌드 job 있으면 실행기 0과 충돌 → 활성 때 결정</td></tr>
+<tr><td>에이전트</td><td>9장 Java 21 대상 (Win은 서비스형 여부도)</td></tr>
+<tr><td>홈 용량·파일 수</td><td>전송 시간 (200GB ≈ 30분 @1Gbps)</td></tr>
+<tr><td>절대 경로 참조</td><td>TO-BE 홈 경로 결정 (7.2)</td></tr>
+<tr><td>빌드 도구</td><td>TO-BE 설치 목록 (JDK·Maven·Gradle, Win은 MSBuild·.NET 등)</td></tr>
+<tr><td>연동</td><td>웹훅·Nexus·배포 서버·LDAP·메일 → 4.3·10장 (ASIS 1.4·1.7)</td></tr>
+</tbody></table></div>
+<details><summary>명령 (Rocky / Windows)</summary><div class="tbl"><table><thead><tr><th>항목</th><th>Rocky (AS-IS)</th><th>Windows Server 2016 (AS-IS)</th></tr></thead><tbody>
+<tr><td><strong>정확한 버전</strong></td><td><code>sudo ./00-preflight.sh</code> → <code>summary.txt</code>의 버전. 또는 <code>grep -m1 '&lt;version&gt;' $JH/config.xml</code>, <code>curl -sI http://localhost:&lt;port&gt;/login | grep -i X-Jenkins</code></td><td><code>Select-String -Path "$JH\config.xml" -Pattern '&lt;version&gt;' | Select-Object -First 1</code>, 응답 헤더 <code>X-Jenkins</code></td></tr>
+<tr><td>설치 형태</td><td><code>rpm -q jenkins</code>, <code>systemctl cat jenkins</code>, Tomcat이면 <code>ps -ef | grep [c]atalina</code></td><td><code>Get-Service *jenkins*</code>, 설치 폴더의 <code>jenkins.xml</code></td></tr>
+<tr><td>JENKINS_HOME</td><td>systemd override의 <code>JENKINS_HOME</code>, 기본 <code>/var/lib/jenkins</code></td><td><code>jenkins.xml</code>의 <code>&lt;env name="JENKINS_HOME" …&gt;</code>. <span class="ok">확인</span> MSI 기본값은 서비스 계정의 <code>%LocalAppData%\Jenkins\.jenkins</code>, LocalSystem이면 <code>%ProgramData%\Jenkins\.jenkins</code> (jenkinsci/packaging <code>jenkins.wxs</code>)</td></tr>
+<tr><td>컨트롤러 Java</td><td><code>ps -ef | grep [j]enkins</code>의 java 경로 → <code>-version</code></td><td><code>jenkins.xml</code>의 <code>&lt;executable&gt;</code> → <code>&amp; "&lt;java.exe&gt;" -version</code></td></tr>
+<tr><td>JVM 옵션·힙</td><td>override의 <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>의 <code>&lt;arguments&gt;</code> (<code>-Xmx</code>, <code>-D…</code>)</td></tr>
+<tr><td>job·자격증명 수</td><td><code>00-preflight.sh</code> (<code>source-jobs.txt</code>)</td><td><code>(Get-ChildItem "$JH\jobs" -Recurse -Filter config.xml | Where-Object FullName -notmatch '\\builds\\').Count</code></td></tr>
+<tr><td>플러그인·버전</td><td><code>00-preflight.sh</code> (<code>source-plugins.txt</code>: 이름·버전·disabled·pinned)</td><td><code>$JH\plugins\*.jpi</code>·<code>*.hpi</code> 목록과 MANIFEST <code>Plugin-Version</code></td></tr>
+<tr><td>내장 노드 실행기</td><td><code>config.xml</code>의 <code>&lt;numExecutors&gt;</code></td><td>같음</td></tr>
+<tr><td>에이전트</td><td><code>nodes/*/config.xml</code>의 launcher, 각 에이전트 <code>java -version</code></td><td>같음 (Windows 에이전트는 서비스형 여부도)</td></tr>
+<tr><td>홈 용량·파일 수</td><td><code>du -sh</code>, <code>find $JH | wc -l</code></td><td><code>Get-ChildItem $JH -Recurse -File | Measure-Object Length -Sum</code></td></tr>
+<tr><td>절대 경로 참조</td><td><code>grep -rl "$JH" $JH/jobs --include=config.xml</code></td><td><code>Select-String</code>로 <code>C:\</code>·기존 홈 경로를 job <code>config.xml</code>에서 검색</td></tr>
+<tr><td>빌드 도구</td><td>Global Tool Configuration의 JDK·Maven·Gradle</td><td>같음 + MSBuild·.NET SDK 등</td></tr>
+</tbody></table></div></details>
 </section>
 
     <section id="s3">
 <h2>3. 버전 격차 (2.541.3 → 2.580.2) <span class="tag-new">일괄 전환</span></h2>
 <div class="flow"><span class="chip chip-on">2.541.3<br><small>AS-IS = P1 복원 버전 · Java 21 실행</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">플러그인 갱신 ①<br><small>2.541.3 기준 최신 (P2)</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">2.555.1<br><small>Java 21 필수 · crumbIssuer</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">2.555.2<br><small>MSI 서명 변경</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">2.568<br><small>Win2019 Docker 중단</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">2.580.1<br><small>분리 플러그인 9개 제거</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-act">2.580.2 + 플러그인 갱신 ②<br><small>P2 업그레이드 끝</small></span></div>
 <h3>3.1 읽어야 할 업그레이드 가이드</h3>
-<ul><li><span class="ok">확인</span> 2.541 이후 LTS 라인은 2.555, 2.568, 2.580 세 개 (공식 업그레이드 가이드 목록)</li><li>이 가이드는 <strong>P2 업그레이드 때</strong> 적용함. P1(2.541.3 → 2.541.3)에는 해당 없음</li></ul>
-<div class="tbl">
-        <table>
-          <thead><tr><th>LTS</th><th>변경</th><th>이 이관에서 할 일</th></tr></thead>
-          <tbody>
-            <tr><td class="num">2.541.2 / .3</td><td>업그레이드 노트 없음. 2.541.1의 CSP 지원(기본 꺼짐), RPM 저장소 통합·새 서명 키는 AS-IS에 이미 포함</td><td><span class="ok">확인</span> RPM 저장소는 <code>rpm-stable</code> (01-install.sh가 씀)</td></tr>
-            <tr><td class="num">2.555.1</td><td><strong>컨트롤러·에이전트 JVM 모두 Java 21 또는 25 필수.</strong> "you must ensure that all plugins have been updated both before and after upgrading" (플러그인은 코어 업그레이드 <strong>전과 후 모두</strong> 갱신). Linux 패키지는 Java 21을 직접 설치하고 기본값으로 하거나 systemd에 <code>JAVA_HOME</code>·<code>JENKINS_JAVA_CMD</code> 지정. Environment Injector 플러그인은 2.919.v009a_a_1067cd0 이상</td><td><span class="ok">확인</span> <a href="https://www.jenkins.io/doc/upgrade-guide/2.555/">2.555 가이드</a>. TO-BE는 P1부터 Java 21. P2 순서: 플러그인 갱신 ①(2.541.3 기준) → 코어 2.580.2 → 플러그인 갱신 ②(2.580.2 기준) (6.4·7.5). 에이전트 Java 21은 9장. Environment Injector 사용 여부를 preflight 플러그인 목록에서 확인</td></tr>
-            <tr><td class="num">2.555.1</td><td>기본 CSRF crumb에서 클라이언트 IP 제거. <strong>JCasC에 <code>crumbIssuer</code> 섹션이 있으면 기동을 취소하고 job을 처리하지 않음</strong></td><td><span class="ok">확인</span> AS-IS가 JCasC를 쓰면 <code>crumbIssuer</code> 섹션을 지운 뒤 복원</td></tr>
-            <tr><td class="num">2.555.2</td><td>Windows MSI 서명 게시자 변경. Edge "Keep anyway", SmartScreen "More info → Run anyway"가 필요할 수 있음</td><td><span class="ok">확인</span> 7.1 설치 때 서명·SHA-256 확인</td></tr>
-            <tr><td class="num">2.568.1 / .3</td><td>Windows Server 2019 컨트롤러·에이전트 <strong>Docker 이미지</strong> 제공 중단 (MSI 설치는 해당 없음)</td><td><span class="ok">확인</span> 해당 없음 (MSI 사용)</td></tr>
-            <tr><td class="num">2.580.1</td><td>분리 플러그인 9개가 WAR에서 빠짐: bouncycastle API, Command Agent Launcher, Oracle JDK Installer, JAXB, Trilead API, SSH server, JAF API, JavaMail API, Instance Identity. 업데이트 센터에 접속되면 자동 설치, 아니면 직접 넣어야 함</td><td><span class="ok">확인</span> 첫 기동 때 아웃바운드가 막혀 있으므로 PIMT로 미리 받음(6.3·7.4). 로드 실패가 나오면 목록에 추가</td></tr>
-            <tr><td class="num">2.580.2</td><td>업그레이드 노트 없음</td><td>-</td></tr>
-          </tbody>
-        </table>
-      </div>
+<ul>
+<li><span class="ok">확인</span> 2.541 이후 LTS: 2.555 · 2.568 · 2.580</li>
+<li><strong>P2 업그레이드 때만</strong> 적용 (P1은 같은 버전)</li>
+</ul>
+<div class="tbl"><table><thead><tr><th>LTS</th><th>변경</th><th>이 이관에서 할 일</th></tr></thead><tbody>
+<tr><td>2.541.2 / .3</td><td>노트 없음 (2.541.1 CSP·RPM 저장소 통합은 AS-IS에 포함)</td><td><span class="ok">확인</span> 저장소 <code>rpm-stable</code> (01 사용)</td></tr>
+<tr><td>2.555.1</td><td><strong>컨트롤러·에이전트 JVM Java 21/25 필수</strong></td><td><span class="ok">확인</span> P1부터 21, 에이전트는 9장</td></tr>
+<tr><td>2.555.1</td><td>플러그인은 코어 업그레이드 <strong>전·후 모두</strong> 갱신</td><td><span class="ok">확인</span> 갱신 ① → 코어 → 갱신 ② (6.4·7.5)</td></tr>
+<tr><td>2.555.1</td><td>Linux: Java 21 직접 설치, systemd <code>JAVA_HOME</code>·<code>JENKINS_JAVA_CMD</code></td><td><span class="ok">확인</span> 01이 P1부터 처리</td></tr>
+<tr><td>2.555.1</td><td>Environment Injector ≥ 2.919.v009a_a_1067cd0</td><td>preflight 목록에서 사용 여부 확인</td></tr>
+<tr><td>2.555.1</td><td>JCasC에 <code>crumbIssuer</code> 있으면 기동 취소</td><td><span class="ok">확인</span> 섹션 삭제 후 복원</td></tr>
+<tr><td>2.555.2</td><td>MSI 서명 게시자 변경, Edge·SmartScreen 경고 가능</td><td><span class="ok">확인</span> 7.1 서명·SHA-256 확인</td></tr>
+<tr><td>2.568.1 / .3</td><td>Win2019 Docker 이미지 중단</td><td><span class="ok">확인</span> 해당 없음 (MSI)</td></tr>
+<tr><td>2.580.1</td><td>분리 플러그인 9개 WAR에서 제외</td><td><span class="ok">확인</span> 아웃바운드 차단 → PIMT로 미리 (6.3·7.4)</td></tr>
+<tr><td>2.580.2</td><td>노트 없음</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>2.555 원문·분리 플러그인 9개</summary><ul>
+<li>"you must ensure that all plugins have been updated both before and after upgrading" (<a href="https://www.jenkins.io/doc/upgrade-guide/2.555/">2.555 가이드</a>)</li>
+<li>2.580.1 제외: bouncycastle API, Command Agent Launcher, Oracle JDK Installer, JAXB, Trilead API, SSH server, JAF API, JavaMail API, Instance Identity</li>
+<li>업데이트 센터에 접속되면 자동 설치, 아니면 직접 넣음. 로드 실패가 나오면 목록에 추가</li>
+</ul></details>
 <h3>3.2 기존 가이드(2.346 기준) 항목의 처리</h3>
-<div class="tbl">
-        <table>
-          <thead><tr><th>기존 가이드 항목</th><th>AS-IS 2.541.3 기준</th></tr></thead>
-          <tbody>
-            <tr><td>2.361~2.541 변경(Java 11·17, Jetty 10, Prototype.js·YUI 제거, Jakarta EE 9·Spring Security 6, jbcrypt 제거 등)</td><td><strong>해당 없음</strong>. AS-IS가 이미 적용한 상태</td></tr>
-            <tr><td>구버전 <code>plugins/</code>를 얹지 않는 이유(javax 플러그인 로드 실패)</td><td>이유는 사라짐(같은 코어 버전). <strong>P1은 AS-IS <code>plugins/</code>를 그대로 복원</strong>함. 최신판 받기는 P2 업그레이드 전·후 갱신에서 함(2.555 가이드)</td></tr>
-            <tr><td>Tomcat → RPM 전환, Tomcat <code>setenv.sh</code>·<code>context.xml</code> 확인</td><td>2.541.3은 Tomcat 9에서 돌 수 없음 → AS-IS 설치 형태는 preflight로 확인. Rocky TO-BE는 RPM + systemd, Windows TO-BE는 MSI</td></tr>
-            <tr><td>2.346.3은 quietDown을 API 토큰으로만 호출 가능 (로컬 시험)</td><td>2.541.3에서는 <span class="chk">미확인</span>. API 토큰으로 호출하는 방식은 그대로 씀</td></tr>
-            <tr><td>2.346.3 LDAP 설정 홈 → 2.580.2 로그인 유지 (로컬 시험)</td><td>2.541.3 홈으로는 <span class="chk">미확인</span>. 11장에서 다시 확인</td></tr>
-            <tr><td>Maven 프로젝트 유형 job을 JDK 8·11로 빌드하면 실패 (2.580.2, 로컬 시험)</td><td>2.580.2에서의 동작은 그대로 유효함. AS-IS 2.541.3에서 이미 같은 이유로 실패하고 있었는지는 <span class="chk">미확인</span> → preflight에서 <code>maven2-moduleset</code> job의 JDK를 확인</td></tr>
-            <tr><td>빌드 JDK는 에이전트 JVM과 별개 (8/11/17 계속 사용 가능)</td><td><span class="ok">확인</span> 유효함 (Java 지원 정책: 빌드에 쓰는 Java는 Jenkins 실행 Java와 같을 필요 없음)</td></tr>
-            <tr><td>최종 rsync가 새 Jenkins에서만 한 설정을 지움, 웹훅 비밀 토큰 403 등 컷오버 시험 결과</td><td>유효함 (10장). 활성 직전 증분이 업그레이드 뒤 시점이 되는 점은 10.2</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>기존 가이드 항목</th><th>AS-IS 2.541.3 기준</th></tr></thead><tbody>
+<tr><td>2.361~2.541 변경 (Java 11·17, Jetty 10, Jakarta EE 9 등)</td><td><strong>해당 없음</strong> (이미 적용)</td></tr>
+<tr><td>구버전 <code>plugins/</code> 미사용 이유 (javax)</td><td>사라짐 → P1은 AS-IS plugins 그대로, 최신화는 P2</td></tr>
+<tr><td>Tomcat → RPM 전환</td><td>2.541.3은 Tomcat 9 불가 → 형태는 preflight. TO-BE Rocky RPM, Win MSI</td></tr>
+<tr><td>quietDown API 토큰 호출 (2.346.3 시험)</td><td>2.541.3은 <span class="chk">미확인</span>, 방식 유지</td></tr>
+<tr><td>LDAP 로그인 유지 (2.346.3 홈 시험)</td><td>2.541.3 홈은 <span class="chk">미확인</span> → 11장</td></tr>
+<tr><td>Maven 프로젝트 job JDK 8·11 빌드 실패 (2.580.2 시험)</td><td>유효. AS-IS 실패 여부 <span class="chk">미확인</span> → <code>maven2-moduleset</code> JDK 확인</td></tr>
+<tr><td>빌드 JDK ≠ 에이전트 JVM (8/11/17 사용 가능)</td><td><span class="ok">확인</span> 유효 (Java 지원 정책)</td></tr>
+<tr><td>최종 rsync 설정 덮어씀, 웹훅 토큰 403</td><td>유효 (10장). 증분이 업그레이드 뒤 시점인 점은 10.2</td></tr>
+</tbody></table></div>
 <h3>3.3 AS-IS 버전별 분기</h3>
-<div class="tbl">
-        <table>
-          <thead><tr><th>preflight 결과</th><th>할 일</th></tr></thead>
-          <tbody>
-            <tr><td>2.541.x</td><td>3.1만 읽음</td></tr>
-            <tr><td>2.479.x ~ 2.528.x</td><td>3.1 + 2.492·2.504·2.516·2.528 업그레이드 가이드 (YUI 제거, 내장 사용자 DB 비밀번호 처리 변경 등)</td></tr>
-            <tr><td>2.479 미만</td><td>3.1 + 기존 가이드 2장 전체(javax → jakarta, Spring Security 6, LDAP 등 인증 플러그인 동시 갱신). 2.462 이하이면 Tomcat 위 WAR일 수 있어 기존 가이드 1장의 Tomcat 확인도 함</td></tr>
-            <tr><td>6대 버전이 서로 다름</td><td>대별로 <strong>그 서버와 같은 버전으로 복원</strong>(Rocky <code>JENKINS_VERSION</code>, Windows MSI 버전을 대별로)하고 분기도 따로 적용. 플러그인 lock 파일(6.3)은 같은 OS 안에서도 버전이 다르면 공유하지 않음 <span class="chk">미확인</span></td></tr>
-            <tr><td>2.541 미만 (같은 버전 복원)</td><td>그 버전의 RPM·MSI를 받을 수 있는지 먼저 확인. 2.541부터 RPM 저장소가 <code>rpm-stable</code>로 통합됐으므로 이전 버전 위치는 <span class="chk">미확인</span>. 못 받으면 같은 버전 복원 대신 2.541.3으로 복원하고 그 차이를 3.3 표대로 P1에서 처리</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>preflight 결과</th><th>할 일</th></tr></thead><tbody>
+<tr><td>2.541.x</td><td>3.1만</td></tr>
+<tr><td>2.479.x ~ 2.528.x</td><td>3.1 + 2.492·2.504·2.516·2.528 가이드 (YUI 제거, 내장 DB 비밀번호 등)</td></tr>
+<tr><td>2.479 미만</td><td>3.1 + 기존 가이드 2장 전체. 2.462 이하면 Tomcat 확인도</td></tr>
+<tr><td>6대 버전이 다름</td><td>대별 같은 버전 복원·분기. lock 파일 공유 안 함 <span class="chk">미확인</span></td></tr>
+<tr><td>2.541 미만 (같은 버전 복원)</td><td>그 버전 RPM·MSI 확보 먼저 (위치 <span class="chk">미확인</span>). 불가 시 2.541.3 복원 + 차이 P1 처리</td></tr>
+</tbody></table></div>
 <h3>3.4 방식 변경 관련 공식 확인 (2026-11-23 조회) <span class="tag-new">일괄 전환</span></h3>
-<div class="tbl"><table><thead><tr><th>사실</th><th>상태</th><th>내용</th><th>출처</th></tr></thead><tbody>
-<tr><td>2.541.3이 Java 21에서 동작</td><td><span class="ok">확인</span></td><td>Java 21 행: 첫 LTS 2.479.1(2024-10), 지원 종료 예정 2027-09. Java 17은 2.541.3이 마지막 → 2.541.3은 17·21(·25) 지원 범위. 표에 2.541을 직접 적은 행은 없고 범위로 읽음</td><td><a href="https://www.jenkins.io/doc/book/platform-information/support-policy-java/">Java 지원 정책</a></td></tr>
-<tr><td>Rocky: rpm-stable에 2.541.3 있음</td><td><span class="ok">확인</span></td><td><code>jenkins-2.541.3-1.noarch.rpm</code>, <code>jenkins-2.580.2-1.noarch.rpm</code> 둘 다 있음. 저장소 파일 <code>baseurl=https://pkg.jenkins.io/rpm-stable</code> (01-install.sh가 쓰는 <code>JENKINS_REPO_URL</code>과 같음)</td><td><a href="https://get.jenkins.io/rpm-stable/">get.jenkins.io/rpm-stable</a></td></tr>
-<tr><td>Rocky: 버전 지정 설치·업그레이드 명령</td><td><span class="chk">미확인</span></td><td>공식 Linux 설치 문서에는 <code>dnf install jenkins</code>만 있고 버전 지정·업그레이드 절차가 없음. <code>dnf install jenkins-2.541.3</code>, <code>dnf upgrade jenkins-2.580.2</code>는 dnf 일반 문법 → 리허설에서 확인</td><td><a href="https://www.jenkins.io/doc/book/installing/linux/">Linux 설치</a></td></tr>
-<tr><td>Windows: 2.541.3 MSI 위치</td><td><span class="ok">확인</span></td><td><code>https://get.jenkins.io/windows-stable/2.541.3/jenkins.msi</code>(98M) + <code>jenkins.msi.sha256</code> (2026-03-17)</td><td><a href="https://get.jenkins.io/windows-stable/2.541.3/">windows-stable/2.541.3</a></td></tr>
-<tr><td>Windows: MSI 업그레이드 때 <code>jenkins.xml</code></td><td><span class="ok">확인</span> 소스</td><td>업그레이드 시작 때 기존 파일을 <code>jenkins.xml.backup</code>(있으면 <code>_N</code>)으로 복사 → 새 파일의 <code>//service/env/@value</code>=<code>[JENKINS_ROOT].jenkins</code>, <code>executable</code>=<code>[JAVA_HOME]\bin\java.exe</code>, <code>arguments</code>=<code>-Xrs -Xmx256m …</code>을 <strong>조건 없이 다시 씀</strong> → 홈 경로·힙 수정은 덮임 (7.5에서 복구)</td><td><a href="https://github.com/jenkinsci/packaging/blob/master/msi/build/jenkins.wxs">jenkins.wxs</a></td></tr>
-<tr><td>Windows: MSI 업그레이드 때 서비스 계정·포트·JENKINS_ROOT</td><td><span class="ok">확인</span> 소스 / <span class="chk">미확인</span> 동작</td><td>레지스트리 <code>HKLM\Software\Jenkins\InstalledProducts\Jenkins</code>의 <code>JenkinsRoot</code>·<code>Port</code>·<code>SU</code>·<code>SP</code>(암호화)로 기억해 다시 씀 → 유지되는 설계. 무인(<code>/qn</code>) 업그레이드 결과는 리허설에서 확인</td><td><a href="https://github.com/jenkinsci/packaging/blob/master/msi/build/jenkins.wxs">jenkins.wxs</a></td></tr>
-<tr><td>Windows: MSI 설치·업그레이드 중 서비스 시작</td><td><span class="ok">확인</span> 소스</td><td><code>ServiceInstall Start="auto"</code>, <code>ServiceControl Start="install"</code> → 업그레이드 직후 서비스가 시작되고 시작 유형이 자동으로 바뀜 → 7.5에서 바로 정지·수동</td><td><a href="https://github.com/jenkinsci/packaging/blob/master/msi/build/jenkins.wxs">jenkins.wxs</a></td></tr>
-<tr><td>Windows: 공식 문서의 업그레이드 설명</td><td><span class="chk">미확인</span></td><td>설치 문서는 설정 유지 여부를 말하지 않음. 2020 블로그는 새 MSI가 "새 포트와 서비스 계정을 묻는다"고만 함</td><td><a href="https://www.jenkins.io/doc/book/installing/windows/">Windows 설치</a> · <a href="https://www.jenkins.io/blog/2020/08/12/windows-installers-upgrade/">블로그</a></td></tr>
-<tr><td>2.541 → 2.580 업그레이드 주의</td><td><span class="ok">확인</span></td><td>2.555.1 Java 21 필수·플러그인 전후 갱신·crumbIssuer·Environment Injector, 2.555.2 MSI 서명(“LF Open Source, LLC”), 2.580.1 분리 플러그인 9개, 2.580.2 노트 없음 (3.1 표)</td><td><a href="https://www.jenkins.io/doc/upgrade-guide/2.555/">2.555</a> · <a href="https://www.jenkins.io/doc/upgrade-guide/2.580/">2.580</a></td></tr>
-<tr><td>EBS: 인스턴스 전체 스냅샷·루트 볼륨 교체</td><td><span class="ok">확인</span></td><td><code>aws ec2 create-snapshots --instance-specification InstanceId=…</code>(루트+데이터 볼륨 한 번에). 루트 볼륨은 그 인스턴스의 현재·이전 루트에서 만든 스냅샷으로 교체 가능, 데이터 볼륨·네트워크는 유지</td><td><a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-create-snapshots.html">다중 볼륨 스냅샷</a> · <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/replace-root.html">루트 볼륨 교체</a></td></tr>
+<div class="tbl"><table><thead><tr><th>사실</th><th>내용</th><th>상태·출처</th></tr></thead><tbody>
+<tr><td>2.541.3이 Java 21에서 동작</td><td>Java 21 첫 LTS 2.479.1, 종료 예정 2027-09. Java 17 마지막 = 2.541.3 → 범위로 읽음</td><td><span class="ok">확인</span> <a href="https://www.jenkins.io/doc/book/platform-information/support-policy-java/">Java 지원 정책</a></td></tr>
+<tr><td>rpm-stable에 2.541.3</td><td>2.541.3·2.580.2 RPM 있음, baseurl = 01의 <code>JENKINS_REPO_URL</code></td><td><span class="ok">확인</span> <a href="https://get.jenkins.io/rpm-stable/">rpm-stable</a></td></tr>
+<tr><td>Rocky 버전 지정 dnf</td><td>공식 문서엔 <code>dnf install jenkins</code>만 → 리허설 확인</td><td><span class="chk">미확인</span> <a href="https://www.jenkins.io/doc/book/installing/linux/">Linux 설치</a></td></tr>
+<tr><td>2.541.3 MSI 위치</td><td><code>…/windows-stable/2.541.3/jenkins.msi</code> (98M) + .sha256 (2026-03-17)</td><td><span class="ok">확인</span> <a href="https://get.jenkins.io/windows-stable/2.541.3/">windows-stable/2.541.3</a></td></tr>
+<tr><td>MSI 업그레이드: <code>jenkins.xml</code></td><td>.backup 복사 후 홈·java·인수(<code>-Xmx256m</code>) <strong>무조건 재작성</strong> → 7.5 복구</td><td><span class="ok">확인</span> 소스 <a href="https://github.com/jenkinsci/packaging/blob/master/msi/build/jenkins.wxs">jenkins.wxs</a></td></tr>
+<tr><td>MSI 업그레이드: 계정·포트·ROOT</td><td>레지스트리 <code>HKLM\Software\Jenkins\InstalledProducts\Jenkins</code>로 유지 설계</td><td><span class="ok">확인</span> 소스 / <span class="chk">미확인</span> <code>/qn</code> 동작</td></tr>
+<tr><td>MSI 업그레이드: 서비스 시작</td><td><code>Start="auto"</code>·<code>Start="install"</code> → 직후 기동·자동 → 7.5 즉시 정지</td><td><span class="ok">확인</span> 소스</td></tr>
+<tr><td>공식 업그레이드 설명</td><td>설정 유지 언급 없음 (2020 블로그: 포트·계정 다시 물음)</td><td><span class="chk">미확인</span> <a href="https://www.jenkins.io/doc/book/installing/windows/">Windows 설치</a> · <a href="https://www.jenkins.io/blog/2020/08/12/windows-installers-upgrade/">블로그</a></td></tr>
+<tr><td>EBS 스냅샷·루트 교체</td><td><code>create-snapshots</code>로 루트+데이터 한 번에, 루트 교체는 같은 인스턴스 스냅샷만</td><td><span class="ok">확인</span> <a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-create-snapshots.html">다중 볼륨</a> · <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/replace-root.html">루트 교체</a></td></tr>
 </tbody></table></div>
 </section>
 
     <section id="s4">
 <h2>4. AWS 준비</h2>
 <h3>4.1 서버와 디스크</h3>
-<div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>상태</th></tr></thead><tbody><tr><td>컨트롤러</td><td>6대(Rocky 9.5 ×3, Windows Server 2022 ×3), 단일 AZ. 백업은 Multi-AZ(S3 Standard·EBS 스냅샷)</td><td>-</td></tr>
-<tr><td>홈 볼륨</td><td>별도 EBS(gp3, KMS). Rocky <code>/var/lib/jenkins</code>(레이블 <code>jenkins-home</code>), Windows 데이터 볼륨(예: <code>D:</code>)</td><td>-</td></tr>
-<tr><td>스테이징 볼륨</td><td>홈과 다른 볼륨, 홈 × 2 이상(압축본 + 풀린 본)</td><td><span class="chk">미확인</span> 리허설에서 잼</td></tr>
-<tr><td>다른 AZ 복구</td><td>같은 AMI + 최신 홈 스냅샷 (스냅샷은 리전 단위)</td><td><span class="ok">확인</span></td></tr>
-<tr><td>EFS</td><td>쓰지 않음 (쓰기가 많은 Jenkins에 비권장)</td><td><span class="ok">확인</span></td></tr></tbody></table></div>
+<div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>상태</th></tr></thead><tbody>
+<tr><td>컨트롤러</td><td>6대 단일 AZ, 백업은 Multi-AZ (S3·EBS 스냅샷)</td><td>-</td></tr>
+<tr><td>홈 볼륨</td><td>EBS gp3·KMS. Rocky <code>/var/lib/jenkins</code>(레이블 <code>jenkins-home</code>), Win <code>D:</code></td><td>-</td></tr>
+<tr><td>스테이징</td><td>홈과 별도 볼륨, 홈 × 2 이상</td><td><span class="chk">미확인</span> 리허설</td></tr>
+<tr><td>다른 AZ 복구</td><td>같은 AMI + 최신 홈 스냅샷 (리전 단위)</td><td><span class="ok">확인</span></td></tr>
+<tr><td>EFS</td><td>미사용 (쓰기 많은 Jenkins에 비권장)</td><td><span class="ok">확인</span></td></tr>
+</tbody></table></div>
 <h3>4.2 S3 백업 버킷 <span class="tag-new">일괄 전환</span></h3>
-<div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>상태</th></tr></thead><tbody><tr><td><code>master.key</code></td><td>홈 백업과 다른 경로(또는 Secrets Manager)에 분리 보관</td><td><span class="ok">확인</span> "Never include the controller key in your Jenkins backup!"</td></tr>
-<tr><td>암호화·접근</td><td>SSE-KMS(고객 관리 키), 퍼블릭 차단, 버킷·KMS 키 정책으로 업로드·복원 역할만</td><td>-</td></tr>
-<tr><td>삭제 기한</td><td>수명 주기 규칙 (예: P3 완료 + 롤백 판단 기간)</td><td><span class="chk">미확인</span> 고객 합의</td></tr>
-<tr><td>멀티파트</td><td><code>aws s3 cp</code>는 8MB 초과 시 멀티파트, 표준 입력 50GB 초과 시 <code>--expected-size</code> 필요(파트 10,000 한도)</td><td><span class="ok">확인</span></td></tr></tbody></table></div>
+<div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>상태</th></tr></thead><tbody>
+<tr><td><code>master.key</code></td><td>홈 백업과 분리 (별도 경로 또는 Secrets Manager)</td><td><span class="ok">확인</span> "Never include the controller key in your Jenkins backup!"</td></tr>
+<tr><td>암호화·접근</td><td>SSE-KMS(고객 관리 키), 퍼블릭 차단, 정책으로 역할 제한</td><td>-</td></tr>
+<tr><td>삭제 기한</td><td>수명 주기 (예: P3 완료 + 롤백 판단 기간)</td><td><span class="chk">미확인</span> 고객 합의</td></tr>
+<tr><td>멀티파트</td><td>8MB 초과 멀티파트, stdin 50GB 초과 시 <code>--expected-size</code></td><td><span class="ok">확인</span> 파트 10,000 한도</td></tr>
+</tbody></table></div>
 <h3>4.3 네트워크 (P1~P3) <span class="tag-new">일괄 전환</span></h3>
-<div class="tbl">
-        <table>
-          <thead><tr><th>경로</th><th>복원·대기 중</th><th>활성 후</th></tr></thead>
-          <tbody>
-            <tr><td>온프레미스 Jenkins → S3 (백업 업로드)</td><td>열림 (P1 백업, 활성 직전 재백업)</td><td>Deprecated 후 닫음</td></tr>
-            <tr><td>AWS Jenkins → 업데이트 센터 443</td><td>P1에는 닫음(AS-IS 플러그인 그대로). P2 플러그인 갱신 ①② 동안만 열고 기동 전 닫음</td><td>운영 정책대로</td></tr>
-            <tr><td>AWS Jenkins → AD 389/636</td><td>열림</td><td>열림</td></tr>
-            <tr><td>AWS Jenkins → 온프레미스 GitLab·Nexus</td><td><strong>닫음</strong> (P1 6대, P2 업그레이드 중)</td><td>해당 환경 활성 때 엶(P2 dev·stg, P3 prd). 쓰기 주체가 온프레미스인 동안만, P3 후 닫음</td></tr>
-            <tr><td>AWS Jenkins → 온프레미스 서비스 서버 (SSH 에이전트·배포)</td><td><strong>닫음</strong></td><td>해당 환경 활성 때 열림, 서비스가 AWS로 옮겨지면 닫음</td></tr>
-            <tr><td>온프레미스 GitLab → AWS Jenkins (웹훅)</td><td>닫음</td><td>해당 환경 활성 때 열림</td></tr>
-            <tr><td>온프레미스 인바운드 에이전트 → AWS Jenkins (에이전트 포트·WebSocket)</td><td>닫음</td><td>인바운드 에이전트를 쓰면 열림</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>경로</th><th>복원·대기 중</th><th>활성 후</th></tr></thead><tbody>
+<tr><td>온프레 → S3 (백업)</td><td>열림</td><td>Deprecated 후 닫음</td></tr>
+<tr><td>AWS → 업데이트 센터 443</td><td>P1 닫음, P2 갱신 ①② 동안만</td><td>운영 정책대로</td></tr>
+<tr><td>AWS → AD 389/636</td><td>열림</td><td>열림</td></tr>
+<tr><td>AWS → 온프레 GitLab·Nexus</td><td><strong>닫음</strong></td><td>환경 활성 때 엶, P3 후 닫음</td></tr>
+<tr><td>AWS → 온프레 서비스 서버 (SSH·배포)</td><td><strong>닫음</strong></td><td>활성 때 엶, 서비스 AWS 이전 후 닫음</td></tr>
+<tr><td>온프레 GitLab → AWS (웹훅)</td><td>닫음</td><td>활성 때 엶</td></tr>
+<tr><td>온프레 인바운드 에이전트 → AWS</td><td>닫음</td><td>쓰면 엶</td></tr>
+</tbody></table></div>
 <ul>
-<li>보안 그룹은 환경(dev·stg·prd)별로 분리 → P2 dev 활성 때문에 stg·prd 대기 상태가 풀리지 않게 함</li>
-<li><span class="ok">확인</span> 보안 그룹은 도메인 지정 불가 → 업데이트 센터 경로는 시간으로 관리</li>
+<li>보안 그룹은 환경별 분리 → dev 활성이 stg·prd 대기를 풀지 않음</li>
+<li><span class="ok">확인</span> 보안 그룹은 도메인 지정 불가 → 443은 시간으로 관리</li>
 </ul>
-<details><summary>상세 (원문 4.1·4.2)</summary><ul>
-        <li>컨트롤러 6대(Rocky 9.5 3대, Windows Server 2022 3대)를 <strong>단일 AZ</strong>에 둠. 백업은 Multi-AZ(S3 Standard·EBS 스냅샷)</li>
-        <li>홈은 별도 EBS(gp3, KMS 암호화). Rocky는 <code>/var/lib/jenkins</code>에 레이블 <code>jenkins-home</code>로 마운트, Windows는 데이터 볼륨(예: <code>D:</code>)에 둠</li>
-        <li>스테이징 볼륨(S3에서 받은 백업을 푸는 곳)은 홈과 다른 볼륨에 둠. 크기는 홈 × 2 이상(압축본 + 풀린 본) <span class="chk">미확인</span> 리허설에서 잼</li>
-        <li><span class="ok">확인</span> EBS 스냅샷은 리전 단위라 같은 리전의 다른 AZ에서 볼륨으로 복원할 수 있음 → 다른 AZ 복구는 같은 AMI + 최신 홈 스냅샷 (기존 가이드 4.4 절차 그대로)</li>
-        <li><span class="ok">확인</span> EFS는 쓰지 않음 (기존 가이드 3장: 쓰기가 많은 Jenkins에는 권장되지 않음)</li>
-      </ul><ul>
-        <li>홈 백업용 버킷과 <code>master.key</code>용 경로(또는 Secrets Manager)를 분리함. <span class="ok">확인</span> 공식 백업 문서: "Never include the controller key in your Jenkins backup!", <code>master.key</code>는 일반 백업과 떨어진 보안 위치에 따로 보관</li>
-        <li>SSE-KMS(고객 관리 키), 퍼블릭 액세스 차단, 버킷 정책으로 업로드 역할·복원 역할만 허용. KMS 키 정책도 같은 역할로 제한</li>
-        <li>수명 주기 규칙으로 <strong>삭제 기한</strong>을 둠 (예: P3 완료 + 롤백 판단 기간). 기한은 고객과 합의 <span class="chk">미확인</span></li>
-        <li><span class="ok">확인</span> <code>aws s3 cp</code>는 파일이 <code>multipart_threshold</code>(기본 8MB)를 넘으면 멀티파트로 올림. 표준 입력 스트림이 50GB를 넘으면 <code>--expected-size</code>를 줘야 함(기본 파트 수 한도 10,000)</li>
-      </ul></details>
 </section>
 
     <section id="s5">
 <h2>5. 홈 백업과 S3 전송 <span class="tag-new">일괄 전환</span></h2>
 <div class="flow"><span class="chip chip-on">온프레미스 홈<br><small>빌드 없는 시간</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">제외 후 묶기<br><small>workspace·war·cache…</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-s3">S3 (SSE-KMS)<br><small>홈 / master.key 분리</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">AWS 스테이징<br><small>홈과 다른 볼륨</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-act">AWS 홈<br><small>6·7장</small></span></div>
 <h3>5.1 공통 원칙</h3>
-<div class="tbl"><table><thead><tr><th>항목</th><th>원칙</th><th>근거·상태</th></tr></thead><tbody><tr><td>대상</td><td>홈 전체 − <code>workspace/</code> <code>war/</code> <code>cache/</code> <code>tools/</code> <code>logs/</code> <code>updates/</code> job별 <code>workspace*</code>. <code>plugins/</code>는 <strong>P1 복원에 그대로 씀</strong>(AS-IS 버전), <code>nodes/</code>는 참고용(홈에 안 넣음)</td><td><span class="ok">확인</span> 공식 백업 문서</td></tr>
-<tr><td>키</td><td><code>secrets/master.key</code>는 별도 경로. 나머지 <code>secrets/</code>·<code>credentials.xml</code>은 홈 백업에 포함</td><td>둘 다 없으면 복호화 불가</td></tr>
-<tr><td>시점</td><td>빌드 없는 시간. 활성화 직전 최종 백업은 quietDown 뒤(10.2)</td><td><span class="ok">확인</span> 빌드 중 복사 시 Pipeline 재개됨</td></tr>
-<tr><td>실행 계정</td><td>Rocky root/실행 계정, Windows 서비스 계정/관리자</td><td><span class="ok">확인</span> 홈 640, <code>secrets/</code> 700</td></tr>
-<tr><td>AWS 자격증명</td><td>임시 자격증명(SSO·STS)을 환경변수로만. 액세스 키 파일 금지</td><td>-</td></tr>
-<tr><td>AWS CLI</td><td>온프레미스에 없으면 설치(운영 승인). 불가하면 중계 서버</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>시간</td><td>200GB ≈ 30분 @1Gbps(이론 약 27분). 파일 수 많으면 증가</td><td>dev 리허설에서 잼</td></tr></tbody></table></div>
-<details><summary>상세 (원문 5.1)</summary><ul>
-        <li>대상: 홈 전체에서 <code>workspace/</code>, <code>war/</code>, <code>cache/</code>, <code>tools/</code>, <code>logs/</code>, <code>updates/</code>, job별 <code>workspace*</code>를 뺀 것. <span class="ok">확인</span> 공식 백업 문서도 <code>workspace</code>·<code>war</code>·<code>cache</code>·<code>tools</code>는 백업이 보통 필요 없다고 함. <code>plugins/</code>는 같이 올려 P1에 홈으로 그대로 복원함(같은 버전 복원). <code>nodes/</code>는 참고용으로 올림 (복원 때 홈에 넣지 않음)</li>
-        <li><code>secrets/master.key</code>는 홈 백업에서 빼고 별도 경로로 옮김. <code>secrets/</code>의 나머지(<code>hudson.util.Secret</code> 등)와 <code>credentials.xml</code>은 홈 백업에 포함. 둘 다 없으면 자격증명이 복호화되지 않음 (기존 가이드 5.2·7.1)</li>
-        <li>시점: 빌드가 없는 시간(ASIS 확인항목의 요일·시간대 집계). <span class="ok">확인</span> 빌드 중 복사하면 진행 중 Pipeline이 새 Jenkins에서 재개됨 (기존 가이드 로컬 시험). 활성화 직전 최종 백업은 온프레미스 quietDown 뒤에 함(10.2)</li>
-        <li>읽기 권한: <span class="ok">확인</span> Jenkins는 홈 파일을 <code>640</code>, <code>secrets/</code>를 <code>700</code>으로 만들어 다른 계정은 못 읽음 (로컬 시험) → Rocky는 root 또는 실행 계정, Windows는 서비스 계정 또는 관리자로 실행</li>
-        <li>AWS 자격증명은 임시 자격증명(SSO·STS 등)을 환경변수로만 씀. 온프레미스 서버에 액세스 키를 파일로 남기지 않음</li>
-        <li>온프레미스에 AWS CLI가 없으면 설치가 필요함. Jenkins 설정 변경은 아니지만 소스 서버 변경이므로 운영 승인을 받음. 설치가 안 되면 중계 서버를 거침 <span class="chk">미확인</span></li>
-        <li>시간: v3 그림 기준 200GB 약 30분 @1Gbps(이론값 약 27분). 파일 수가 많으면 더 걸리므로 dev 리허설에서 잼</li>
-      </ul></details>
+<div class="tbl"><table><thead><tr><th>항목</th><th>원칙</th><th>근거·상태</th></tr></thead><tbody>
+<tr><td>대상</td><td>홈 − <code>workspace/</code> <code>war/</code> <code>cache/</code> <code>tools/</code> <code>logs/</code> <code>updates/</code> job별 <code>workspace*</code></td><td><span class="ok">확인</span> 공식 백업 문서</td></tr>
+<tr><td>plugins·nodes</td><td><code>plugins/</code>는 P1에 그대로 복원, <code>nodes/</code>는 참고용</td><td>nodes는 홈에 안 넣음</td></tr>
+<tr><td>키</td><td><code>master.key</code>만 별도, 나머지 <code>secrets/</code>·<code>credentials.xml</code>은 포함</td><td>둘 다 있어야 복호화</td></tr>
+<tr><td>시점</td><td>빌드 없는 시간. 최종 백업은 quietDown 뒤 (10.2)</td><td><span class="ok">확인</span> 빌드 중 복사 → Pipeline 재개</td></tr>
+<tr><td>실행 계정</td><td>Rocky root/실행 계정, Win 서비스 계정/관리자</td><td><span class="ok">확인</span> 홈 640, <code>secrets/</code> 700</td></tr>
+<tr><td>AWS 자격증명</td><td>SSO·STS 임시값을 환경변수로만, 키 파일 금지</td><td>-</td></tr>
+<tr><td>AWS CLI</td><td>없으면 설치(운영 승인), 불가 시 중계 서버</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>시간</td><td>200GB ≈ 30분 @1Gbps (이론 27분)</td><td>dev 리허설에서 잼</td></tr>
+</tbody></table></div>
 <h3>5.2 Rocky (AS-IS) → S3</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>변수·크기 계산</td><td><code>SIZE=$(du -sb --exclude=workspace "$JH" | cut -f1)</code></td><td>이관 담당 (root)</td><td><code>--expected-size</code>용</td></tr>
-<tr><td>2</td><td>홈 tar 스트림 → S3</td><td><code>tar … -czf - . | timeout 7200 aws s3 cp - "$B/home-$TS.tar.gz" --sse aws:kms</code></td><td>이관 담당</td><td><span class="chk">미확인</span> 제외 패턴은 <code>tar -tzf</code>로 확인</td></tr>
-<tr><td>3</td><td><code>master.key</code> 별도 업로드</td><td><code>aws s3 cp … s3://&lt;key-bucket&gt;/…</code></td><td>이관 담당</td><td>접근 역할이 더 좁은 경로</td></tr>
-<tr><td>4</td><td>키 해시 기록</td><td><code>sha256sum "$JH/secrets/master.key"</code></td><td>이관 담당</td><td>키 자체는 기록 금지</td></tr></tbody></table></div>
-<ul><li>대안: EC2 → 온프레미스 SSH가 열려 있으면 기존 스크립트 rsync 직접 복사(로컬 시험 28/28 PASS). v3 기본은 S3 경유</li></ul>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># 온프레미스 Rocky에서 root로. 비밀값은 환경변수로만
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고</th></tr></thead><tbody>
+<tr><td>1</td><td>크기 계산 (<code>du -sb</code>)</td><td><code>--expected-size</code>용</td></tr>
+<tr><td>2</td><td>홈 tar 스트림 → S3 (SSE-KMS)</td><td><span class="chk">미확인</span> 제외 패턴 <code>tar -tzf</code>로 확인</td></tr>
+<tr><td>3</td><td><code>master.key</code> → 별도 버킷</td><td>접근 역할 더 좁게</td></tr>
+<tr><td>4</td><td>키 해시 기록 (<code>sha256sum</code>)</td><td>키 자체는 기록 금지</td></tr>
+</tbody></table></div>
+<ul>
+<li>대안: EC2 → 온프레 SSH가 열려 있으면 rsync 직접 (로컬 28/28 PASS). 기본은 S3 경유</li>
+</ul>
+<details><summary>명령</summary><pre><code># 온프레미스 Rocky에서 root로. 비밀값은 환경변수로만
 JH=&lt;AS-IS JENKINS_HOME&gt;; ENV=dev; TS=$(date +%Y%m%d-%H%M)
 B=s3://&lt;backup-bucket&gt;/jenkins/rocky-$ENV; KMS=&lt;kms-key-arn&gt;
 SIZE=$(du -sb --exclude=workspace "$JH" | cut -f1)       # --expected-size 용(상한값)
@@ -433,16 +406,17 @@ tar -C "$JH" --numeric-owner \
 # master.key는 다른 경로(접근 역할이 더 좁은 곳)로
 timeout 120 aws s3 cp "$JH/secrets/master.key" "s3://&lt;key-bucket&gt;/jenkins/rocky-$ENV/master.key-$TS" --sse aws:kms --sse-kms-key-id "&lt;key-kms-arn&gt;"
 sha256sum "$JH/secrets/master.key"          # 값을 작업 기록에 남김(키 자체는 남기지 않음)</code></pre><ul>
-        <li><span class="chk">미확인</span> tar 제외 패턴(<code>./jobs/*/workspace*</code>가 폴더 안 job까지 맞는지)은 리허설에서 <code>tar -tzf</code>로 확인함</li>
-        <li><span class="ok">확인</span> <code>--sse</code> 값은 <code>AES256</code> 또는 <code>aws:kms</code>, <code>--sse-kms-key-id</code>는 고객 관리 키일 때만 줌 (AWS CLI 참조)</li>
-        <li>직접 경로(EC2 → 온프레미스 SSH)가 열려 있으면 기존 스크립트대로 rsync로 바로 복사할 수도 있음 (로컬 시험 28/28 PASS). v3 기본은 S3 경유</li>
-      </ul></details>
+<li><span class="chk">미확인</span> <code>./jobs/*/workspace*</code>가 폴더 안 job까지 맞는지 리허설에서 확인</li>
+<li><span class="ok">확인</span> <code>--sse</code>는 <code>AES256</code>|<code>aws:kms</code>, <code>--sse-kms-key-id</code>는 고객 관리 키일 때만</li>
+</ul></details>
 <h3>5.3 Windows Server 2016 (AS-IS) → S3</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>0</td><td><code>tar.exe</code> 유무 확인</td><td><code>where.exe tar</code></td><td>이관 담당</td><td><span class="chk">미확인</span> 없어도 아래 방식은 무관</td></tr>
-<tr><td>1</td><td>홈 → S3 동기화(압축 없음)</td><td><code>aws s3 sync $JH $B --sse aws:kms … @ex</code></td><td>이관 담당 (관리자 PowerShell)</td><td>증분 백업(10.2)도 같은 명령</td></tr>
-<tr><td>2</td><td><code>master.key</code> 별도 업로드</td><td><code>aws s3 cp "$JH\secrets\master.key" …</code></td><td>이관 담당</td><td>-</td></tr>
-<tr><td>3</td><td>키 해시 기록</td><td><code>Get-FileHash … -Algorithm SHA256</code></td><td>이관 담당</td><td>-</td></tr></tbody></table></div>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># 온프레미스 Windows에서 관리자 PowerShell. 비밀값은 환경변수로만
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고</th></tr></thead><tbody>
+<tr><td>0</td><td><code>tar.exe</code> 유무 (<code>where.exe tar</code>)</td><td><span class="chk">미확인</span> 없어도 무관</td></tr>
+<tr><td>1</td><td>홈 → S3 sync (압축 없음)</td><td>증분(10.2)도 같은 명령</td></tr>
+<tr><td>2</td><td><code>master.key</code> 별도 업로드</td><td>-</td></tr>
+<tr><td>3</td><td>키 해시 기록 (<code>Get-FileHash</code>)</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>명령</summary><pre><code># 온프레미스 Windows에서 관리자 PowerShell. 비밀값은 환경변수로만
 $JH  = '&lt;AS-IS JENKINS_HOME&gt;'      # jenkins.xml의 JENKINS_HOME
 $ENV = 'dev'
 $B   = "s3://&lt;backup-bucket&gt;/jenkins/win-$ENV/home/"
@@ -453,67 +427,74 @@ if ($LASTEXITCODE -ne 0) { throw "s3 sync 실패: $LASTEXITCODE" }
 
 aws s3 cp "$JH\secrets\master.key" "s3://&lt;key-bucket&gt;/jenkins/win-$ENV/master.key" --sse aws:kms --sse-kms-key-id '&lt;key-kms-arn&gt;'
 (Get-FileHash "$JH\secrets\master.key" -Algorithm SHA256).Hash   # 작업 기록용</code></pre><ul>
-        <li><span class="chk">미확인</span> Windows에서 <code>--exclude</code> 패턴의 경로 구분자, 260자를 넘는 경로(깊은 폴더 job의 빌드 기록)의 처리는 리허설에서 확인함</li>
-        <li><span class="chk">미확인</span> <code>aws s3 sync</code>는 크기·수정 시각으로 차이를 판단함. 파일이 많으면 목록 비교만으로 시간이 걸리므로 소요 시간을 잼</li>
-        <li>Jenkins가 쓰는 중인 파일은 잠겨 있을 수 있음 → 빌드 없는 시간 또는 quietDown 뒤에 실행</li>
-      </ul></details>
+<li><span class="chk">미확인</span> <code>--exclude</code> 경로 구분자, 260자 초과 경로</li>
+<li><span class="chk">미확인</span> sync는 크기·시각 비교 → 파일 많으면 느림, 시간 측정</li>
+<li>쓰는 중인 파일은 잠김 → 빌드 없는 시간·quietDown 뒤</li>
+</ul></details>
 </section>
 
     <section id="scmp">
 <h2>Rocky · Windows 절차 비교</h2>
-<div class="tbl"><table><thead><tr><th>항목</th><th>Rocky 9.5 (6장)</th><th>Windows Server 2022 (7장)</th><th>상태</th></tr></thead><tbody><tr><td>AS-IS</td><td>Rocky 9.5 · 2.541.3</td><td>Windows Server 2016 · 2.541.3</td><td><span class="chk">미확인</span> 2장 preflight로 대별 확인</td></tr>
-<tr><td>설치 형태</td><td>RPM + systemd. P1 <code>jenkins-2.541.3</code> 고정 → P2 <code>dnf --disableexcludes=jenkins upgrade jenkins-2.580.2</code></td><td>MSI + Windows 서비스, 기본 <code>C:\Program Files\Jenkins</code>. P1 MSI 2.541.3 → P2 MSI 2.580.2 덮어 설치</td><td><span class="ok">확인</span> 패키지 존재 / 업그레이드 동작 <span class="chk">미확인</span></td></tr>
-<tr><td>Java</td><td>P1부터 <code>java-21-openjdk</code>, systemd <code>JENKINS_JAVA_CMD</code></td><td>P1부터 Java 21 (배포판은 사내 표준), MSI <code>JAVA_HOME</code> (업그레이드 때 다시 지정)</td><td>Rocky <span class="ok">확인</span> / Win <span class="chk">미확인</span></td></tr>
-<tr><td>이관 도구</td><td><code>migration-scripts/jenkins/server/</code> 00~06 + 작업 필요(6.5)</td><td>스크립트 없음 → PowerShell 수동 절차</td><td>Rocky <span class="ok">확인</span> 28/28 PASS(이전 방식 기준) / Win <span class="chk">미확인</span></td></tr>
-<tr><td>서비스 자동 시작 막기</td><td><code>systemctl disable</code></td><td><code>Set-Service -StartupType Manual</code></td><td>-</td></tr>
-<tr><td>홈 위치</td><td>EBS <code>/var/lib/jenkins</code> (레이블 <code>jenkins-home</code>)</td><td><code>jenkins.xml</code>의 JENKINS_HOME → 데이터 EBS(예: <code>D:\jenkins-home</code>). MSI 기본 경로와 다르게 둠(7.5)</td><td>Win <span class="ok">확인</span> MSI 업그레이드가 다시 씀 → 복구 필요</td></tr>
-<tr><td>힙·JVM 옵션</td><td>override의 <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code> <code>&lt;arguments&gt;</code>, 기본 <code>-Xmx256m</code> → 올림</td><td><span class="ok">확인</span></td></tr>
-<tr><td>서비스 계정</td><td>고정 uid/gid <code>jenkins</code></td><td>전용 로컬·도메인 계정 + "Log on as a service"</td><td><span class="ok">확인</span> 공식 권장</td></tr>
-<tr><td>백업 → S3</td><td><code>tar -czf - | aws s3 cp -</code> (스트림, <code>--expected-size</code>)</td><td><code>aws s3 sync</code> (압축 없음, 증분 재사용)</td><td>둘 다 <span class="chk">미확인</span> 시험 안 함</td></tr>
-<tr><td>S3 → 스테이징</td><td><code>aws s3 cp - | tar -xzf -</code></td><td><code>aws s3 sync --delete</code></td><td><span class="chk">미확인</span></td></tr>
-<tr><td>스테이징 → 홈</td><td><code>02-copy-home.sh</code> (rsync, 루프백 SSH 소스) [승인 1]</td><td><code>robocopy /MIR /COPY:DAT</code> (ACL 복사 안 함)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>플러그인</td><td>P1: AS-IS 그대로(<code>ref/plugins</code> → 홈, 작업 필요) / P2: <code>03-plugins.sh</code> 두 번(2.541.3 기준 → 2.580.2 기준)</td><td>P1: robocopy로 홈에 그대로 / P2: PIMT 2.16.0 두 번</td><td><span class="chk">미확인</span> 두 경로 모두 시험 안 함</td></tr>
-<tr><td>격리(빌드 정지)</td><td><code>prepare-home.sh</code>: quietDown groovy, 큐 삭제, 실행기 0</td><td>같은 내용을 PowerShell로</td><td><span class="chk">미확인</span> Win</td></tr>
-<tr><td>권한</td><td>Jenkins가 640·<code>secrets/</code> 700 생성</td><td><code>icacls</code>로 서비스 계정만 <code>secrets</code> 접근</td><td><span class="chk">미확인</span> Win</td></tr>
-<tr><td>첫 기동·로그</td><td><code>04-first-start.sh</code> [승인 2], 아웃바운드 차단 검사</td><td><code>Start-Service</code>, <code>jenkins.err.log</code> 검토</td><td>Win 로그 위치 <span class="chk">미확인</span></td></tr>
-<tr><td>업그레이드 직전 스냅샷</td><td colspan="2"><code>aws ec2 create-snapshots --instance-specification InstanceId=…</code> (루트 + 홈, 서비스 정지 상태) → <code>aws ec2 wait snapshot-completed</code></td><td><span class="ok">확인</span> AWS 문서 / 절차 <span class="chk">미확인</span></td></tr>
-<tr><td>코어 업그레이드</td><td><code>dnf</code> (6.4)</td><td>MSI 덮어 설치 → 정지·수동 → <code>jenkins.xml</code> 복구 (7.5)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>검증</td><td><code>05-verify.sh</code> 비교표</td><td>11장 항목을 화면·스크립트 콘솔로</td><td>-</td></tr>
-<tr><td>최종 증분 반영</td><td colspan="2">권장: 업그레이드 직전 스냅샷으로 되돌림 → 2.541.3 상태에서 증분(Rocky <code>06-cutover.sh</code> [승인 3], Windows robocopy) → 업그레이드 재실행 (10.2)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>골든 AMI</td><td><code>01-install.sh</code> = AMI 빌드 단계 (P1은 2.541.3)</td><td>EC2 Image Builder 레시피(미작성), MSI 2.541.3</td><td>Rocky <span class="ok">확인</span> / Win <span class="chk">미확인</span></td></tr></tbody></table></div>
+<div class="tbl"><table><thead><tr><th>항목</th><th>Rocky 9.5 (6장)</th><th>Windows Server 2022 (7장)</th><th>상태</th></tr></thead><tbody>
+<tr><td>AS-IS</td><td>Rocky 9.5 · 2.541.3</td><td>Win2016 · 2.541.3</td><td><span class="chk">미확인</span> 2장</td></tr>
+<tr><td>설치</td><td>RPM + systemd</td><td>MSI + 서비스 (<code>C:\Program Files\Jenkins</code>)</td><td><span class="ok">확인</span> 패키지 / <span class="chk">미확인</span> 업그레이드</td></tr>
+<tr><td>P1 → P2</td><td><code>jenkins-2.541.3</code> 고정 → <code>dnf</code> upgrade</td><td>MSI 2.541.3 → 2.580.2 덮어 설치</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>Java</td><td><code>java-21-openjdk</code>, <code>JENKINS_JAVA_CMD</code></td><td>Java 21(사내 표준), MSI <code>JAVA_HOME</code></td><td>Rocky <span class="ok">확인</span> / Win <span class="chk">미확인</span></td></tr>
+<tr><td>도구</td><td>스크립트 00~06 + 6.5</td><td>PowerShell 수동</td><td>Rocky <span class="ok">확인</span> 28/28(이전 방식) / Win <span class="chk">미확인</span></td></tr>
+<tr><td>자동 시작 막기</td><td><code>systemctl disable</code></td><td><code>-StartupType Manual</code></td><td>-</td></tr>
+<tr><td>홈</td><td>EBS <code>/var/lib/jenkins</code></td><td><code>D:\jenkins-home</code> (MSI 기본과 다르게)</td><td>Win <span class="ok">확인</span> MSI가 재작성 → 복구</td></tr>
+<tr><td>힙</td><td>override <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>, 기본 <code>-Xmx256m</code> → 올림</td><td><span class="ok">확인</span></td></tr>
+<tr><td>서비스 계정</td><td>고정 uid/gid <code>jenkins</code></td><td>전용 계정 + Log on as a service</td><td><span class="ok">확인</span> 공식 권장</td></tr>
+<tr><td>백업 → S3</td><td><code>tar | aws s3 cp -</code></td><td><code>aws s3 sync</code> (증분 재사용)</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>S3 → 스테이징</td><td><code>aws s3 cp - | tar -x</code></td><td><code>aws s3 sync --delete</code></td><td><span class="chk">미확인</span></td></tr>
+<tr><td>스테이징 → 홈</td><td><code>02-copy-home.sh</code> [승인 1]</td><td><code>robocopy /MIR /COPY:DAT</code> (ACL 제외)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>플러그인</td><td>P1 AS-IS / P2 03 두 번</td><td>P1 그대로 / P2 PIMT 2.16.0 두 번</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>격리</td><td><code>prepare-home.sh</code></td><td>같은 내용 PowerShell</td><td>Win <span class="chk">미확인</span></td></tr>
+<tr><td>권한</td><td>640·<code>secrets/</code> 700 자동</td><td><code>icacls</code>로 secrets 제한</td><td>Win <span class="chk">미확인</span></td></tr>
+<tr><td>첫 기동</td><td><code>04-first-start.sh</code> [승인 2]</td><td><code>Start-Service</code> + <code>jenkins.err.log</code></td><td>Win 로그 위치 <span class="chk">미확인</span></td></tr>
+<tr><td>직전 스냅샷</td><td><code>create-snapshots</code> (루트+홈, 정지 상태)</td><td>같음</td><td><span class="ok">확인</span> 문서 / <span class="chk">미확인</span> 절차</td></tr>
+<tr><td>코어 업그레이드</td><td>dnf (6.4)</td><td>MSI → 정지 → <code>jenkins.xml</code> 복구 (7.5)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>검증</td><td><code>05-verify.sh</code></td><td>11장 수동</td><td>-</td></tr>
+<tr><td>최종 증분</td><td>스냅샷 복귀 → <code>06-cutover.sh</code> [승인 3] → 재업그레이드</td><td>스냅샷 복귀 → robocopy → 재업그레이드</td><td><span class="chk">미확인</span> 10.2</td></tr>
+<tr><td>골든 AMI</td><td><code>01-install.sh</code> (2.541.3)</td><td>Image Builder (미작성)</td><td>Rocky <span class="ok">확인</span> / Win <span class="chk">미확인</span></td></tr>
+</tbody></table></div>
 </section>
 
     <section id="s6">
 <h2>6. Rocky 3대 설치·복원·업그레이드 <span class="tag-new">일괄 전환</span></h2>
 <div class="flow"><span class="chip chip-on">P1 2.541.3 설치<br><small>RPM 고정 · Java 21</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">홈 + AS-IS 플러그인<br><small>02 + 수동 복사</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">정지 기동·백업 검증<br><small>04 · 05</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-s3">EBS 스냅샷<br><small>루트 + 홈</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-act">P2 2.580.2 업그레이드<br><small>플러그인 ① → dnf → 플러그인 ②</small></span></div>
 <ul>
-<li>기존 스크립트(<code>migration-scripts/jenkins/server/</code>)를 씀. 같은 버전 복원·제자리 업그레이드에 맞지 않는 곳은 <strong>6.5 작업 필요</strong> (이 문서에서는 스크립트를 고치지 않음, 그동안은 표의 우회 방법)</li>
-<li>환경마다 env만 다름(<code>ENV_NAME=dev|stg|prod</code>). <code>JENKINS_VERSION</code>은 P1 <code>2.541.3</code>, 6.4 4번부터 <code>2.580.2</code></li>
-<li>규칙·로그는 <code>jenkins/README.md</code></li>
+<li>기존 스크립트 사용, 안 맞는 곳은 <strong>6.5</strong> 우회 (스크립트 수정 없음)</li>
+<li>환경마다 env만 다름 (<code>ENV_NAME=dev|stg|prod</code>). <code>JENKINS_VERSION</code>: P1 <code>2.541.3</code> → 6.4 4번부터 <code>2.580.2</code></li>
+<li>규칙·로그: <code>jenkins/README.md</code></li>
 </ul>
 <h3>6.1 설치 (P1, 골든 AMI)</h3>
-<div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody><tr><td>스크립트</td><td><code>01-install.sh</code> = 골든 AMI 빌드 단계. env <code>JENKINS_VERSION=2.541.3</code> → <code>dnf -y --disableexcludes=jenkins install jenkins-2.541.3</code></td><td><span class="ok">확인</span> 코드 · 패키지 있음(3.4) / 설치 <span class="chk">미확인</span></td></tr>
-<tr><td>버전 고정</td><td>설치 뒤 <code>jenkins.repo</code>에 <code>excludepkgs=jenkins</code> → <code>dnf update</code>로 안 바뀜. 버전 변경은 <code>--disableexcludes=jenkins</code>로만</td><td><span class="ok">확인</span> 01 코드</td></tr>
-<tr><td>Java</td><td><code>java-21-openjdk</code>. 01은 21이 아니면 중단 → 2.541.3도 Java 21로 실행</td><td><span class="ok">확인</span> 2.541.x Java 21 지원(3.4)</td></tr>
-<tr><td>AMI</td><td>OS·Java·Jenkins 패키지·서비스 설정만. 홈·<code>secrets/</code>·키 제외. P1용 이름 예 <code>jenkins-ctl-rocky-2.541.3-YYYYMMDD</code>. P2 뒤 새로 띄울 서버(다른 AZ 복구)용 2.580.2 AMI는 P2 확인 후 따로</td><td>-</td></tr></tbody></table></div>
-<details><summary>상세 (원문 6.1)</summary><ul>
-        <li><span class="ok">확인</span> <code>01-install.sh</code>: 고정 uid/gid <code>jenkins</code> → <code>java-21-openjdk</code> → <code>rpm-stable</code> 저장소·키 → <code>jenkins-$JENKINS_VERSION</code> 고정(<code>excludepkgs=jenkins</code>) → 서비스 disabled → systemd override(<code>JENKINS_HOME</code>, <code>JENKINS_JAVA_CMD</code>·<code>JAVA_HOME</code>=jre-21, <code>RequiresMountsFor</code>) → fstab(레이블). 골든 AMI 빌드 단계로도 씀</li>
-        <li><span class="ok">확인</span> 01은 다른 버전이 이미 있으면 바꾸지 않고 중단함("다른 버전 설치됨"). 그래서 업그레이드(6.4)는 01이 아니라 <code>dnf</code>로 하고, 끝나면 env를 2.580.2로 바꿔 01 재실행이 중단되지 않게 함</li>
-        <li><span class="ok">확인</span> 2.555 가이드: Linux 패키지 사용자는 Java 21을 직접 설치하고 systemd에 <code>JAVA_HOME</code>·<code>JENKINS_JAVA_CMD</code>를 지정해야 함 → 01이 P1부터 해 둠</li>
-      </ul></details>
+<div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>스크립트</td><td><code>01-install.sh</code> (AMI 빌드 단계), <code>JENKINS_VERSION=2.541.3</code></td><td><span class="ok">확인</span> 코드·패키지 / <span class="chk">미확인</span> 설치</td></tr>
+<tr><td>버전 고정</td><td><code>excludepkgs=jenkins</code>, 변경은 <code>--disableexcludes=jenkins</code>로만</td><td><span class="ok">확인</span> 01 코드</td></tr>
+<tr><td>Java</td><td><code>java-21-openjdk</code>, 21 아니면 중단</td><td><span class="ok">확인</span> 2.541.x 21 지원</td></tr>
+<tr><td>AMI</td><td>OS·Java·패키지·서비스만 (홈·<code>secrets/</code> 제외)</td><td>-</td></tr>
+<tr><td>AMI 이름</td><td>예 <code>jenkins-ctl-rocky-2.541.3-YYYYMMDD</code>. 2.580.2 AMI는 P2 확인 후</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>01 동작</summary><ul>
+<li><span class="ok">확인</span> 고정 uid/gid → <code>java-21-openjdk</code> → <code>rpm-stable</code> 저장소 → 버전 고정 → 서비스 disabled → systemd override(<code>JENKINS_HOME</code>, <code>JENKINS_JAVA_CMD</code>·<code>JAVA_HOME</code>=jre-21, <code>RequiresMountsFor</code>) → fstab(레이블)</li>
+<li><span class="ok">확인</span> 다른 버전 있으면 중단 → 업그레이드는 <code>dnf</code>로, 이후 env를 2.580.2로</li>
+</ul></details>
 <h3>6.2 S3 → 스테이징 → 홈 (P1, 같은 버전 복원)</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>S3 → 스테이징 풀기</td><td><code>aws s3 cp "$B/home-$TS.tar.gz" - | tar -C "$STG" -xzf -</code></td><td>이관 담당 (root)</td><td>홈 EBS가 아닌 볼륨</td></tr>
-<tr><td>2</td><td><code>master.key</code> 받기·해시 대조</td><td><code>sha256sum "$STG/secrets/master.key"</code></td><td>이관 담당</td><td>5.2 기록과 같아야 함</td></tr>
-<tr><td>3</td><td>env</td><td><code>JENKINS_VERSION=2.541.3</code>, <code>SRC_SSH_TARGET="root@127.0.0.1"</code>, <code>SRC_JENKINS_HOME=…/staging/home</code></td><td>이관 담당</td><td><span class="chk">미확인</span> 루프백 SSH 미시험</td></tr>
-<tr><td>4</td><td>집계</td><td><code>./00-preflight.sh</code></td><td>이관 담당</td><td>2장 job 수·플러그인 목록과 대조</td></tr>
-<tr><td>5</td><td>설치</td><td><code>./01-install.sh</code></td><td>이관 담당</td><td>골든 AMI면 건너뜀</td></tr>
-<tr><td>6</td><td>스테이징 → 홈</td><td><code>./02-copy-home.sh</code></td><td><strong>[승인 1]</strong></td><td>plugins·nodes는 <code>ref/</code>로만 감(현재 동작)</td></tr>
-<tr><td>7</td><td>AS-IS 플러그인 → 홈</td><td><code>rsync -a --delete ref/plugins/ $JENKINS_HOME/plugins/</code> → <code>chown</code> → 03 완료 표시 수동</td><td>이관 담당</td><td><strong>작업 필요</strong> 6.5 #3·#4. 03은 실행하지 않음(최신판을 받기 때문)</td></tr>
-<tr><td>8</td><td>격리·첫 기동</td><td><code>TARGET_API_TOKEN=... ./04-first-start.sh</code></td><td><strong>[승인 2]</strong></td><td>같은 버전이라 플러그인 로드 실패 0이어야 함</td></tr>
-<tr><td>9</td><td>백업 검증</td><td><code>./05-verify.sh</code> (item 수·빌드 번호·자격증명 해시)</td><td>이관 담당</td><td><code>SRC_URL</code>이 있으면 해시를 온프레미스와 비교</td></tr>
-<tr><td>10</td><td>정지 → 업그레이드 직전 스냅샷</td><td><code>systemctl stop jenkins</code> → <code>aws ec2 create-snapshots</code> (루트 + 홈) → <code>wait snapshot-completed</code></td><td>이관 담당</td><td>태그 <code>jenkins-&lt;env&gt;-pre-upgrade-2.541.3</code>. 13장 롤백 기준점</td></tr>
-<tr><td>11</td><td>대기</td><td>서비스 정지 유지(8장 5층) → P2에 6.4</td><td>-</td><td>6대 모두 같음</td></tr></tbody></table></div>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># AWS Rocky EC2에서 root로
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고·승인</th></tr></thead><tbody>
+<tr><td>1</td><td>S3 → 스테이징 풀기</td><td>홈 EBS 아닌 볼륨</td></tr>
+<tr><td>2</td><td><code>master.key</code> 받기·해시 대조</td><td>5.2 기록과 같아야 함</td></tr>
+<tr><td>3</td><td>env: 2.541.3, 루프백 SSH 소스</td><td><span class="chk">미확인</span> 루프백 SSH 미시험</td></tr>
+<tr><td>4</td><td><code>00-preflight.sh</code></td><td>2장 job 수·플러그인과 대조</td></tr>
+<tr><td>5</td><td><code>01-install.sh</code></td><td>골든 AMI면 건너뜀</td></tr>
+<tr><td>6</td><td><code>02-copy-home.sh</code> 스테이징 → 홈</td><td><strong>[승인 1]</strong> plugins·nodes는 <code>ref/</code>로만</td></tr>
+<tr><td>7</td><td>AS-IS 플러그인 → 홈 (수동 rsync)</td><td><strong>작업 필요</strong> 6.5 #3·#4. 03 실행 안 함</td></tr>
+<tr><td>8</td><td><code>04-first-start.sh</code> 격리·첫 기동</td><td><strong>[승인 2]</strong> 로드 실패 0이어야 함</td></tr>
+<tr><td>9</td><td><code>05-verify.sh</code> 백업 검증</td><td><code>SRC_URL</code> 있으면 해시를 온프레와 비교</td></tr>
+<tr><td>10</td><td>정지 → 스냅샷 (루트+홈)</td><td>태그 <code>jenkins-&lt;env&gt;-pre-upgrade-2.541.3</code>, 롤백 기준</td></tr>
+<tr><td>11</td><td>정지 대기 (8장 5층) → P2에 6.4</td><td>6대 동일</td></tr>
+</tbody></table></div>
+<details><summary>명령</summary><pre><code># AWS Rocky EC2에서 root로
 ENV=dev; TS=&lt;백업 시각&gt;; B=s3://&lt;backup-bucket&gt;/jenkins/rocky-$ENV
 STG=/data/jenkins-migration/staging/home         # 홈 EBS가 아닌 볼륨
 install -d -m 700 "$STG"
@@ -546,35 +527,36 @@ systemctl stop jenkins
 timeout 120 aws ec2 create-snapshots --instance-specification InstanceId=&lt;i-xxxx&gt; \
   --description "jenkins-$ENV pre-upgrade 2.541.3" --copy-tags-from-source volume
 timeout 3600 aws ec2 wait snapshot-completed --snapshot-ids &lt;위 결과의 SnapshotId들&gt;</code></pre><ul>
-        <li><span class="chk">미확인</span> 루프백 SSH로 스테이징을 소스로 쓰는 방식은 시험하지 않음 (로컬 시험은 원격 SSH 소스). <code>00-preflight.sh</code>의 실행 계정·용량 집계가 스테이징 기준으로 나오는지 dev 리허설에서 확인함</li>
-        <li><span class="ok">확인</span> <code>ref/plugins</code>에는 <code>*.jpi</code>·<code>*.hpi</code>·<code>*.disabled</code>·<code>*.pinned</code>만 들어 있음(lib.sh <code>sync_home</code>) → 풀린 폴더는 첫 기동 때 Jenkins가 만듦</li>
-        <li><code>04</code>의 <code>ISOLATION_PROBE_URLS</code>에 온프레미스 GitLab·Nexus·서비스 서버 주소를 넣어, 첫 기동 때 실제로 막혀 있는지 확인함. P1은 443도 닫은 채로 함(플러그인을 받지 않음)</li>
-        <li><span class="ok">확인</span> 다중 볼륨 스냅샷은 실패하면 묶음 전체가 error가 됨 → <code>wait snapshot-completed</code>로 끝까지 확인 (AWS 문서)</li>
-        <li>05까지 끝나면 6대 모두 8장 대기 상태로 둠. P1에는 활성 없음</li>
-      </ul></details>
+<li><span class="chk">미확인</span> 루프백 SSH 소스 미시험 → preflight 집계가 스테이징 기준인지 리허설 확인</li>
+<li><span class="ok">확인</span> <code>ref/plugins</code>엔 <code>*.jpi</code>·<code>*.hpi</code>·<code>*.disabled</code>·<code>*.pinned</code>만 (lib.sh <code>sync_home</code>)</li>
+<li>04 <code>ISOLATION_PROBE_URLS</code>에 온프레 GitLab·Nexus·서버 주소. P1은 443도 닫음</li>
+<li><span class="ok">확인</span> 다중 볼륨 스냅샷은 실패 시 묶음 전체 error → <code>wait snapshot-completed</code>로 확인</li>
+</ul></details>
 <h3>6.3 플러그인</h3>
-<div class="tbl"><table><thead><tr><th>시점</th><th>내용</th><th>상태</th></tr></thead><tbody><tr><td>P1 복원</td><td>AS-IS 버전 그대로(<code>.disabled</code>·<code>.pinned</code> 포함). 업데이트 센터 접속 없음</td><td><span class="chk">미확인</span> 스크립트 경로 없음 → 6.2 7번 우회</td></tr>
-<tr><td>P2 갱신 ① (코어 업그레이드 전)</td><td><code>FORCE=1 ./03-plugins.sh</code>, env <code>JENKINS_VERSION=2.541.3</code> → 2.541.3 WAR 기준 최신판</td><td><span class="ok">확인</span> 2.555 가이드 "before and after" / 03 현재 동작으로 가능</td></tr>
-<tr><td>P2 갱신 ② (코어 업그레이드 후)</td><td><code>FORCE=1 ./03-plugins.sh</code>, env <code>2.580.2</code> → 2.580.2 기준 최신판(분리 플러그인 9개 포함) → <code>plugins-lock-&lt;env&gt;.txt</code></td><td><span class="ok">확인</span> 03 코드</td></tr>
-<tr><td>stg·prd</td><td>dev lock을 <code>PLUGINS_LOCK_FILE</code>로 지정해 같은 버전. ①·②가 같은 lock 이름을 써서 ②가 ①을 덮음 → 6.5 #4</td><td><span class="chk">미확인</span> lock 재사용 미시험</td></tr>
-<tr><td>네트워크</td><td>03 동안만 443 아웃바운드 개방</td><td>-</td></tr></tbody></table></div>
-<details><summary>상세 (원문 6.3)</summary><ul>
-        <li><span class="ok">확인</span> <code>03-plugins.sh</code>: 참고용 플러그인에서 목록 생성(<code>.disabled</code> 제외) → 업데이트 센터(<code>?version=$JENKINS_VERSION</code>)에 없는 이름이면 중단(<code>PLUGINS_EXCLUDE_FILE</code>에 사유와 함께 적어야 진행) → PIMT로 <code>--war</code>(설치된 WAR) 기준 최신판 → 홈 <code>plugins/</code> 교체(이전 것은 <code>backup/</code>) → lock 파일</li>
-        <li>①에서 2.541.3 WAR를 쓰므로 그 코어에서 돌 수 있는 최신판이 옴. ②는 <code>dnf</code> 업그레이드 뒤라 2.580.2 WAR 기준</li>
-        <li>03은 "AS-IS 버전 그대로" 모드가 없음 → P1에는 쓰지 않음(6.5)</li>
-      </ul></details>
+<div class="tbl"><table><thead><tr><th>시점</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>P1 복원</td><td>AS-IS 그대로 (<code>.disabled</code>·<code>.pinned</code> 포함), UC 접속 없음</td><td><span class="chk">미확인</span> 경로 없음 → 6.2 7번</td></tr>
+<tr><td>P2 갱신 ①</td><td><code>FORCE=1 ./03-plugins.sh</code>, 2.541.3 WAR 기준</td><td><span class="ok">확인</span> 2.555 "before and after"</td></tr>
+<tr><td>P2 갱신 ②</td><td>같은 명령, 2.580.2 기준 (분리 9개 포함) → lock</td><td><span class="ok">확인</span> 03 코드</td></tr>
+<tr><td>stg·prd</td><td>dev lock(<code>PLUGINS_LOCK_FILE</code>)으로 같은 버전. ②가 ① lock 덮음 → 6.5 #4</td><td><span class="chk">미확인</span> lock 재사용</td></tr>
+<tr><td>네트워크</td><td>03 동안만 443 개방</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>03 동작</summary><ul>
+<li><span class="ok">확인</span> 목록 생성(<code>.disabled</code> 제외) → UC(<code>?version=$JENKINS_VERSION</code>)에 없으면 중단(<code>PLUGINS_EXCLUDE_FILE</code>에 사유) → PIMT <code>--war</code> 기준 최신 → <code>plugins/</code> 교체(이전 것 <code>backup/</code>) → lock</li>
+</ul></details>
 <h3>6.4 2.580.2 업그레이드 (P2) <span class="tag-new">일괄 전환</span></h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>기준점 확인</td><td>P1 10번 스냅샷 completed, 서비스 정지</td><td>이관 담당</td><td>실패하면 13장으로 되돌림</td></tr>
-<tr><td>2</td><td>443 열기 → 플러그인 갱신 ①</td><td><code>FORCE=1 ./03-plugins.sh</code> (<code>JENKINS_VERSION=2.541.3</code>)</td><td>이관 담당</td><td>2.555 가이드</td></tr>
-<tr><td>3</td><td>갱신 ① 확인 기동</td><td><code>FORCE=1 TARGET_API_TOKEN=... ./04-first-start.sh</code> → 로드 실패 0 → <code>systemctl stop jenkins</code></td><td><strong>[승인 2]</strong></td><td>플러그인 문제를 코어 업그레이드와 나눠 봄</td></tr>
-<tr><td>4</td><td>코어 업그레이드</td><td><code>dnf -y --disableexcludes=jenkins upgrade jenkins-2.580.2</code> → <code>rpm -q jenkins</code></td><td>이관 담당</td><td><span class="chk">미확인</span> dnf 일반 문법(3.4)</td></tr>
-<tr><td>5</td><td>설치 상태 확인</td><td><code>systemctl is-enabled jenkins</code> = disabled, override 그대로, <code>excludepkgs=jenkins</code> 남음</td><td>이관 담당</td><td><span class="chk">미확인</span> RPM 업그레이드 뒤 상태</td></tr>
-<tr><td>6</td><td>env 갱신</td><td><code>JENKINS_VERSION=2.580.2</code></td><td>이관 담당</td><td>01 재실행 때 "다른 버전" 중단 방지</td></tr>
-<tr><td>7</td><td>플러그인 갱신 ②</td><td><code>FORCE=1 ./03-plugins.sh</code> → lock 보관</td><td>이관 담당</td><td>분리 플러그인 9개도 여기서</td></tr>
-<tr><td>8</td><td>443 닫기 → 기동</td><td><code>FORCE=1 TARGET_API_TOKEN=... ./04-first-start.sh</code></td><td><strong>[승인 2]</strong></td><td>quietDown 격리 유지(8장)</td></tr>
-<tr><td>9</td><td>검증</td><td><code>./05-verify.sh</code> + 11장(2.580.2·Java 21 확인)</td><td>이관 담당</td><td>-</td></tr>
-<tr><td>10</td><td>분기</td><td>dev·stg → 10장(활성 직전 10.2), prd → 정지·대기</td><td>-</td><td>P3까지 prd 대기</td></tr></tbody></table></div>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># AWS Rocky EC2에서 root로. env: JENKINS_VERSION=2.541.3 상태에서 시작
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고·승인</th></tr></thead><tbody>
+<tr><td>1</td><td>기준점: P1 10번 스냅샷 completed, 정지</td><td>실패 시 13장</td></tr>
+<tr><td>2</td><td>443 열기 → 갱신 ① (03, 2.541.3)</td><td>2.555 가이드</td></tr>
+<tr><td>3</td><td>확인 기동 (04) → 로드 실패 0 → 정지</td><td><strong>[승인 2]</strong> 플러그인·코어 문제 분리</td></tr>
+<tr><td>4</td><td><code>dnf -y --disableexcludes=jenkins upgrade jenkins-2.580.2</code></td><td><span class="chk">미확인</span> dnf 일반 문법 (3.4)</td></tr>
+<tr><td>5</td><td>disabled·override·<code>excludepkgs</code> 유지 확인</td><td><span class="chk">미확인</span> RPM 업그레이드 뒤 상태</td></tr>
+<tr><td>6</td><td>env <code>JENKINS_VERSION=2.580.2</code></td><td>01 재실행 중단 방지</td></tr>
+<tr><td>7</td><td>갱신 ② (03) → lock 보관</td><td>분리 플러그인 9개</td></tr>
+<tr><td>8</td><td>443 닫기 → 기동 (04)</td><td><strong>[승인 2]</strong> quietDown 유지 (8장)</td></tr>
+<tr><td>9</td><td><code>05-verify.sh</code> + 11장</td><td>2.580.2·Java 21</td></tr>
+<tr><td>10</td><td>dev·stg → 10장 / prd → 정지 대기</td><td>P3까지</td></tr>
+</tbody></table></div>
+<details><summary>명령</summary><pre><code># AWS Rocky EC2에서 root로. env: JENKINS_VERSION=2.541.3 상태에서 시작
 sudo FORCE=1 ./03-plugins.sh                       # ① 2.541.3 기준 최신 (443 열림)
 sudo FORCE=1 TARGET_API_TOKEN=... ./04-first-start.sh   # [승인 2] 로그 검토 통과 확인
 systemctl stop jenkins
@@ -591,44 +573,56 @@ sudo FORCE=1 ./03-plugins.sh                       # ② 2.580.2 기준 최신
 # 443 아웃바운드 닫기
 sudo FORCE=1 TARGET_API_TOKEN=... ./04-first-start.sh
 sudo TARGET_API_TOKEN=... VERIFY_LOGIN_PASSWORD=... ./05-verify.sh</code></pre><ul>
-        <li><span class="chk">미확인</span> 공식 Linux 설치 문서에는 업그레이드 절차가 없음. 버전을 지정한 <code>dnf upgrade</code>는 dnf 일반 동작이고, RPM 스크립트가 업그레이드 때 서비스를 다시 켜거나 시작하는지는 리허설에서 봄 → 업그레이드 전에 반드시 정지</li>
-        <li>04는 완료 표시가 있으면 건너뛰므로 P2에서는 <code>FORCE=1</code>로 다시 돌림. 04가 기동 전 백업(<code>backup_home</code>)을 다시 만듦</li>
-        <li>05의 비교 기준은 P1 preflight 결과(<code>expected.env</code>) 그대로 씀. 시험 빌드(<code>VERIFY_BUILD_JOBS</code>)를 하면 빌드 번호가 늘어나는 것은 정상(05 규칙)</li>
-        <li>3번(갱신 ① 확인 기동)은 시간을 줄이려면 빼도 되지만, 빼면 로드 실패가 났을 때 원인이 플러그인인지 코어인지 가르기 어려움</li>
-      </ul></details>
-<h3>6.5 스크립트 작업 필요 (Rocky, 2.541.3 설치·업그레이드) <span class="tag-new">일괄 전환</span></h3>
-<ul><li>스크립트는 수정하지 않음. 아래는 코드를 읽고 정리한 변경 요청과 그동안의 우회 방법</li></ul>
-<div class="tbl"><table><thead><tr><th>#</th><th>파일</th><th>지금 동작 (코드 확인)</th><th>필요한 변경</th><th>그동안 우회</th></tr></thead><tbody><tr><td>1</td><td><code>env.sample</code>, <code>lib.sh</code></td><td><code>JENKINS_VERSION</code> 기본값 <code>2.580.2</code>, README 제목 "2.346.x/Tomcat → 2.580.2"</td><td>P1 <code>2.541.3</code> / P2 <code>2.580.2</code>로 쓰는 법을 주석·README에. 기본값을 비워 필수 입력으로</td><td>env에 명시 (코드 변경 없이 가능)</td></tr>
-<tr><td>2</td><td><code>01-install.sh</code></td><td>다른 버전이 설치돼 있으면 <code>die</code>("업·다운그레이드는 사람 판단")</td><td>업그레이드 단계 추가(예: <code>07-upgrade.sh</code>): 정지 확인 → 스냅샷 → <code>dnf --disableexcludes=jenkins upgrade jenkins-$JENKINS_VERSION</code> → disabled·override·<code>excludepkgs</code> 확인 → <code>stages.log</code>. 되돌리기 어려운 지점이므로 <code>confirm</code> 필요 여부 결정(현재 승인 3개 규칙)</td><td>6.4 4~6번 수동</td></tr>
-<tr><td>3</td><td><code>02-copy-home.sh</code> / <code>lib.sh sync_home</code></td><td><code>/plugins/</code>를 홈에서 제외하고 <code>ref/plugins</code>에만 복사</td><td>"AS-IS 그대로" 옵션(예: <code>PLUGINS_MODE=asis</code>): <code>ref/plugins</code> → 홈 <code>plugins/</code> (<code>.disabled</code>·<code>.pinned</code> 포함), 증분 반영(06)에도 같은 옵션</td><td>6.2 7번 수동 rsync</td></tr>
-<tr><td>4</td><td><code>03-plugins.sh</code></td><td>항상 업데이트 센터 최신판. lock 이름 <code>plugins-lock-&lt;env&gt;.txt</code>(버전 없음). 같은 목록이면 건너뜀</td><td>① P1은 03을 건너뛰는 모드 또는 1번 옵션과 연동 ② lock 이름에 코어 버전 포함(<code>-2.541.3</code>, <code>-2.580.2</code>) ③ 체크섬 키에 <code>JENKINS_VERSION</code> 포함(지금은 목록이 같으면 코어가 바뀌어도 건너뜀)</td><td>P1: <code>03-plugins.done</code> 수동 기록 / P2: <code>FORCE=1</code>, lock 파일 복사 보관</td></tr>
-<tr><td>5</td><td><code>04-first-start.sh</code></td><td><code>03-plugins.done</code> 필요, 완료 표시가 있으면 건너뜀. 주석 "최신 코어가 한 번 저장한 홈은 되돌릴 수 없음"</td><td>P2용 "업그레이드 후 기동" 모드(완료 표시를 단계별로: <code>04-first-start-2.541.3.done</code> 등). 주석을 같은 버전 복원에 맞게</td><td><code>FORCE=1</code></td></tr>
-<tr><td>6</td><td><code>env.sample SNAPSHOT_CMD</code></td><td>예시가 볼륨 하나(<code>create-snapshot --volume-id</code>)</td><td>루트 + 홈을 같이 찍는 예시(<code>create-snapshots --instance-specification</code>) + 완료 대기</td><td>6.2 10번 수동</td></tr>
-<tr><td>7</td><td><code>06-cutover.sh</code></td><td><code>05-verify.done</code> 필요, 최종 rsync에서 <code>/plugins/</code> 제외, 끝에 URL 변경·05 검증</td><td>10.2 권장안(되돌림 → 2.541.3 증분 → 업그레이드 재실행)용 순서 지원: 증분 후 업그레이드 단계 호출, 3번 옵션으로 플러그인 증분</td><td><code>CUTOVER_RELEASE_QUIETDOWN=0</code>으로 06 → 6.4 → 10.3 수동</td></tr>
-<tr><td>8</td><td><code>05-verify.sh</code>, <code>groovy/cred-hashes.groovy</code></td><td>대상 버전을 <code>rpm -q</code>로 기록, 소스 preflight와 비교. 주석 "2.346.x ↔ 2.580.x"</td><td>변경 없음으로 동작. 주석만 2.541.3 기준으로</td><td>-</td></tr></tbody></table></div>
+<li><span class="chk">미확인</span> RPM 스크립트가 서비스를 다시 켜는지 미확인 → 업그레이드 전 반드시 정지</li>
+<li>04는 완료 표시가 있으면 건너뜀 → <code>FORCE=1</code> (기동 전 백업도 다시 만듦)</li>
+<li>05 기준은 P1 <code>expected.env</code>. 시험 빌드로 빌드 번호가 느는 것은 정상</li>
+</ul></details>
+<h3>6.5 스크립트 작업 필요 (Rocky) <span class="tag-new">일괄 전환</span></h3>
+<ul>
+<li>스크립트는 수정하지 않음. 코드를 읽고 정리한 변경 요청과 우회</li>
+</ul>
+<div class="tbl"><table><thead><tr><th>#</th><th>파일</th><th>변경 요청</th><th>그동안 우회</th></tr></thead><tbody>
+<tr><td>1</td><td><code>env.sample</code>, <code>lib.sh</code></td><td>기본값 2.580.2 → 비워 필수 입력, P1/P2 사용법 주석</td><td>env에 명시</td></tr>
+<tr><td>2</td><td><code>01-install.sh</code></td><td>다른 버전이면 die → 업그레이드 단계 추가</td><td>6.4 4~6번 수동</td></tr>
+<tr><td>3</td><td><code>02</code> / <code>sync_home</code></td><td>plugins는 <code>ref/</code>로만 → AS-IS 옵션</td><td>6.2 7번 수동 rsync</td></tr>
+<tr><td>4</td><td><code>03-plugins.sh</code></td><td>P1 건너뛰기, lock·체크섬에 코어 버전</td><td>P1 done 수동 / P2 <code>FORCE=1</code>·lock 복사</td></tr>
+<tr><td>5</td><td><code>04-first-start.sh</code></td><td>완료 표시를 단계별로, 주석 수정</td><td><code>FORCE=1</code></td></tr>
+<tr><td>6</td><td><code>SNAPSHOT_CMD</code></td><td>볼륨 1개 예시 → <code>create-snapshots</code> + 대기</td><td>6.2 10번 수동</td></tr>
+<tr><td>7</td><td><code>06-cutover.sh</code></td><td>10.2 B 순서 지원</td><td><code>CUTOVER_RELEASE_QUIETDOWN=0</code> → 6.4 → 10.3</td></tr>
+<tr><td>8</td><td><code>05-verify.sh</code>, <code>cred-hashes.groovy</code></td><td>동작 변경 없음, 주석만 2.541.3</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>변경 요청 상세</summary><ul>
+<li>#1 현재 README 제목 "2.346.x/Tomcat → 2.580.2"</li>
+<li>#2 예: <code>07-upgrade.sh</code>: 정지 확인 → 스냅샷 → <code>dnf --disableexcludes=jenkins upgrade jenkins-$JENKINS_VERSION</code> → disabled·override·<code>excludepkgs</code> 확인 → <code>stages.log</code>. <code>confirm</code> 필요 여부 결정 (현재 승인 3개 규칙)</li>
+<li>#3 예: <code>PLUGINS_MODE=asis</code>: <code>ref/plugins</code> → 홈 (<code>.disabled</code>·<code>.pinned</code> 포함), 06에도 같은 옵션</li>
+<li>#4 ① P1은 03 건너뛰기 또는 #3 연동 ② lock 이름 <code>-2.541.3</code>·<code>-2.580.2</code> ③ 체크섬에 <code>JENKINS_VERSION</code> (지금은 목록이 같으면 코어가 바뀌어도 건너뜀)</li>
+<li>#5 예: <code>04-first-start-2.541.3.done</code>. 현재 <code>03-plugins.done</code> 필요, 주석 "최신 코어가 한 번 저장한 홈은 되돌릴 수 없음"</li>
+<li>#7 현재 <code>05-verify.done</code> 필요, rsync에서 <code>/plugins/</code> 제외, 끝에 URL 변경·05. 요청: 증분 후 업그레이드 단계 호출, #3 옵션으로 플러그인 증분</li>
+<li>#8 대상 버전을 <code>rpm -q</code>로 기록, 주석 "2.346.x ↔ 2.580.x"</li>
+</ul></details>
 </section>
 
     <section id="s7">
 <h2>7. Windows Server 2022 3대 설치·복원·업그레이드 <span class="tag-new">일괄 전환</span></h2>
 <ul>
-<li>Windows용 이관 스크립트 없음 → Rocky 02~05 동작을 PowerShell로 옮긴 수동 절차</li>
-<li>전부 <span class="chk">미확인</span>(로컬 시험 없음) → dev 리허설 후 stg·prd에 적용</li>
-<li>P1: MSI 2.541.3 + AS-IS 플러그인 그대로 → 정지 기동·백업 검증 → 스냅샷(C: + 데이터 볼륨). P2: MSI 2.580.2 덮어 설치(7.5)</li>
+<li>Windows 스크립트 없음 → Rocky 02~05를 PowerShell로 옮긴 수동 절차</li>
+<li>전부 <span class="chk">미확인</span> (로컬 시험 없음) → dev 리허설 후 stg·prd</li>
 </ul>
 <div class="flow"><span class="chip chip-on">Java 21 + MSI 2.541.3</span><span class="arr" aria-hidden="true">→</span><span class="chip">서비스 수동·정지</span><span class="arr" aria-hidden="true">→</span><span class="chip">계정·홈·힙 (jenkins.xml)</span><span class="arr" aria-hidden="true">→</span><span class="chip">S3 → 스테이징 → 홈<br><small>plugins 포함</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">격리·권한</span><span class="arr" aria-hidden="true">→</span><span class="chip">정지 기동·백업 검증</span><span class="arr" aria-hidden="true">→</span><span class="chip chip-s3">EBS 스냅샷</span><span class="arr" aria-hidden="true">→</span><span class="chip chip-act">P2 MSI 2.580.2<br><small>7.5</small></span></div>
 <h3>7.1 Java 21과 Jenkins MSI 2.541.3 설치 (P1)</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>Java 21 설치</td><td>배포판(Temurin, Microsoft Build of OpenJDK 등) 사내 표준</td><td>이관 담당</td><td><span class="chk">미확인</span> 배포판 결정</td></tr>
-<tr><td>2</td><td>MSI·체크섬 받기</td><td><code>https://get.jenkins.io/windows-stable/2.541.3/jenkins.msi</code> + <code>.sha256</code></td><td>이관 담당</td><td><span class="ok">확인</span> <a href="https://get.jenkins.io/windows-stable/2.541.3/">파일 있음</a> (2026-03-17)</td></tr>
-<tr><td>3</td><td>해시·서명 확인</td><td><code>Get-FileHash</code>, <code>Get-AuthenticodeSignature</code></td><td>이관 담당</td><td>2.541.3은 2.555.2 이전이라 서명 게시자가 2.580.2와 다름</td></tr>
-<tr><td>4</td><td>무인 설치</td><td><code>msiexec.exe /i jenkins.msi /qn … INSTALLDIR PORT JAVA_HOME</code></td><td>이관 담당</td><td><span class="ok">확인</span> 계정 미지정 시 LocalSystem</td></tr>
-<tr><td>5</td><td>서비스 정지·수동</td><td><code>Stop-Service &lt;이름&gt;; Set-Service &lt;이름&gt; -StartupType Manual</code></td><td>이관 담당</td><td>Rocky disable과 같은 목적</td></tr>
-<tr><td>6</td><td>골든 AMI</td><td>EC2 Image Builder: Java 21 + MSI 2.541.3(서비스 수동)</td><td>이관 담당</td><td><span class="chk">미확인</span> 레시피 미작성</td></tr></tbody></table></div>
-<details><summary>상세 (근거·명령)</summary><ul>
-        <li><span class="ok">확인</span> 공식 Windows 설치 문서: 설치 프로그램은 MSI이고 Jenkins를 Windows 서비스로 설치함. 전제는 <strong>Java 21 이상</strong>(64비트 JVM, 최신 문서 기준). 기본 설치 폴더 <code>C:\Program Files\Jenkins</code>, 기본 포트 8080. 2.541.3도 Java 21 지원 범위(3.4)</li>
-        <li><span class="ok">확인</span> Windows 지원 정책: Microsoft가 지원하는 64비트 Windows Server는 Level 2(지원), 최신 GA 업데이트를 적용한 64비트 Windows Server는 Level 1. Windows Server 2022는 연장 지원이 2031-10-15까지 (Microsoft 수명 주기)</li>
-        <li>Java 21 배포판(Temurin, Microsoft Build of OpenJDK 등)은 사내 표준으로 정함 <span class="chk">미확인</span>. 에이전트·빌드 JDK와 경로를 나눔</li>
-        <li><span class="ok">확인</span> MSI는 <code>https://get.jenkins.io/windows-stable/2.541.3/jenkins.msi</code>(98M), 체크섬은 같은 경로의 <code>jenkins.msi.sha256</code>. P2에는 <code>…/2.580.2/</code>. 2.555.2부터 서명 게시자가 "LF Open Source, LLC"로 바뀜 → P1·P2 MSI의 서명자가 다른 것이 정상</li>
-      </ul><pre><code># 관리자 PowerShell
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고</th></tr></thead><tbody>
+<tr><td>1</td><td>Java 21 설치 (Temurin·Microsoft OpenJDK 등 사내 표준)</td><td><span class="chk">미확인</span> 배포판 결정</td></tr>
+<tr><td>2</td><td>MSI + .sha256 받기 (windows-stable/2.541.3)</td><td><span class="ok">확인</span> <a href="https://get.jenkins.io/windows-stable/2.541.3/">파일 있음</a> (2026-03-17)</td></tr>
+<tr><td>3</td><td>해시·서명 확인 (<code>Get-AuthenticodeSignature</code>)</td><td>2.555.2 이전이라 서명자가 2.580.2와 다름</td></tr>
+<tr><td>4</td><td>무인 설치 (<code>msiexec /qn</code>)</td><td><span class="ok">확인</span> 계정 미지정 시 LocalSystem</td></tr>
+<tr><td>5</td><td>서비스 정지·수동</td><td>Rocky disable과 같은 목적</td></tr>
+<tr><td>6</td><td>골든 AMI (EC2 Image Builder)</td><td><span class="chk">미확인</span> 레시피 미작성</td></tr>
+</tbody></table></div>
+<details><summary>근거·명령</summary><ul>
+<li><span class="ok">확인</span> MSI → Windows 서비스, Java 21 이상(64비트), 기본 <code>C:\Program Files\Jenkins</code>·포트 8080</li>
+<li><span class="ok">확인</span> Windows 지원 정책 Level 1·2, Win2022 연장 지원 2031-10-15</li>
+<li><span class="ok">확인</span> 2.555.2부터 서명 "LF Open Source, LLC" → P1·P2 서명자 다른 것이 정상</li>
+</ul><pre><code># 관리자 PowerShell
 $v = '2.541.3'                                         # P1. P2(7.5)는 2.580.2
 Invoke-WebRequest "https://get.jenkins.io/windows-stable/$v/jenkins.msi" -OutFile jenkins.msi
 Invoke-WebRequest "https://get.jenkins.io/windows-stable/$v/jenkins.msi.sha256" -OutFile jenkins.msi.sha256
@@ -637,24 +631,24 @@ Get-AuthenticodeSignature .\jenkins.msi | Format-List Status, SignerCertificate
 
 # 무인 설치. 서비스 계정 비밀번호를 명령줄에 쓰지 않으려면 LocalSystem으로 설치 후 7.2에서 계정을 바꿈
 msiexec.exe /i jenkins.msi /qn /norestart /L*v C:\mig\logs\jenkins-msi.log INSTALLDIR="C:\Program Files\Jenkins" PORT=8080 JAVA_HOME="&lt;Java 21 경로&gt;"</code></pre><ul>
-        <li><span class="ok">확인</span> 무인 설치 속성은 <code>INSTALLDIR</code>, <code>PORT</code>, <code>JAVA_HOME</code>, <code>SERVICE_USERNAME</code>, <code>SERVICE_PASSWORD</code>. 무인 모드에서 <code>SERVICE_USERNAME</code>을 주지 않으면 LocalSystem으로 설치됨</li>
-        <li>설치 직후 서비스 시작 유형을 수동으로 바꾸고 멈춤 (Rocky의 <code>systemctl disable</code>과 같은 목적): <code>Get-Service *jenkins*</code>로 이름 확인 → <code>Stop-Service &lt;이름&gt;; Set-Service &lt;이름&gt; -StartupType Manual</code></li>
-        <li>골든 AMI: EC2 Image Builder 레시피에 Java 21 + MSI 2.541.3 설치(서비스 수동)까지 넣고, 서비스 계정·홈 경로는 인스턴스별로 7.2에서 정함 <span class="chk">미확인</span> Windows 레시피는 만들어 보지 않음</li>
-      </ul></details>
+<li><span class="ok">확인</span> 무인 속성: <code>INSTALLDIR</code>, <code>PORT</code>, <code>JAVA_HOME</code>, <code>SERVICE_USERNAME</code>, <code>SERVICE_PASSWORD</code></li>
+<li>서비스 이름은 <code>Get-Service *jenkins*</code> → <code>Stop-Service &lt;이름&gt;; Set-Service &lt;이름&gt; -StartupType Manual</code></li>
+<li>AMI에는 Java·MSI(서비스 수동)까지, 계정·홈은 7.2에서 인스턴스별로</li>
+</ul></details>
 <h3>7.2 서비스 계정·홈 경로·JVM 옵션</h3>
-<div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>근거·상태</th></tr></thead><tbody><tr><td>서비스 계정</td><td>전용 로컬·도메인 계정 + "Log on as a service" + 홈 읽기·쓰기</td><td><span class="ok">확인</span> LocalSystem은 시험·단일 노드용</td></tr>
-<tr><td>AS-IS 계정 재사용</td><td>같은 계정 vs 환경별 새 계정 결정</td><td>같은 계정이면 비밀번호 교체가 양쪽 영향(14장)</td></tr>
-<tr><td>홈 경로</td><td><code>jenkins.xml</code> <code>&lt;env name="JENKINS_HOME" value="D:\jenkins-home"/&gt;</code>. <strong>MSI 기본 경로(<code>[JENKINS_ROOT].jenkins</code>)와 다르게</strong> 둠</td><td><span class="ok">확인</span> MSI 기본 <code>%LocalAppData%\Jenkins\.jenkins</code>. 다르게 두는 이유는 7.5</td></tr>
-<tr><td>힙</td><td><code>-Xmx256m</code> → AS-IS 값</td><td><span class="ok">확인</span> MSI 업그레이드가 <code>-Xmx256m</code>으로 다시 씀 → 7.5에서 복구</td></tr>
-<tr><td>절대 경로 job</td><td>TO-BE 홈을 AS-IS와 같은 경로로 맞추면 수정 적음</td><td>2장 결과</td></tr>
-<tr><td>방화벽</td><td><code>New-NetFirewallRule … -LocalPort 8080</code></td><td>-</td></tr></tbody></table></div>
-<details><summary>상세 (근거·명령)</summary><ul>
-        <li><span class="ok">확인</span> 서비스 계정: 공식 문서는 운영에 <strong>전용 로컬 또는 도메인 계정</strong>을 권장하고, LocalSystem은 "빠른 로컬 시험이나 네트워크가 필요 없는 단일 노드에만" 쓰라고 함. 계정에는 "Log on as a service" 권한, <code>JENKINS_HOME</code> 읽기·쓰기 권한, 필요한 네트워크·도메인 권한을 줌. 계정은 나중에 <code>services.msc</code>나 <code>sc.exe</code>로 바꿀 수 있음</li>
-        <li>AS-IS가 도메인 계정이면 같은 계정을 쓰는지, 환경별 새 계정을 만드는지 정함. 같은 계정을 양쪽에서 쓰면 병행 기간에 비밀번호 교체가 양쪽에 영향을 줌(14장)</li>
-        <li><span class="ok">확인</span> MSI는 <code>jenkins.xml</code>의 JENKINS_HOME을 <code>[JENKINS_ROOT].jenkins</code>로 쓰고, <code>JENKINS_ROOT</code> 기본값은 서비스 계정의 <code>%LocalAppData%\Jenkins\</code>(LocalSystem이면 <code>%ProgramData%\Jenkins\</code>)임. 기본 인수는 <code>-Xrs -Xmx256m -Dhudson.lifecycle=hudson.lifecycle.WindowsServiceLifecycle -jar … --httpPort=… --webroot=…</code> (jenkinsci/packaging <code>jenkins.wxs</code>)</li>
-        <li>홈은 루트 볼륨(C:)이 아닌 데이터 EBS에 둠. <code>jenkins.xml</code>(설치 폴더)의 <code>&lt;env name="JENKINS_HOME" value="D:\jenkins-home"/&gt;</code>로 바꾸고, <code>&lt;arguments&gt;</code>의 <code>-Xmx256m</code>을 AS-IS 힙 값으로 올림. <span class="ok">확인</span> MSI 업그레이드는 이 두 값을 기본값으로 다시 씀(<code>jenkins.wxs</code>) → 수정본을 <code>E:\mig\jenkins.xml.mine</code>으로 따로 보관하고 7.5에서 복구함</li>
-        <li>job 설정에 AS-IS 홈의 절대 경로가 있으면(2장) TO-BE 홈을 같은 경로로 맞추는 쪽이 job 수정이 적음</li>
-      </ul><pre><code># 서비스 계정 지정 (비밀번호는 대화형으로 입력, 기록에 남기지 않음)
+<div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>근거·상태</th></tr></thead><tbody>
+<tr><td>서비스 계정</td><td>전용 로컬·도메인 계정 + Log on as a service + 홈 RW</td><td><span class="ok">확인</span> LocalSystem은 시험용</td></tr>
+<tr><td>AS-IS 계정 재사용</td><td>같은 계정 vs 환경별 새 계정</td><td>같으면 비번 교체가 양쪽 영향 (14장)</td></tr>
+<tr><td>홈 경로</td><td><code>JENKINS_HOME</code> = <code>D:\jenkins-home</code> (<strong>MSI 기본과 다르게</strong>)</td><td><span class="ok">확인</span> 이유는 7.5</td></tr>
+<tr><td>힙</td><td><code>-Xmx256m</code> → AS-IS 값</td><td><span class="ok">확인</span> MSI가 재작성 → 7.5 복구</td></tr>
+<tr><td>절대 경로 job</td><td>있으면 AS-IS와 같은 홈 경로</td><td>2장 결과</td></tr>
+<tr><td>방화벽</td><td>8080 인바운드 규칙</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>근거·명령</summary><ul>
+<li><span class="ok">확인</span> 계정은 나중에 <code>services.msc</code>·<code>sc.exe</code>로 변경 가능</li>
+<li><span class="ok">확인</span> MSI 기본: <code>JENKINS_ROOT</code> = 서비스 계정 <code>%LocalAppData%\Jenkins\</code> (LocalSystem은 <code>%ProgramData%\Jenkins\</code>), 인수 <code>-Xrs -Xmx256m -Dhudson.lifecycle=hudson.lifecycle.WindowsServiceLifecycle -jar … --httpPort=… --webroot=…</code></li>
+<li>수정본은 <code>E:\mig\jenkins.xml.mine</code>으로 보관 → 7.5 복구</li>
+</ul><pre><code># 서비스 계정 지정 (비밀번호는 대화형으로 입력, 기록에 남기지 않음)
 $svc = Get-Service *jenkins* | Select-Object -First 1
 $cred = Get-Credential '&lt;도메인&gt;\&lt;svc-jenkins-dev&gt;'
 $p = $cred.GetNetworkCredential().Password
@@ -665,12 +659,14 @@ Remove-Variable p, cred
 # 방화벽
 New-NetFirewallRule -DisplayName 'Jenkins 8080' -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow</code></pre></details>
 <h3>7.3 S3 → 스테이징 → 홈 (P1, plugins 포함)</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>S3 → 스테이징</td><td><code>aws s3 sync $B $STG --delete</code></td><td>이관 담당 (서비스 정지)</td><td>-</td></tr>
-<tr><td>2</td><td><code>master.key</code>·해시 대조</td><td><code>aws s3 cp …</code>, <code>Get-FileHash</code></td><td>이관 담당</td><td>5.3 기록과 같아야 함</td></tr>
-<tr><td>3</td><td>참고용 nodes·플러그인 목록</td><td><code>robocopy "$STG\nodes" "$REF\nodes" …</code>, 플러그인 이름·버전 목록 저장</td><td>이관 담당</td><td>nodes는 홈에 넣지 않음, 목록은 P2 비교용</td></tr>
-<tr><td>4</td><td>홈 반영</td><td><code>robocopy $STG $JH /MIR /COPY:DAT … /XD nodes workspace /XF queue.xml</code></td><td>이관 담당</td><td><strong>plugins 포함</strong>(같은 버전 복원). <span class="ok">확인</span> 종료 코드 8 이상 = 실패</td></tr>
-<tr><td>5</td><td>보존 확인</td><td>대상 <code>plugins\</code>의 <code>*.jpi</code>·<code>*.hpi</code> 수 = AS-IS, 대상 <code>nodes\</code> 없음</td><td>이관 담당</td><td><span class="chk">미확인</span> <code>/MIR</code> + <code>/XD</code> 동작</td></tr></tbody></table></div>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># AWS Windows EC2, 관리자 PowerShell. 서비스는 정지 상태
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고</th></tr></thead><tbody>
+<tr><td>1</td><td>S3 → 스테이징 (<code>s3 sync --delete</code>)</td><td>서비스 정지 상태</td></tr>
+<tr><td>2</td><td><code>master.key</code>·해시 대조</td><td>5.3 기록과 같아야 함</td></tr>
+<tr><td>3</td><td>nodes → ref, 플러그인 목록 저장</td><td>nodes는 홈에 안 넣음, 목록은 P2 비교용</td></tr>
+<tr><td>4</td><td><code>robocopy /MIR /COPY:DAT</code> → 홈</td><td><strong>plugins 포함</strong>. <span class="ok">확인</span> 코드 8 이상 = 실패</td></tr>
+<tr><td>5</td><td>plugins 수 = AS-IS, 대상 nodes 없음</td><td><span class="chk">미확인</span> <code>/MIR</code> + <code>/XD</code></td></tr>
+</tbody></table></div>
+<details><summary>명령</summary><pre><code># AWS Windows EC2, 관리자 PowerShell. 서비스는 정지 상태
 $ENV = 'dev'; $B = "s3://&lt;backup-bucket&gt;/jenkins/win-$ENV/home/"
 $STG = 'E:\mig\staging\home'; $REF = 'E:\mig\ref'; $JH = 'D:\jenkins-home'
 $ts  = Get-Date -Format yyyyMMdd-HHmm
@@ -686,20 +682,22 @@ Get-ChildItem "$STG\plugins\*" -Include *.jpi, *.hpi | Select-Object Name, Lengt
 # 홈 반영: nodes·대기열 제외, plugins는 AS-IS 그대로 포함. ACL은 복사하지 않고 7.4에서 다시 줌
 robocopy $STG $JH /MIR /COPY:DAT /DCOPY:DAT /MT:16 /R:2 /W:5 /NP /XD "$STG\nodes" "$STG\workspace" /XF queue.xml queue.xml.bak /LOG:"E:\mig\logs\restore-$ts.log"
 if ($LASTEXITCODE -ge 8) { throw "robocopy 실패: $LASTEXITCODE" }</code></pre><ul>
-        <li><span class="ok">확인</span> robocopy 종료 코드 8 이상은 실패가 하나 이상 있었다는 뜻임. <code>/MIR</code>는 <code>/E</code> + <code>/PURGE</code>(원본에 없는 대상 파일 삭제). <code>/COPY</code> 기본값은 DAT, <code>/COPYALL</code>은 ACL·소유자까지 복사함 (Microsoft robocopy 문서)</li>
-        <li>ACL을 복사하지 않는 이유: 온프레미스 로컬 계정의 SID는 새 서버에서 의미가 없음. 도메인 계정이라도 7.4에서 명시적으로 다시 줌</li>
-        <li><span class="chk">미확인</span> <code>/MIR</code>와 <code>/XD</code>를 함께 쓸 때 대상의 <code>nodes\</code>(활성 때 넣은 노드)가 지워지지 않는지 리허설에서 확인함. P1에는 대상에 nodes가 없으므로 영향 없음, 10.2 증분 때 중요</li>
-      </ul></details>
+<li><span class="ok">확인</span> <code>/MIR</code> = <code>/E</code> + <code>/PURGE</code>, <code>/COPY</code> 기본 DAT, <code>/COPYALL</code>은 ACL까지 (Microsoft 문서)</li>
+<li>ACL 미복사: 온프레 로컬 계정 SID는 새 서버에서 무의미 → 7.4에서 다시 줌</li>
+<li><span class="chk">미확인</span> <code>/MIR</code>+<code>/XD</code> 때 대상 <code>nodes\</code> 보존 여부 → 10.2 증분 때 중요</li>
+</ul></details>
 <h3>7.4 격리·첫 기동·백업 검증 (P1, 플러그인 AS-IS)</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>플러그인 확인</td><td>홈 <code>plugins\</code>에 AS-IS <code>.jpi</code>·<code>.hpi</code>·<code>.disabled</code>·<code>.pinned</code>가 그대로 있음 (7.3 5번)</td><td>이관 담당</td><td>P1에는 PIMT를 쓰지 않음, 443 닫음</td></tr>
-<tr><td>2</td><td>격리</td><td>큐 삭제, <code>00-migration-quiet-down.groovy</code>, <code>numExecutors</code> 0, secrets 키 존재 검사</td><td>이관 담당</td><td>홈 재반영 때마다 다시</td></tr>
-<tr><td>3</td><td>권한</td><td><code>icacls</code>: 서비스 계정 M, <code>secrets</code>는 상속 끊고 계정·Administrators·SYSTEM만</td><td>이관 담당</td><td>-</td></tr>
-<tr><td>4</td><td>첫 기동 전</td><td>아웃바운드 AD 389/636만 → 데이터 볼륨 스냅샷 → <code>Start-Service</code></td><td>이관 담당</td><td>4.3</td></tr>
-<tr><td>5</td><td>로그 검토</td><td><code>jenkins.err.log</code>에서 <code>SEVERE|Failed Loading plugin|Failed to load</code></td><td>이관 담당</td><td>같은 버전이라 로드 실패 0이어야 함. <span class="chk">미확인</span> 로그 위치</td></tr>
-<tr><td>6</td><td>정리 후 기준점</td><td>로드 실패 0, Manage Old Data 검토, <strong>정리 전 설정 저장 금지</strong></td><td>이관 담당</td><td>-</td></tr>
-<tr><td>7</td><td>백업 검증</td><td>11장 P1 항목(job 수, 자격증명 해시, 로그인, 버전 2.541.3·Java 21)을 화면·스크립트 콘솔로</td><td>이관 담당</td><td>05-verify 해당 스크립트 없음</td></tr>
-<tr><td>8</td><td>정지 → 업그레이드 직전 스냅샷</td><td><code>Stop-Service</code> → <code>New-EC2SnapshotBatch</code> 또는 <code>aws ec2 create-snapshots</code>(C: + 데이터 볼륨) → 완료 대기</td><td>이관 담당</td><td>13장 롤백 기준점. 이후 P2까지 정지 대기</td></tr></tbody></table></div>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># 격리 (Rocky prepare-home.sh와 같은 내용). 홈을 다시 반영할 때마다 다시 실행
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고</th></tr></thead><tbody>
+<tr><td>1</td><td>플러그인 AS-IS 그대로 확인 (7.3 5번)</td><td>PIMT 안 씀, 443 닫음</td></tr>
+<tr><td>2</td><td>격리: 큐 삭제, quietDown groovy, 실행기 0, secrets 검사</td><td>홈 재반영 때마다</td></tr>
+<tr><td>3</td><td>권한 <code>icacls</code> (secrets는 계정·Admin·SYSTEM만)</td><td>-</td></tr>
+<tr><td>4</td><td>아웃바운드 AD만 → 데이터 볼륨 스냅샷 → 기동</td><td>4.3</td></tr>
+<tr><td>5</td><td><code>jenkins.err.log</code> 검토</td><td>로드 실패 0. <span class="chk">미확인</span> 로그 위치</td></tr>
+<tr><td>6</td><td>Manage Old Data 검토, <strong>정리 전 설정 저장 금지</strong></td><td>-</td></tr>
+<tr><td>7</td><td>백업 검증: 11장 P1 항목</td><td>05-verify 같은 스크립트 없음</td></tr>
+<tr><td>8</td><td>정지 → 스냅샷 (C: + 데이터)</td><td>롤백 기준점, P2까지 대기</td></tr>
+</tbody></table></div>
+<details><summary>명령</summary><pre><code># 격리 (Rocky prepare-home.sh와 같은 내용). 홈을 다시 반영할 때마다 다시 실행
 Remove-Item "$JH\queue.xml", "$JH\queue.xml.bak" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$JH\init.groovy.d" | Out-Null
 Set-Content -Encoding ascii "$JH\init.groovy.d\00-migration-quiet-down.groovy" 'jenkins.model.Jenkins.get().doQuietDown()'
@@ -715,26 +713,26 @@ icacls "$JH\secrets" /inheritance:r /grant:r "&lt;도메인&gt;\&lt;svc&gt;:(OI)
 Stop-Service &lt;서비스 이름&gt;
 aws ec2 create-snapshots --instance-specification InstanceId=&lt;i-xxxx&gt; --description "jenkins-win-$ENV pre-upgrade 2.541.3" --copy-tags-from-source volume
 aws ec2 wait snapshot-completed --snapshot-ids &lt;위 결과의 SnapshotId들&gt;</code></pre><ul>
-        <li><span class="chk">미확인</span> <code>Set-Content -Encoding utf8</code>는 Windows PowerShell 5.1에서 BOM을 붙임. Jenkins가 BOM 있는 <code>config.xml</code>을 읽는지 확인하지 못함 → PowerShell 7을 쓰거나(<code>utf8NoBOM</code>), 리허설에서 기동 로그로 확인함</li>
-        <li>첫 기동 전: 보안 그룹 아웃바운드를 AD 389/636만 남김(4.3) → 데이터 볼륨 EBS 스냅샷 → <code>Start-Service</code></li>
-        <li>로그: <span class="ok">확인</span> 공식 문서는 <code>jenkins.err.log</code>를 Jenkins 홈 디렉터리에서 찾을 수 있다고 함. <code>Get-Content &lt;경로&gt;\jenkins.err.log -Wait | Select-String 'SEVERE|Failed Loading plugin|Failed to load'</code>. 정확한 위치(홈 또는 <code>JENKINS_ROOT</code>)는 <span class="chk">미확인</span></li>
-        <li>로그 정리 원칙은 Rocky와 같음: 플러그인 로드 실패 0건, Manage Old Data 검토, <strong>정리 전에는 어떤 설정 화면도 저장하지 않음</strong></li>
-        <li><span class="ok">확인</span> Windows 인스턴스는 SSM 명령 문서로 VSS(애플리케이션 일관) 스냅샷도 가능 (AWS 문서). 서비스를 멈춘 뒤 찍으면 일반 다중 볼륨 스냅샷으로 충분함</li>
-      </ul></details>
+<li><span class="chk">미확인</span> PS 5.1 <code>-Encoding utf8</code>은 BOM 붙임 → PowerShell 7(<code>utf8NoBOM</code>) 또는 기동 로그로 확인</li>
+<li><span class="ok">확인</span> 공식 문서: <code>jenkins.err.log</code>는 홈 디렉터리 (정확한 위치 <span class="chk">미확인</span>). <code>Get-Content &lt;경로&gt;\jenkins.err.log -Wait | Select-String 'SEVERE|Failed Loading plugin|Failed to load'</code></li>
+<li><span class="ok">확인</span> SSM 문서로 VSS 스냅샷도 가능. 정지 후면 일반 다중 볼륨 스냅샷으로 충분</li>
+</ul></details>
 <h3>7.5 MSI 2.580.2 업그레이드 (P2) <span class="tag-new">일괄 전환</span></h3>
-<div class="note"><strong>MSI 업그레이드는 서비스를 바로 켜고 <code>jenkins.xml</code>을 기본값으로 다시 씀</strong> (<a href="https://github.com/jenkinsci/packaging/blob/master/msi/build/jenkins.wxs">jenkins.wxs</a> <span class="ok">확인</span> 소스). 홈을 MSI 기본 경로(<code>[JENKINS_ROOT].jenkins</code>)와 다르게 두면, 이 자동 기동은 빈 기본 홈으로 뜸 → 실제 홈이 2.580.2·구플러그인 조합으로 먼저 열리는 일을 막음. 그래서 7.2에서 홈을 <code>D:\jenkins-home</code>처럼 다른 경로로 둠.</div>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>기준점 확인</td><td>7.4 8번 스냅샷 completed, 서비스 정지</td><td>이관 담당</td><td>실패하면 13장</td></tr>
-<tr><td>2</td><td>443 열기 → 플러그인 갱신 ①</td><td>PIMT <code>--war "C:\Program Files\Jenkins\jenkins.war"</code>(2.541.3) → <code>E:\mig\plugins-541</code> → 홈 <code>plugins\</code> 교체(이전 것은 보관)</td><td>이관 담당</td><td>2.555 가이드</td></tr>
-<tr><td>3</td><td>갱신 ① 확인 기동</td><td><code>Start-Service</code> → 로그 검토(로드 실패 0) → <code>Stop-Service</code></td><td>이관 담당</td><td>플러그인 문제와 코어 문제를 나눔</td></tr>
-<tr><td>4</td><td>수정본 보관</td><td><code>jenkins.xml</code> → <code>E:\mig\jenkins.xml.mine</code>, 서비스 계정 기록</td><td>이관 담당</td><td>-</td></tr>
-<tr><td>5</td><td>MSI 2.580.2 받기·확인</td><td><code>…/windows-stable/2.580.2/jenkins.msi</code> + <code>.sha256</code>, 서명자 "LF Open Source, LLC"</td><td>이관 담당</td><td><span class="ok">확인</span> 2.555.2 가이드</td></tr>
-<tr><td>6</td><td>덮어 설치</td><td><code>msiexec /i jenkins.msi /qn … INSTALLDIR="C:\Program Files\Jenkins" JAVA_HOME="&lt;Java 21&gt;"</code></td><td>이관 담당</td><td><span class="chk">미확인</span> 무인 업그레이드 결과</td></tr>
-<tr><td>7</td><td>즉시 정지·복구</td><td><code>Stop-Service</code> → <code>Set-Service -StartupType Manual</code> → <code>jenkins.xml</code>의 JENKINS_HOME·<code>-Xmx</code>를 보관본 값으로 → 서비스 계정 확인 → 기본 홈에 생긴 파일 정리</td><td>이관 담당</td><td><span class="ok">확인</span> 다시 쓰는 항목(소스)</td></tr>
-<tr><td>8</td><td>플러그인 갱신 ②</td><td>PIMT <code>--war</code>(이제 2.580.2) → <code>E:\mig\plugins-580</code> → 홈 교체</td><td>이관 담당</td><td>분리 플러그인 9개 포함</td></tr>
-<tr><td>9</td><td>443 닫기 → 기동</td><td>격리 확인(quietDown groovy·실행기 0) → <code>Start-Service</code> → 로그 검토</td><td>이관 담당</td><td>8장</td></tr>
-<tr><td>10</td><td>검증</td><td>11장 P2 항목(2.580.2, Java 21, 계정·힙·홈)</td><td>이관 담당</td><td>-</td></tr>
-<tr><td>11</td><td>분기</td><td>dev·stg → 10장, prd → 정지·대기</td><td>-</td><td>-</td></tr></tbody></table></div>
-<details><summary>상세 (명령 전체·주의)</summary><pre><code># 관리자 PowerShell. 서비스는 정지 상태에서 시작
+<div class="note"><strong>MSI 업그레이드 = 서비스 즉시 기동 + <code>jenkins.xml</code> 기본값 재작성</strong> (<a href="https://github.com/jenkinsci/packaging/blob/master/msi/build/jenkins.wxs">jenkins.wxs</a> <span class="ok">확인</span> 소스). 홈이 기본 경로와 다르면 자동 기동은 빈 기본 홈으로 뜸 → 실제 홈이 2.580.2·구플러그인으로 먼저 열리지 않음 (7.2).</div>
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고</th></tr></thead><tbody>
+<tr><td>1</td><td>기준점: 7.4 8번 스냅샷, 정지</td><td>실패 시 13장</td></tr>
+<tr><td>2</td><td>443 열기 → 갱신 ① (PIMT, 2.541.3 WAR)</td><td>2.555 가이드, 이전 plugins 보관</td></tr>
+<tr><td>3</td><td>확인 기동 → 로드 실패 0 → 정지</td><td>플러그인·코어 문제 분리</td></tr>
+<tr><td>4</td><td><code>jenkins.xml</code> 보관본, 서비스 계정 기록</td><td>-</td></tr>
+<tr><td>5</td><td>MSI 2.580.2 + .sha256, 서명 "LF Open Source, LLC"</td><td><span class="ok">확인</span> 2.555.2 가이드</td></tr>
+<tr><td>6</td><td>덮어 설치 (<code>JAVA_HOME</code> 명시)</td><td><span class="chk">미확인</span> 무인 업그레이드 결과</td></tr>
+<tr><td>7</td><td>즉시 정지·수동 → 홈·-Xmx 복구 → 계정 확인 → 기본 홈 정리</td><td><span class="ok">확인</span> 재작성 항목 (소스)</td></tr>
+<tr><td>8</td><td>갱신 ② (PIMT, 2.580.2 WAR)</td><td>분리 플러그인 9개 포함</td></tr>
+<tr><td>9</td><td>443 닫기 → 격리 확인 → 기동 → 로그</td><td>8장</td></tr>
+<tr><td>10</td><td>11장 P2 항목 (2.580.2·Java 21·계정·힙·홈)</td><td>-</td></tr>
+<tr><td>11</td><td>dev·stg → 10장 / prd → 정지 대기</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>명령</summary><pre><code># 관리자 PowerShell. 서비스는 정지 상태에서 시작
 $svc = (Get-Service *jenkins* | Select-Object -First 1).Name
 $war = 'C:\Program Files\Jenkins\jenkins.war'
 
@@ -783,39 +781,34 @@ Compare-Object (Get-Content 'E:\mig\jenkins.xml.mine') (Get-Content 'C:\Program 
 # ⑧ 플러그인 갱신 ② : 2.580.2 WAR 기준
 Update-JenkinsPlugin 'E:\mig\plugins-580'
 # ⑨ 443 닫기 → 격리 확인 → Start-Service $svc → 로그 검토</code></pre><ul>
-        <li><span class="ok">확인</span> <code>jenkins.wxs</code>: 업그레이드 시작 때 기존 <code>jenkins.xml</code>을 <code>jenkins.xml.backup</code>(있으면 <code>_N</code>)으로 복사하고, 새 파일의 env 값(<code>[JENKINS_ROOT].jenkins</code>)·<code>executable</code>(<code>[JAVA_HOME]\bin\java.exe</code>)·<code>arguments</code>(<code>-Xrs -Xmx256m …</code>)를 조건 없이 다시 씀. <code>ServiceInstall Start="auto"</code>, <code>ServiceControl Start="install"</code>로 설치 중 서비스를 시작함</li>
-        <li><span class="ok">확인</span> 소스 / <span class="chk">미확인</span> 동작: 서비스 계정(<code>SU</code>·<code>SP</code>), 포트, <code>JenkinsRoot</code>는 레지스트리 <code>HKLM\Software\Jenkins\InstalledProducts\Jenkins</code>로 기억해 업그레이드에 다시 씀. 공식 설치 문서는 업그레이드 때 유지 여부를 말하지 않으므로 리허설에서 ⑦로 확인함</li>
-        <li><code>JAVA_HOME</code>은 업그레이드 때도 명시함. 빼면 레지스트리에서 찾은 다른 Java가 <code>executable</code>에 들어갈 수 있음 <span class="chk">미확인</span></li>
-        <li>대안: MSI 대신 <code>jenkins.war</code>만 2.580.2로 바꾸면 <code>jenkins.xml</code>은 그대로 남음(블로그: 화면의 Upgrade 버튼도 같은 방식). 다만 설치 프로그램 정보(제어판 버전)와 실제 버전이 달라져 이 문서는 결정대로 MSI를 씀</li>
-      </ul></details>
+<li><code>JAVA_HOME</code>을 빼면 레지스트리의 다른 Java가 <code>executable</code>에 들어갈 수 있음 <span class="chk">미확인</span></li>
+<li>대안: <code>jenkins.war</code>만 교체 → <code>jenkins.xml</code> 유지 (블로그). 제어판 버전과 달라져 MSI 채택</li>
+</ul></details>
 </section>
 
     <section id="s8">
 <h2>8. 복원·업그레이드 뒤 빌드 정지 <span class="tag-new">일괄 전환</span></h2>
 <ul>
-<li>복원 홈 = 원본과 같은 job·트리거·자격증명 → 그대로 기동하면 타이머·SCM 폴링·배포 job이 돎</li>
-<li>P1에 6대 모두 이 상태로 기동·검증하고, P2 업그레이드 뒤 기동도 같은 상태로 함. 활성까지 대기: dev·stg는 P2 중간까지, prd는 P3까지 → 아래 5개 층을 겹쳐서 막음</li>
-<li>격리 파일(<code>init.groovy.d/00-migration-quiet-down.groovy</code>)은 홈에 있으므로 코어 업그레이드(RPM·MSI)로 지워지지 않음 → 업그레이드 뒤 첫 기동도 대기 상태로 뜸. MSI 자동 기동은 7.5 참고</li>
+<li>복원 홈 = 원본 job·트리거·자격증명 → 그대로 기동하면 타이머·SCM 폴링·배포 job 실행</li>
+<li>P1·P2 기동 모두 이 상태. 대기: dev·stg는 P2 중간, prd는 P3까지 → 5개 층으로 막음</li>
+<li>격리 groovy는 홈에 있어 업그레이드로 안 지워짐 (MSI 자동 기동은 7.5)</li>
 </ul>
-<div class="tbl">
-        <table>
-          <thead><tr><th>층</th><th>방법</th><th>근거</th></tr></thead>
-          <tbody>
-            <tr><td>1. 빌드 대기(quietDown)로 기동</td><td><code>init.groovy.d/00-migration-quiet-down.groovy</code> (Rocky <code>prepare-home.sh</code>, Windows 7.4). 재기동해도 다시 대기 상태로 뜸</td><td><span class="ok">확인</span> 없으면 타이머 트리거가 기동 후 몇 분 안에 Pipeline을 시작했고, 넣으면 큐에만 쌓임 (로컬 시험)</td></tr>
-            <tr><td>2. 잡 비활성</td><td>아래 Groovy로 켜져 있던 job만 끄고 목록을 남김. 활성화 때 그 목록만 다시 켬</td><td><span class="chk">미확인</span> 스크립트 시험 안 함. API는 <span class="ok">확인</span> <code>ParameterizedJob.makeDisabled(boolean)</code> (javadoc)</td></tr>
-            <tr><td>3. 실행기·에이전트 없음</td><td>내장 노드 실행기 0, <code>nodes/</code>는 홈에 넣지 않음</td><td><span class="ok">확인</span> 로컬 시험(실행기 0이어도 <code>node {}</code> 밖 Pipeline 단계는 컨트롤러에서 돌았음 → 1층이 필요한 이유)</td></tr>
-            <tr><td>4. 네트워크</td><td>환경별 보안 그룹에서 온프레미스 서비스 서버·GitLab·Nexus·메일 아웃바운드 차단, 웹훅 인바운드 차단 (4.3). Rocky는 04가 실제 접속을 시험함</td><td><span class="ok">확인</span> 04의 <code>ISOLATION_PROBE_URLS</code> 검사 (로컬 시험)</td></tr>
-            <tr><td>5. 서비스 정지 (권장)</td><td>P1 검증이 끝나면 정지 → 스냅샷 → P2까지 정지. P2 업그레이드·검증 뒤에도 활성 Phase까지 정지. Rocky <code>systemctl stop jenkins</code>(disabled 유지), Windows <code>Stop-Service</code>(수동 유지)</td><td>가장 확실함. 업그레이드 직전 스냅샷을 정지 상태로 찍어야 하고, 활성 직전에 어차피 증분 반영·재기동을 하므로(10.2) 잃는 것이 적음</td></tr>
-          </tbody>
-        </table>
-      </div>
-<div class="tbl"><table><thead><tr><th>주의</th><th>이유</th><th>대응</th></tr></thead><tbody><tr><td><code>makeDisabled</code>는 job <code>config.xml</code>을 저장</td><td>첫 기동 로그·Manage Old Data 정리 전 저장 금지(6.2·7.4)</td><td>정리 끝난 뒤에만 실행</td></tr>
-<tr><td>홈 재반영(10.2) 시 비활성 풀림</td><td>job 설정이 온프레미스 값으로 돌아감</td><td>반영 직후 재실행, 또는 1·3·4·5층으로 막힌 채 업그레이드 재실행·활성 절차 진행</td></tr>
-<tr><td>Multibranch·Organization Folder</td><td>인덱싱이 브랜치 job을 다시 만들 수 있음 <span class="chk">미확인</span></td><td>인덱싱은 4층(GitLab 차단)으로 실패</td></tr>
-<tr><td>quietDown은 관리자 누구나 해제 가능</td><td>화면에서 풀 수 있음</td><td>대기 기간 AWS 접속을 이관 담당자로 제한(14장)</td></tr>
-<tr><td>대기 해제 전 큐</td><td>쌓인 타이머 빌드·재개 Pipeline이 바로 돎</td><td><code>Jenkins.get().queue.clear()</code></td></tr>
-<tr><td><code>FlowExecutionList.xml</code> 삭제</td><td>빌드가 "실행 중"으로 남음(로컬 시험)</td><td>쓰지 않음</td></tr></tbody></table></div>
-<details><summary>상세 (잡 비활성 Groovy·원문)</summary><pre><code>// 스크립트 콘솔(관리자). 켜져 있던 job만 끄고 이름을 남김. 다시 실행해도 안전
+<div class="tbl"><table><thead><tr><th>층</th><th>방법</th><th>근거</th></tr></thead><tbody>
+<tr><td>1. quietDown 기동</td><td><code>00-migration-quiet-down.groovy</code> (Rocky <code>prepare-home.sh</code>, Win 7.4)</td><td><span class="ok">확인</span> 없으면 타이머가 Pipeline 시작, 있으면 큐만 (로컬)</td></tr>
+<tr><td>2. 잡 비활성</td><td>켜져 있던 job만 끄고 목록 저장 → 활성 때 그 목록만</td><td><span class="chk">미확인</span> 스크립트 / <span class="ok">확인</span> API <code>makeDisabled(boolean)</code></td></tr>
+<tr><td>3. 실행기·에이전트 없음</td><td>내장 실행기 0, <code>nodes/</code> 미반영</td><td><span class="ok">확인</span> 실행기 0이어도 <code>node {}</code> 밖 단계는 실행 → 1층 필요</td></tr>
+<tr><td>4. 네트워크</td><td>환경별 SG로 온프레 서버·GitLab·Nexus·메일·웹훅 차단 (4.3)</td><td><span class="ok">확인</span> 04 <code>ISOLATION_PROBE_URLS</code> (로컬)</td></tr>
+<tr><td>5. 서비스 정지 (권장)</td><td>P1 검증 후 정지 → 스냅샷 → 활성 Phase까지 정지</td><td>가장 확실. 10.2에서 어차피 재기동</td></tr>
+</tbody></table></div>
+<div class="tbl"><table><thead><tr><th>주의</th><th>대응</th></tr></thead><tbody>
+<tr><td><code>makeDisabled</code>가 <code>config.xml</code> 저장</td><td>로그·Old Data 정리 뒤에만 (6.2·7.4)</td></tr>
+<tr><td>홈 재반영(10.2) 시 비활성 풀림</td><td>반영 직후 재실행, 또는 1·3·4·5층 유지한 채 진행</td></tr>
+<tr><td>Multibranch·Org Folder 인덱싱 <span class="chk">미확인</span></td><td>4층(GitLab 차단)으로 실패</td></tr>
+<tr><td>quietDown은 관리자 누구나 해제</td><td>대기 중 접속을 이관 담당자로 제한 (14장)</td></tr>
+<tr><td>대기 해제 시 쌓인 큐 실행</td><td><code>Jenkins.get().queue.clear()</code></td></tr>
+<tr><td><code>FlowExecutionList.xml</code> 삭제</td><td>쓰지 않음 (빌드가 "실행 중"으로 남음, 로컬)</td></tr>
+</tbody></table></div>
+<details><summary>잡 비활성 Groovy</summary><pre><code>// 스크립트 콘솔(관리자). 켜져 있던 job만 끄고 이름을 남김. 다시 실행해도 안전
 import jenkins.model.Jenkins
 import jenkins.model.ParameterizedJobMixIn
 def f = new File(Jenkins.get().rootDir, 'migration-disabled-by-us.txt')
@@ -828,50 +821,33 @@ println "비활성 목록 ${done.size()}개"
 
 // 활성화(10.3)에서: 목록에 있는 job만 다시 켬
 // new File(Jenkins.get().rootDir, 'migration-disabled-by-us.txt').readLines().findAll { it }.each { n -&gt;
-//   def j = Jenkins.get().getItemByFullName(n); if (j) j.makeDisabled(false) }</code></pre><ul>
-        <li><code>makeDisabled</code>는 job <code>config.xml</code>을 저장함 → 첫 기동 로그·Manage Old Data 정리가 끝난 뒤에만 실행함 (정리 전 저장 금지, 6.2·7.4)</li>
-        <li>홈을 다시 반영하면(10.2 증분) job 설정이 온프레미스 값으로 돌아가 비활성이 풀림 → 반영 뒤 바로 다시 실행하거나, 1·3·4층만으로 막힌 상태에서 활성 절차를 이어 감</li>
-        <li><span class="chk">미확인</span> Multibranch·Organization Folder의 브랜치 job은 인덱싱이 다시 만들 수 있어 2층이 완전하지 않음. 인덱싱 자체는 GitLab 접속이 막혀(4층) 실패함</li>
-        <li>quietDown은 관리자 누구나 화면에서 풀 수 있음 → 대기 기간에는 대기 중인 AWS Jenkins 접속을 이관 담당자로 제한함(14장)</li>
-        <li>대기를 풀기 전에는 큐를 비움 (<code>Jenkins.get().queue.clear()</code>). 그대로 풀면 쌓인 타이머 빌드·재개된 Pipeline이 바로 돔 (기존 가이드 9장)</li>
-        <li><code>FlowExecutionList.xml</code> 삭제로 재개를 막는 방법은 쓰지 않음 (빌드가 "실행 중"으로 남음, 로컬 시험)</li>
-      </ul></details>
+//   def j = Jenkins.get().getItemByFullName(n); if (j) j.makeDisabled(false) }</code></pre></details>
 </section>
 
     <section id="s9">
 <h2>9. 에이전트 Java 21</h2>
-<div class="tbl"><table><thead><tr><th>사실</th><th>근거</th></tr></thead><tbody><tr><td>2.555부터 컨트롤러와 <strong>모든 에이전트 JVM</strong>이 Java 21 또는 25. Jenkins 올리기 <strong>전에</strong> 에이전트부터</td><td><span class="ok">확인</span> 2.555 가이드, Java 지원 정책</td></tr>
-<tr><td>Java 17 에이전트는 <code>UnsupportedClassVersionError</code>(65.0), Java 11은 <code>remoting.jar</code> 미기동</td><td><span class="ok">확인</span> 로컬 시험(SSH 에이전트)</td></tr>
-<tr><td>빌드 JDK(8/11/17)는 에이전트 JVM과 별개로 계속 사용</td><td><span class="ok">확인</span> 로컬 시험(Freestyle Maven, Pipeline <code>tools { jdk }</code>)</td></tr></tbody></table></div>
-<details><summary>상세 (원문)</summary><ul>
-        <li><span class="ok">확인</span> 2.555부터 컨트롤러와 <strong>모든 에이전트 JVM</strong>이 Java 21 또는 25여야 함. Java 지원 정책도 요구사항이 컨트롤러·모든 에이전트·CLI 클라이언트에 적용된다고 함. 2.555 가이드는 Jenkins를 올리기 <strong>전에</strong> 에이전트를 올리라고 함</li>
-        <li><span class="ok">확인</span> Java 17 에이전트는 <code>UnsupportedClassVersionError</code>(class file version 65.0)로 연결 실패, Java 11은 <code>remoting.jar</code>가 뜨지 않음 (로컬 시험, SSH 에이전트)</li>
-        <li><span class="ok">확인</span> 빌드 JDK(8/11/17)는 에이전트 JVM과 별개로 계속 씀. Freestyle Invoke Maven·Pipeline <code>tools { jdk }</code>는 JDK 8로 빌드됨 (로컬 시험)</li>
-      </ul></details>
+<div class="tbl"><table><thead><tr><th>사실</th><th>근거</th></tr></thead><tbody>
+<tr><td>2.555부터 컨트롤러·<strong>모든 에이전트</strong>·CLI가 Java 21/25. 에이전트 먼저</td><td><span class="ok">확인</span> 2.555 가이드, Java 지원 정책</td></tr>
+<tr><td>Java 17 에이전트 <code>UnsupportedClassVersionError</code>(65.0), 11은 <code>remoting.jar</code> 미기동</td><td><span class="ok">확인</span> 로컬 (SSH 에이전트)</td></tr>
+<tr><td>빌드 JDK(8/11/17)는 에이전트 JVM과 별개로 사용</td><td><span class="ok">확인</span> 로컬 (Freestyle Maven, <code>tools { jdk }</code>)</td></tr>
+</tbody></table></div>
 <h3>9.1 대상과 시점 <span class="tag-new">일괄 전환</span></h3>
-<div class="tbl">
-        <table>
-          <thead><tr><th>에이전트</th><th>준비 시점</th><th>방법</th></tr></thead>
-          <tbody>
-            <tr><td>온프레미스 서비스 서버(dev)에 붙는 에이전트</td><td><strong>P2 dev 활성 전</strong> (P1에는 에이전트 연결 없음)</td><td>Java 21을 추가 설치(기존 빌드·실행 JDK는 그대로). SSH 에이전트는 노드 설정의 JavaPath에 Java 21 경로 지정</td></tr>
-            <tr><td>온프레미스 서비스 서버(stg·prd)</td><td>P2 stg 활성 전 · P3 prd 활성 전</td><td>같음</td></tr>
-            <tr><td>Windows 서비스 서버 에이전트</td><td>해당 Phase 전</td><td>서비스형 에이전트면 에이전트 서비스 설정의 java 경로를 21로 바꿈 <span class="chk">미확인</span> 에이전트 설치 방식별 설정 위치는 현장 확인</td></tr>
-            <tr><td>AWS 빌드 전용 에이전트(EC2)</td><td>해당 환경 활성 전</td><td>기존 가이드 4.3·8장(에이전트 AMI, EC2 플러그인, 라벨 매핑)</td></tr>
-          </tbody>
-        </table>
-      </div>
-<div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody><tr><td>JavaPath</td><td>비우면 PATH의 <code>java</code> 사용 → 17이면 실패. 경로 명시</td><td><span class="ok">확인</span></td></tr>
-<tr><td>사전 시험</td><td>온프레미스(2.541.3)에서 JavaPath만 21로 바꿔 먼저 돌려 봄 (소스 변경 → 운영 승인)</td><td><span class="chk">미확인</span></td></tr>
+<div class="tbl"><table><thead><tr><th>에이전트</th><th>준비 시점</th><th>방법</th></tr></thead><tbody>
+<tr><td>온프레 서비스 서버 (dev)</td><td><strong>P2 dev 활성 전</strong></td><td>Java 21 추가 설치, SSH는 JavaPath 지정</td></tr>
+<tr><td>온프레 서비스 서버 (stg·prd)</td><td>P2 stg / P3 prd 활성 전</td><td>같음</td></tr>
+<tr><td>Windows 서비스 서버</td><td>해당 Phase 전</td><td>서비스형이면 java 경로 21로 <span class="chk">미확인</span> 설정 위치</td></tr>
+<tr><td>AWS 빌드 에이전트 (EC2)</td><td>해당 환경 활성 전</td><td>기존 가이드 4.3·8장</td></tr>
+</tbody></table></div>
+<div class="tbl"><table><thead><tr><th>항목</th><th>내용</th><th>상태</th></tr></thead><tbody>
+<tr><td>JavaPath</td><td>비우면 PATH의 <code>java</code> → 17이면 실패, 명시</td><td><span class="ok">확인</span></td></tr>
+<tr><td>사전 시험</td><td>온프레(2.541.3)에서 JavaPath만 21로 먼저 (운영 승인)</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>버전 확인</td><td>Versions Node Monitors 플러그인</td><td><span class="ok">확인</span></td></tr>
-<tr><td>두 컨트롤러 공유 서버</td><td>원격 루트 디렉터리를 컨트롤러별로 분리</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>노드 복원</td><td>ref/nodes에서 필요한 노드만 정지 상태로 홈 <code>nodes/</code>에. 최종 rsync는 <code>/nodes/</code> 제외</td><td><span class="ok">확인</span> lib.sh <code>HOME_EXCLUDES</code></td></tr></tbody></table></div>
-<details><summary>상세 (원문)</summary><ul>
-        <li><span class="ok">확인</span> SSH 실행기의 JavaPath를 비우면 에이전트 PATH의 <code>java</code>를 씀 → 기본 <code>java</code>가 17이면 실패함. 경로를 명시함 (로컬 시험)</li>
-        <li>온프레미스 Jenkins(2.541.3)는 Java 17·21 에이전트 모두 받을 수 있음 → <strong>JavaPath만 21로 바꿔 온프레미스에서 먼저 돌려 보면</strong>, 전환 전에 에이전트 문제를 가를 수 있음. 다만 소스 설정 변경이므로 운영 승인 필요 <span class="chk">미확인</span> (Java 지원 정책상 2.541.x는 17·21·25 지원으로 읽힘)</li>
-        <li><span class="ok">확인</span> 2.555 가이드는 Versions Node Monitors 플러그인으로 에이전트 Java 버전 확인을 권함</li>
-        <li>같은 서비스 서버에 온프레미스 컨트롤러와 AWS 컨트롤러가 함께 붙는 기간(P2~P3, 다른 환경을 같은 서버가 배포하는 경우)이 있으면 원격 루트 디렉터리를 컨트롤러별로 나눔 <span class="chk">미확인</span></li>
-        <li>복원한 홈에서 서비스 서버 노드는 <code>ref/nodes/</code>(Rocky <code>$WORK_DIR/ref/nodes</code>, Windows <code>E:\mig\ref\nodes</code>)에 있음. 활성 때(10.3) 필요한 노드만 정지 상태에서 홈 <code>nodes/</code>로 넣거나 화면에서 다시 만듦. 노드가 쓰는 자격증명은 온프레미스 <code>credentials.xml</code>에 있으므로 함께 옴. <span class="ok">확인</span> 최종 rsync는 <code>/nodes/</code>를 제외하므로 넣은 노드를 지우지 않음 (lib.sh <code>HOME_EXCLUDES</code>)</li>
-      </ul></details>
+<tr><td>공유 서버</td><td>원격 루트 디렉터리를 컨트롤러별로 분리</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>노드 복원</td><td>ref/nodes에서 필요한 것만 정지 상태로, 최종 rsync는 <code>/nodes/</code> 제외</td><td><span class="ok">확인</span> lib.sh <code>HOME_EXCLUDES</code></td></tr>
+</tbody></table></div>
+<ul>
+<li>노드 위치: Rocky <code>$WORK_DIR/ref/nodes</code>, Windows <code>E:\mig\ref\nodes</code>. 노드 자격증명은 <code>credentials.xml</code>로 함께 옴</li>
+</ul>
 </section>
 
     <section id="s10">
@@ -879,223 +855,198 @@ println "비활성 목록 ${done.size()}개"
 <div class="flow"><span class="chip">10.1 활성 전 확인</span><span class="arr" aria-hidden="true">→</span><span class="chip">10.2 온프레 quietDown → 재백업<br><small>권장: 2.541.3로 되돌려 증분 → 업그레이드 재실행</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-act">10.3 대기 해제 → SG·DNS 전환 → 배포 확인</span><span class="arr" aria-hidden="true">→</span><span class="chip chip-dep">12장 온프레 Deprecated<br><small>배포 확인 뒤</small></span></div>
 <h3>10.1 활성 전 확인 (환경마다)</h3>
 <ul class="check">
-        <li>해당 환경 6.4(Rocky)·7.5(Windows) 업그레이드·검증 끝, 플러그인 lock 파일 보관</li>
-        <li>P2 stg: dev 배포 확인과 온프레미스 dev Deprecated 판단이 끝남 / P3 prd: GitLab·Nexus 운영 전환 완료(각 작업가이드)</li>
-        <li>해당 환경 서비스 서버 에이전트 Java 21 (9장)</li>
-        <li>4.3 "활성 후" 경로 개방 요청 완료 (온프레미스 GitLab·Nexus·서비스 서버, 웹훅 인바운드)</li>
-        <li>트래픽 전환 방법 결정: Jenkins 도메인 DNS 전환(권장, 온프레미스 GitLab 웹훅 수정 없음) 또는 온프레미스 GitLab 웹훅 URL 변경</li>
-        <li>새 Jenkins에서만 하는 설정을 재적용 Groovy로 준비 (<code>REAPPLY_GROOVY_DIR</code>: 빌드 에이전트 클라우드, 시스템 메시지, P2 업그레이드 때 바꾼 설정 등). <span class="ok">확인</span> 최종 반영이 <code>config.xml</code>·<code>credentials.xml</code>·Jenkins URL을 온프레미스 값으로 되돌림 (로컬 시험)</li>
-        <li>활성 창 시간: 10.2 권장안(되돌림 + 증분 + 업그레이드 재실행)의 소요 시간을 P2 리허설 값으로 잡음</li>
-        <li>롤백 판단 시한과 온프레미스 Deprecated 관찰 기간 합의 (12·13장)</li>
-      </ul>
+<li>6.4·7.5 업그레이드·검증 끝, 플러그인 lock 보관</li>
+<li>stg: dev 배포 확인·Deprecated 판단 끝 / prd: GitLab·Nexus 운영 전환 완료</li>
+<li>서비스 서버 에이전트 Java 21 (9장)</li>
+<li>4.3 "활성 후" 경로 개방 요청 완료</li>
+<li>전환 방법: DNS 전환(권장, 웹훅 수정 없음) 또는 웹훅 URL 변경</li>
+<li>재적용 Groovy 준비 (<code>REAPPLY_GROOVY_DIR</code>). <span class="ok">확인</span> 최종 반영이 config·credentials·URL을 온프레 값으로 되돌림</li>
+<li>활성 창 = 10.2 B 소요 시간 (P2 리허설 값)</li>
+<li>롤백 시한·Deprecated 관찰 기간 합의 (12·13장)</li>
+</ul>
 <h3>10.2 최종 증분 반영 (업그레이드 뒤 시점)</h3>
 <ul>
-<li>P1 복원 뒤 온프레미스에서 바뀐 것(job 설정, 빌드 이력, 자격증명, 플러그인)을 활성 직전에 다시 가져옴. 이 시점의 AWS는 이미 2.580.2 → <strong>"2.541.3 홈 증분 → 2.580.2"</strong>가 됨</li>
-<li>방법은 둘. <strong>권장: B</strong> — 활성 대상 홈이 P2에서 검증한 것과 같은 "같은 버전 증분 → 같은 업그레이드" 경로를 거쳐, 버전이 섞인 홈이 생기지 않음</li>
+<li>P1 뒤 온프레 변경분(job·이력·자격증명·플러그인)을 활성 직전 재반영. 이때 AWS는 이미 2.580.2</li>
+<li><strong>권장 B</strong>: P2와 같은 경로 → 버전 섞인 홈이 생기지 않음</li>
 </ul>
-<div class="tbl"><table><thead><tr><th>항목</th><th>A. 2.580.2에 증분을 바로 반영</th><th>B. 2.541.3로 되돌림 → 증분 → 업그레이드 재실행 (권장)</th></tr></thead><tbody><tr><td>절차</td><td>온프레 quietDown → 재백업 → 스테이징 → 06-cutover(rsync) → 기동</td><td>온프레 quietDown → 재백업 → 업그레이드 직전 스냅샷으로 루트·홈 되돌림(2.541.3) → 증분(같은 버전) → 6.4·7.5 재실행(보관한 lock으로 같은 플러그인 버전) → 검증</td></tr>
-<tr><td>홈 상태</td><td>2.541.3이 쓴 설정 + 2.580.2 코어·플러그인. 2.555 가이드의 "업그레이드 전 플러그인 갱신"을 건너뛴 셈</td><td>P2와 같은 순서·같은 버전으로 만들어짐</td></tr>
-<tr><td>위험</td><td>P2 뒤 AWS에서만 한 설정(crumbIssuer 정리, Environment Injector 설정 등)이 덮임. 최종 rsync가 <code>plugins/</code>를 제외 → P1 뒤 온프레에 추가·갱신된 플러그인이 빠져 로드 실패 가능. 이 조합은 P2에서 검증되지 않음</td><td>활성 창이 업그레이드·플러그인·검증 시간만큼 길어짐(온프레 quietDown도 길어짐). 플러그인 다운로드 위해 443을 다시 열거나 P2에 받은 파일 재사용</td></tr>
-<tr><td>근거</td><td>기존 가이드 로컬 시험: 2.346.3 홈 최종 rsync → 2.580.2 통과(28/28)</td><td>P2 작업 자체가 리허설. 실패하면 같은 스냅샷으로 다시</td></tr>
-<tr><td>실패 시</td><td>06의 기동 전 백업으로 되돌림</td><td>업그레이드 직전 스냅샷으로 되돌림 (13장)</td></tr></tbody></table></div>
-<div class="note"><strong>가장 강한 반론 (B).</strong> 활성 창이 길어지고, A도 구버전 홈 → 2.580.2 최종 rsync로 로컬 시험을 통과한 경로임. B 소요 시간이 합의한 창을 넘으면, 증분이 작은 환경(dev)만 A로 하고 A 뒤 플러그인 목록 비교(5.1·11장 #2)를 반드시 함.</div>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>온프레미스 해당 환경 빌드 정지</td><td><code>POST /quietDown</code>(API 토큰) → 진행 중 빌드 종료 대기</td><td>운영 승인</td><td><span class="ok">확인</span> 2.346.3 시험 / 2.541.3 <span class="chk">미확인</span></td></tr>
-<tr><td>2</td><td>재백업 → S3</td><td>5장 명령 (Windows는 s3 sync로 증분만)</td><td>이관 담당</td><td>-</td></tr>
-<tr><td>3</td><td>AWS 정지 → 2.541.3로 되돌림</td><td>루트: <code>aws ec2 create-replace-root-volume-task --instance-id … --snapshot-id …</code>(인스턴스는 running, Jenkins 서비스만 정지), 홈·데이터: 스냅샷으로 새 볼륨 → 교체</td><td>이관 담당</td><td><span class="ok">확인</span> AWS 문서 / 절차 <span class="chk">미확인</span></td></tr>
-<tr><td>4</td><td>스테이징 갱신</td><td>Rocky: 빈 스테이징에 다시 풂 / Windows: <code>aws s3 sync --delete</code></td><td>이관 담당</td><td>삭제된 파일을 남기지 않기 위해</td></tr>
-<tr><td>5a</td><td>증분 반영 (Rocky)</td><td><code>TARGET_API_TOKEN=... ./06-cutover.sh</code>, <code>CUTOVER_SRC_QUIETDOWN=0</code>, <code>CUTOVER_RELEASE_QUIETDOWN=0</code> + AS-IS 플러그인 증분(6.2 7번)</td><td><strong>[승인 3]</strong></td><td>env <code>JENKINS_VERSION=2.541.3</code>로 되돌림. 작업 필요 6.5 #7</td></tr>
-<tr><td>5b</td><td>증분 반영 (Windows)</td><td>robocopy <code>/MIR</code>(plugins 포함) → 7.4 격리·권한 → 기동 → 로그</td><td>이관 담당</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>6</td><td>업그레이드 재실행</td><td>6.4 2~9번 / 7.5 2~10번. stg·prd는 보관한 lock(<code>PLUGINS_LOCK_FILE</code>)</td><td>이관 담당</td><td>P2와 같은 절차</td></tr>
-<tr><td>7</td><td>재적용 Groovy</td><td>10.1의 재적용 대상</td><td>이관 담당</td><td>06이 2.541.3에서 이미 적용했으면 결과만 확인</td></tr></tbody></table></div>
-<details><summary>상세 (A 절차 · 원문 10.2)</summary><ol>
-        <li>온프레미스 해당 환경 빌드 정지: <span class="ok">확인</span> <code>POST /quietDown</code>(API 토큰) → 진행 중 빌드 종료 대기. <code>/cancelQuietDown</code>으로 바로 풀림 (2.346.3 기준 로컬 시험, 2.541.3은 <span class="chk">미확인</span>)</li>
-        <li>5장 명령으로 다시 백업 → S3. Windows는 <code>aws s3 sync</code>라 바뀐 파일만 올라감</li>
-        <li>AWS 쪽 스테이징 갱신: Rocky는 6.2의 <code>aws s3 cp | tar</code>를 빈 스테이징에 다시 풂, Windows는 7.3의 <code>aws s3 sync --delete</code></li>
-        <li>A 홈 반영 (2.580.2 그대로)
-          <ul>
-            <li>Rocky: <code>sudo TARGET_API_TOKEN=... ./06-cutover.sh</code> [승인 3]. <code>CUTOVER_SRC_QUIETDOWN=0</code> → 새 Jenkins 정지·백업 → 최종 rsync(<code>--delete</code>, <code>plugins/</code>·<code>nodes/</code> 제외) → <code>prepare-home.sh</code> → 기동·로그 검토 → 재적용 Groovy → URL → 05. 대기 해제는 <code>CUTOVER_RELEASE_QUIETDOWN=0</code>으로 두고 10.3에서 수동</li>
-            <li>Windows: 서비스 정지 → 스냅샷 → robocopy <code>/MIR</code>(<code>/XD plugins nodes</code>) → 7.4 격리·권한 → 기동 → 로그 검토 → 재적용</li>
-            <li>A 뒤: 온프레 플러그인 목록(<code>ref/plugins</code>, <code>plugins-asis.csv</code>)과 P1 목록을 비교해 새로 생긴 플러그인은 2.580.2 기준으로 받아 넣음(6.3 ②·7.5 ⑧)</li>
-          </ul>
-        </li>
-        <li>B 되돌림 주의: <span class="ok">확인</span> 루트 볼륨은 그 인스턴스의 현재·이전 루트에서 직접 만든 스냅샷으로만 교체 가능(스냅샷 사본 불가), 데이터 볼륨·네트워크는 유지됨. 홈 볼륨은 스냅샷에서 새 볼륨을 만들어 같은 장치 이름으로 바꿔 붙임(Rocky는 레이블 <code>jenkins-home</code>이라 fstab 그대로)</li>
-        <li>B는 되돌린 뒤 env의 <code>JENKINS_VERSION</code>을 2.541.3으로, 03·04 완료 표시는 그대로 둠(스냅샷 시점 값). 업그레이드 재실행은 <code>FORCE=1</code></li>
-      </ol></details>
+<div class="tbl"><table><thead><tr><th>항목</th><th>A. 2.580.2에 바로 반영</th><th>B. 2.541.3 복귀 → 증분 → 재업그레이드 (권장)</th></tr></thead><tbody>
+<tr><td>절차</td><td>quietDown → 재백업 → 06 rsync → 기동</td><td>quietDown → 재백업 → 스냅샷 복귀 → 증분 → 6.4·7.5 재실행 (보관 lock)</td></tr>
+<tr><td>홈 상태</td><td>2.541.3 설정 + 2.580.2, "전 갱신" 생략</td><td>P2와 같은 순서·버전</td></tr>
+<tr><td>위험</td><td>AWS 전용 설정 덮임, <code>plugins/</code> 제외로 새 플러그인 누락, P2 미검증</td><td>활성 창 길어짐, 443 재개방 또는 P2 파일 재사용</td></tr>
+<tr><td>근거</td><td>2.346.3 홈 → 2.580.2 rsync 통과 (28/28)</td><td>P2 작업 자체가 리허설</td></tr>
+<tr><td>실패 시</td><td>06 기동 전 백업</td><td>직전 스냅샷 (13장)</td></tr>
+</tbody></table></div>
+<div class="note"><strong>가장 강한 반론 (B).</strong> 활성 창이 길고, A도 로컬 시험을 통과한 경로. B가 합의한 창을 넘으면 dev만 A + 플러그인 목록 비교(5.1·11장 #2) 필수.</div>
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고·승인</th></tr></thead><tbody>
+<tr><td>1</td><td>온프레 quietDown (<code>POST /quietDown</code>, API 토큰) → 빌드 종료 대기</td><td>운영 승인. <span class="ok">확인</span> 2.346.3 / <span class="chk">미확인</span> 2.541.3</td></tr>
+<tr><td>2</td><td>재백업 → S3 (5장, Win은 sync 증분)</td><td>-</td></tr>
+<tr><td>3</td><td>AWS 정지 → 스냅샷 복귀 (루트 교체 + 홈 볼륨 교체)</td><td><span class="ok">확인</span> 문서 / <span class="chk">미확인</span> 절차</td></tr>
+<tr><td>4</td><td>스테이징 갱신 (Rocky 다시 풂, Win <code>sync --delete</code>)</td><td>삭제 파일 잔존 방지</td></tr>
+<tr><td>5a</td><td>Rocky <code>06-cutover.sh</code> + 플러그인 증분 (6.2 7번)</td><td><strong>[승인 3]</strong> env 2.541.3, 6.5 #7</td></tr>
+<tr><td>5b</td><td>Win robocopy <code>/MIR</code> (plugins 포함) → 격리·권한 → 기동</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>6</td><td>재업그레이드 (6.4 2~9 / 7.5 2~10), stg·prd는 보관 lock</td><td>P2와 같음</td></tr>
+<tr><td>7</td><td>재적용 Groovy</td><td>06이 이미 했으면 확인만</td></tr>
+</tbody></table></div>
+<details><summary>A 절차 · B 되돌림 상세</summary><ul>
+<li>5a env: <code>TARGET_API_TOKEN=... ./06-cutover.sh</code>, <code>CUTOVER_SRC_QUIETDOWN=0</code>, <code>CUTOVER_RELEASE_QUIETDOWN=0</code></li>
+<li>A Rocky: 06 [승인 3] 정지·백업 → rsync(<code>--delete</code>, plugins·nodes 제외) → <code>prepare-home.sh</code> → 기동 → 재적용 → URL → 05. 대기 해제는 10.3에서 수동</li>
+<li>A Windows: 정지 → 스냅샷 → robocopy <code>/MIR</code> (<code>/XD plugins nodes</code>) → 격리·권한 → 기동 → 재적용</li>
+<li>A 뒤: 온프레 플러그인 목록(<code>ref/plugins</code>, <code>plugins-asis.csv</code>)과 P1 비교 → 새 것은 2.580.2 기준 추가 (6.3 ②·7.5 ⑧)</li>
+<li>B 루트: <code>aws ec2 create-replace-root-volume-task --instance-id … --snapshot-id …</code> (인스턴스 running, 서비스만 정지). <span class="ok">확인</span> 같은 인스턴스 루트 스냅샷만 (사본 불가)</li>
+<li>B 홈: 스냅샷 → 새 볼륨 → 같은 장치 이름 (Rocky는 레이블이라 fstab 그대로)</li>
+<li>B 뒤: env <code>JENKINS_VERSION=2.541.3</code>, 03·04 완료 표시 유지, 재실행은 <code>FORCE=1</code></li>
+<li>quietDown은 <code>/cancelQuietDown</code>으로 바로 풀림</li>
+</ul></details>
 <h3>10.3 활성화</h3>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>노드·실행기</td><td>필요한 서비스 서버 노드 넣기(9장), 내장 노드 실행기 값 결정</td><td>이관 담당</td><td>-</td></tr>
-<tr><td>2</td><td>Jenkins Location URL</td><td>새 주소로</td><td>이관 담당</td><td><span class="ok">확인</span> GitLab 커밋 상태 링크에 쓰임</td></tr>
-<tr><td>3</td><td>대기 해제</td><td>큐 비우기 → <code>00-migration-quiet-down.groovy</code> 삭제 → 비활성 목록 job 켬 → <code>/cancelQuietDown</code> → 서비스 자동 시작으로(Rocky <code>enable</code>, Windows Automatic)</td><td>이관 담당</td><td>순서 지킴</td></tr>
-<tr><td>4</td><td>트래픽 전환</td><td>보안 그룹 "활성 후" 개방 → DNS 전환(또는 웹훅 변경)</td><td>이관 담당·네트워크</td><td>-</td></tr>
-<tr><td>5</td><td>웹훅 확인</td><td>Secret token 일치, 사설 IP면 GitLab 로컬 네트워크 허용</td><td>이관 담당</td><td><span class="ok">확인</span> 토큰 없으면 403</td></tr>
-<tr><td>6</td><td>배포 확인</td><td>P2 dev → 온프레미스 dev Service Apps, P2 stg(dev 확인 뒤), P3 운영</td><td><strong>담당자 입회</strong></td><td>실제 대상에 배포됨</td></tr>
-<tr><td>7</td><td>온프레미스 유지</td><td>같은 환경 온프레미스는 quietDown 유지 → 배포 확인이 끝나면 12장</td><td>운영 승인</td><td>양쪽 동시 빌드 금지</td></tr></tbody></table></div>
-<div class="note"><strong>양쪽에서 같은 job이 돌지 않게 함.</strong> 같은 배포 job이 온프레미스와 AWS에서 함께 돌면 배포가 두 번 나가고 Nexus에 같은 버전이 중복으로 올라감. 활성화한 환경의 온프레미스 Jenkins는 10.2 1번부터 quietDown 상태임.</div>
-<details><summary>상세 (원문 10.3)</summary><ol>
-        <li>필요한 서비스 서버 노드를 넣음(9장), 내장 노드 실행기를 AS-IS 값으로 되돌릴지 결정 (컨트롤러에서 빌드하던 job이 있는 경우)</li>
-        <li>Jenkins Location URL을 새 주소로 (기존 가이드 10장. <span class="ok">확인</span> GitLab 커밋 상태 링크가 이 값으로 만들어짐)</li>
-        <li>큐 비우기 → <code>init.groovy.d/00-migration-quiet-down.groovy</code> 삭제 → 8장 비활성 목록의 job 다시 켬 → <code>/cancelQuietDown</code></li>
-        <li>보안 그룹을 "활성 후" 기준으로 엶 → DNS 전환(또는 웹훅 변경)</li>
-        <li><span class="ok">확인</span> 웹훅: GitLab 플러그인 <code>/project</code> 인증이 켜져 있으면 비밀 토큰 없이 403. job 트리거와 GitLab 웹훅의 Secret token이 같아야 함. Jenkins 주소가 사설 IP면 GitLab 관리자 설정의 로컬 네트워크 허용이 필요함 (기존 가이드 10장, 로컬 시험)</li>
-        <li>대표 job으로 배포 확인: P2 dev → 온프레미스 dev Service Apps, P2 stg, P3 운영. 배포 job은 실제 대상에 나가므로 담당자 입회로 함</li>
-        <li>온프레미스 같은 환경은 quietDown 유지 (양쪽 동시 빌드 금지). 배포 확인이 끝난 뒤 12장으로 감</li>
-      </ol></details>
-<h3>10.4 Phase별 차이</h3>
-<div class="tbl">
-        <table>
-          <thead><tr><th>Phase</th><th>Jenkins 작업 (순서)</th><th>GitLab·Nexus 주소</th><th>주의</th></tr></thead>
-          <tbody>
-            <tr><td>P1</td><td>6대 2.541.3 설치·복원 → 정지 기동·백업 검증 → 정지 → 스냅샷. <strong>활성 없음</strong></td><td>온프레미스 그대로 (AWS는 연결 차단)</td><td>온프레미스 6대 계속 운영. AWS 6대는 8장 상태</td></tr>
-            <tr><td>P2</td><td>① 6대 2.580.2 업그레이드·검증 → ② dev 10.2·10.3 → ③ dev 배포 확인 → ④ 온프레 dev Deprecated(12장) → ⑤ stg 10.2·10.3 → ⑥ stg 배포 확인 → ⑦ 온프레 stg Deprecated. prd는 ①만</td><td>온프레미스 그대로</td><td>stg 활성은 dev 배포 확인(③) 뒤. Jenkins dev·stg는 아직 온프레미스 GitLab·Nexus를 봄. AWS GitLab은 싱크 대시보드로 반영 중이므로 AWS GitLab에 복원된 웹훅이 AWS Jenkins를 부르지 않게 함 <span class="chk">미확인</span> (동기화 push가 push 웹훅을 일으키는지 확인 필요)</td></tr>
-            <tr><td>P3</td><td>① GitLab·Nexus 운영 전환 완료 확인 → ② prd 10.2·10.3 → ③ 운영 배포 확인 → ④ 온프레 prd Deprecated</td><td>dev·stg·prd 모두 AWS GitLab·Nexus로 (도메인 재사용이면 DNS, 아니면 job·설정 파일의 주소 변경)</td><td><span class="chk">미확인</span> 순서는 v3 그림·결정에서 정함. GitLab 연결(<code>api</code> 범위 토큰)을 AWS GitLab 토큰으로 바꿈. prd는 P2 업그레이드 뒤 가장 오래 대기 → 10.2 B 권장</td></tr>
-            <tr><td>P4</td><td>변화 없음 (전체 활성)</td><td>AWS</td><td>온프레미스 Jenkins 없음</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고·승인</th></tr></thead><tbody>
+<tr><td>1</td><td>서비스 서버 노드 추가 (9장), 내장 실행기 값 결정</td><td>-</td></tr>
+<tr><td>2</td><td>Jenkins Location URL → 새 주소</td><td><span class="ok">확인</span> 커밋 상태 링크에 쓰임</td></tr>
+<tr><td>3</td><td>큐 비움 → quietDown groovy 삭제 → 목록 job 켬 → <code>/cancelQuietDown</code> → 자동 시작</td><td>순서 지킴 (Rocky enable, Win Automatic)</td></tr>
+<tr><td>4</td><td>SG "활성 후" 개방 → DNS(또는 웹훅) 전환</td><td>이관 담당·네트워크</td></tr>
+<tr><td>5</td><td>웹훅 Secret token 일치, 사설 IP면 GitLab 로컬 네트워크 허용</td><td><span class="ok">확인</span> 토큰 없으면 403</td></tr>
+<tr><td>6</td><td>배포 확인: P2 dev → stg, P3 운영</td><td><strong>담당자 입회</strong> (실제 배포)</td></tr>
+<tr><td>7</td><td>같은 환경 온프레 quietDown 유지 → 확인 후 12장</td><td>운영 승인, 동시 빌드 금지</td></tr>
+</tbody></table></div>
+<div class="note"><strong>같은 job 양쪽 실행 금지.</strong> 배포 2번·Nexus 같은 버전 중복. 활성 환경의 온프레는 10.2 1번부터 quietDown.</div>
+<h3>10.4 Phase별 주의</h3>
+<div class="tbl"><table><thead><tr><th>Phase</th><th>주의</th></tr></thead><tbody>
+<tr><td>P1</td><td>활성 없음. 온프레 6대 운영, AWS 6대는 8장 상태</td></tr>
+<tr><td>P2</td><td>stg 활성은 dev 확인 뒤. AWS GitLab 복원 웹훅이 AWS Jenkins를 부르지 않게 <span class="chk">미확인</span></td></tr>
+<tr><td>P3</td><td>GitLab 연결 토큰(<code>api</code>)을 AWS GitLab 것으로. prd는 가장 오래 대기 → 10.2 B. 순서 <span class="chk">미확인</span></td></tr>
+<tr><td>P4</td><td>온프레 Jenkins 없음</td></tr>
+</tbody></table></div>
 </section>
 
     <section id="s11">
 <h2>11. 검증</h2>
-<ul><li>P1 = 백업 검증(같은 버전이라 차이가 나면 백업·복원 문제), P2 = 업그레이드 검증(P1과 비교해 차이가 나면 업그레이드 문제)</li></ul>
-<div class="tbl"><table class="checklist"><thead><tr><th>#</th><th>시점</th><th>검증 항목</th><th>결과</th></tr></thead><tbody><tr><td>1</td><td>P1·P2</td><td>job·뷰·폴더 수가 온프레미스와 같음 (Rocky는 05-verify.sh 비교표)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>2</td><td>P1·P2</td><td>기동 로그에 플러그인 로드 실패가 없음, Manage Old Data 검토. P1은 플러그인 목록·버전이 AS-IS와 같음(2장 플러그인 행)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>3</td><td>P1·P2</td><td>자격증명이 복호화됨 (온프레미스와 <code>cred-hashes.groovy</code> 해시 비교, 자격증명을 쓰는 job의 시험 빌드)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>4</td><td>P1·P2</td><td>로그인: 내장 사용자, LDAP 계정 각각 (2.541.3 홈 기준 첫 확인)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>5</td><td>P1·P2</td><td>빌드 이력이 보이고 다음 빌드 번호가 이어짐</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>6</td><td>P1·P2</td><td>컨트롤러 버전·Java: P1 <code>2.541.3</code>·Java 21, P2 <code>2.580.2</code>·Java 21 (<code>X-Jenkins</code> 헤더, <code>/manage/systemInfo</code>의 <code>java.version</code>)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>7</td><td>P1 끝</td><td>업그레이드 직전 스냅샷(루트 + 홈/데이터 볼륨)이 completed, 서비스 정지 상태에서 찍음</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>8</td><td>P2</td><td>유형별 대표 job 빌드(Freestyle, Pipeline, Maven 프로젝트 유형). 시험 빌드는 배포 job을 빼고 함</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>9</td><td>P2</td><td>스크립트 승인(Script Approval) 재요청 여부</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>10</td><td>P1·P2</td><td>Windows: 서비스가 지정한 계정으로 돌고, <code>jenkins.xml</code>의 힙·홈 경로가 적용됨 (<code>/manage/systemInfo</code>의 <code>JENKINS_HOME</code>·<code>-Xmx</code>). P2는 MSI 업그레이드 뒤 반드시</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>11</td><td>P1</td><td>Windows: 절대 경로를 쓰는 job(2장)이 새 경로에서 동작함</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>12</td><td>P1·P2 대기</td><td>대기 중: 기동 후 일정 시간 지나도 빌드 번호가 늘지 않음, 큐 외에 실행 중 빌드 없음 (prd는 P3까지)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>13</td><td>활성 전</td><td>에이전트가 Java 21로 붙음 (Versions Node Monitors 또는 노드 로그)</td><td><span class="box" aria-hidden="true"></span></td></tr>
-<tr><td>14</td><td>활성 후</td><td>웹훅 → 빌드 시작, 빌드 결과 → GitLab 커밋 상태, Nexus 받기·올리기, 해당 환경 배포. <strong>이 항목이 끝나야 12장</strong></td><td><span class="box" aria-hidden="true"></span></td></tr></tbody></table></div>
+<ul>
+<li>P1 = 백업 검증 (차이 → 백업·복원 문제), P2 = 업그레이드 검증 (P1 대비 차이 → 업그레이드 문제)</li>
+</ul>
+<div class="tbl"><table class="checklist"><thead><tr><th>#</th><th>시점</th><th>검증 항목</th><th>결과</th></tr></thead><tbody>
+<tr><td>1</td><td>P1·P2</td><td>job·뷰·폴더 수 = 온프레 (Rocky 05 비교표)</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>2</td><td>P1·P2</td><td>플러그인 로드 실패 0, Old Data 검토. P1은 목록·버전 = AS-IS</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>3</td><td>P1·P2</td><td>자격증명 복호화 (<code>cred-hashes.groovy</code> 비교, 시험 빌드)</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>4</td><td>P1·P2</td><td>로그인: 내장 사용자·LDAP 각각</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>5</td><td>P1·P2</td><td>빌드 이력 보임, 다음 빌드 번호 이어짐</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>6</td><td>P1·P2</td><td>P1 <code>2.541.3</code>, P2 <code>2.580.2</code>, 둘 다 Java 21 (<code>X-Jenkins</code>, <code>/manage/systemInfo</code>)</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>7</td><td>P1 끝</td><td>직전 스냅샷(루트+홈) completed, 정지 상태에서 찍음</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>8</td><td>P2</td><td>대표 job 빌드 (Freestyle·Pipeline·Maven, 배포 job 제외)</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>9</td><td>P2</td><td>Script Approval 재요청 여부</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>10</td><td>P1·P2</td><td>Win: 계정·힙·홈 적용 (<code>systemInfo</code>). P2는 MSI 뒤 필수</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>11</td><td>P1</td><td>Win: 절대 경로 job이 새 경로에서 동작</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>12</td><td>P1·P2 대기</td><td>대기 중 빌드 번호 안 늚, 실행 중 빌드 없음 (prd는 P3까지)</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>13</td><td>활성 전</td><td>에이전트가 Java 21로 접속 (Node Monitors·노드 로그)</td><td><span class="box" aria-hidden="true"></span></td></tr>
+<tr><td>14</td><td>활성 후</td><td>웹훅·커밋 상태·Nexus·배포. <strong>끝나야 12장</strong></td><td><span class="box" aria-hidden="true"></span></td></tr>
+</tbody></table></div>
 </section>
 
     <section id="s12">
 <h2>12. 온프레미스 Deprecated <span class="tag-new">일괄 전환</span></h2>
 <div class="flow"><span class="chip">P1<br><small>Deprecated 없음 · 6대 운영</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-dep">P2 dev<br><small>AWS dev 배포 확인 뒤</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-dep">P2 stg<br><small>AWS stg 배포 확인 뒤</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-dep">P3 prd<br><small>AWS 운영 배포 확인 뒤</small></span></div>
-<ul><li>활성 환경의 배포 확인(11장 #14)이 끝난 환경만, 같은 환경 온프레미스를 단계적으로 내림. 온프레미스 변경이므로 단계마다 운영 승인</li><li>P2에 prd 온프레미스는 그대로 운영(AWS prd는 업그레이드 뒤 대기)</li></ul>
-<div class="tbl"><table><thead><tr><th>순서</th><th>작업</th><th>명령/확인</th><th>담당·승인</th><th>비고</th></tr></thead><tbody><tr><td>1</td><td>관찰 기간</td><td>quietDown 유지 + 8장 Groovy로 잡 비활성, 서비스는 유지(롤백용)</td><td>운영 승인</td><td><span class="chk">미확인</span> 기간 합의</td></tr>
-<tr><td>2</td><td>호출 0건 확인</td><td>접속 로그에서 웹훅·API·CLI 호출 (ASIS 확인항목 1.7)</td><td>이관 담당</td><td>남은 호출처에 새 주소 공지</td></tr>
-<tr><td>3</td><td>서비스 정지·자동 시작 해제</td><td>Rocky <code>systemctl disable --now jenkins</code> / Windows <code>Set-Service &lt;이름&gt; -StartupType Disabled</code></td><td>운영 승인</td><td>AS-IS 설치 형태에 맞게</td></tr>
-<tr><td>4</td><td>최종 보관본</td><td>정지 홈을 5장 방식으로 S3에 1회 더, <code>master.key</code> 별도, 수명 주기</td><td>이관 담당</td><td>감사·조회용</td></tr>
-<tr><td>5</td><td>접속 수단 폐기</td><td>SSH 키(<code>authorized_keys</code>), 인바운드 에이전트, API 토큰, 전용 PAT·deploy key, 웹훅</td><td>운영 승인</td><td>공유 자격증명 교체 대상 결정(14장)</td></tr>
-<tr><td>6</td><td>네트워크</td><td>온프레미스 → S3, 안 쓰는 AWS ↔ 온프레미스 경로 닫음</td><td>네트워크</td><td>P3 후 이중 경로 전체</td></tr>
-<tr><td>7</td><td>홈 삭제</td><td>롤백 시한 후 홈(<code>secrets/</code> 포함)·리허설 복사본·스테이징 삭제, 기록</td><td>운영 승인</td><td>이후 롤백 불가</td></tr>
-<tr><td>8</td><td>정리</td><td>DNS·모니터링·문서에서 온프레미스 Jenkins 제거</td><td>이관 담당</td><td>-</td></tr></tbody></table></div>
-<details><summary>상세 (원문)</summary><ol>
-        <li><strong>관찰 기간</strong> (합의한 기간 <span class="chk">미확인</span>): 온프레미스는 quietDown 유지 + 8장 Groovy로 잡 비활성. 서비스는 띄워 둬 롤백할 수 있게 함</li>
-        <li><strong>호출 0건 확인</strong>: 접속 로그에서 웹훅·API·CLI 호출이 오지 않는지 봄 (ASIS 확인항목 1.7의 접속 로그 명령). 남은 호출처는 새 주소로 바꾸게 공지</li>
-        <li><strong>서비스 정지·자동 시작 해제</strong>: Rocky <code>systemctl disable --now jenkins</code>(AS-IS 설치 형태에 맞게), Windows <code>Stop-Service &lt;이름&gt;; Set-Service &lt;이름&gt; -StartupType Disabled</code></li>
-        <li><strong>최종 보관본</strong>: 정지 상태 홈을 5장 방식으로 S3에 한 번 더 올림(감사·조회용). <code>master.key</code>는 별도 경로. 수명 주기로 삭제 기한 지정</li>
-        <li><strong>접속 수단 폐기</strong>
-          <ul>
-            <li>온프레미스 컨트롤러가 서비스 서버에 접속하던 SSH 키를 서비스 서버 <code>authorized_keys</code>에서 제거, 인바운드 에이전트 서비스 제거</li>
-            <li>온프레미스 Jenkins 사용자들의 API 토큰, 온프레미스 Jenkins 전용 GitLab PAT·deploy key, 웹훅(온프레미스 Jenkins 주소를 가리키는 것) 폐기</li>
-            <li>양쪽이 같은 값을 가진 자격증명(552개 중 운영 자격증명)은 Deprecated 뒤 AWS 쪽에서 교체할 대상을 정함 (14장)</li>
-          </ul>
-        </li>
-        <li><strong>네트워크</strong>: 온프레미스 → S3 업로드 경로, 더는 쓰지 않는 AWS ↔ 온프레미스 경로를 닫음 (P3 후 이중 경로 전체)</li>
-        <li><strong>홈 삭제</strong>: 롤백 판단 시한이 지나면 온프레미스 홈(<code>secrets/</code> 포함)과 리허설 복사본·스테이징을 지우고 기록을 남김</li>
-        <li>DNS·모니터링·문서에서 온프레미스 Jenkins를 뺌</li>
-      </ol></details>
+<ul>
+<li>배포 확인(11장 #14) 끝난 환경만 단계적으로, 단계마다 운영 승인</li>
+<li>P2 동안 온프레 prd는 운영 (AWS prd는 대기)</li>
+</ul>
+<div class="tbl"><table><thead><tr><th>#</th><th>작업</th><th>비고·승인</th></tr></thead><tbody>
+<tr><td>1</td><td>관찰: quietDown + 잡 비활성, 서비스 유지 (롤백용)</td><td>운영 승인. <span class="chk">미확인</span> 기간 합의</td></tr>
+<tr><td>2</td><td>접속 로그로 호출 0건 확인 (ASIS 1.7)</td><td>남은 호출처에 새 주소 공지</td></tr>
+<tr><td>3</td><td>서비스 정지·자동 시작 해제</td><td>운영 승인, AS-IS 형태에 맞게</td></tr>
+<tr><td>4</td><td>최종 보관본 → S3 (<code>master.key</code> 별도, 수명 주기)</td><td>감사·조회용</td></tr>
+<tr><td>5</td><td>접속 수단 폐기 (SSH 키·에이전트·API 토큰·PAT·deploy key·웹훅)</td><td>운영 승인. 공유 자격증명 교체 대상 (14장)</td></tr>
+<tr><td>6</td><td>온프레 → S3·안 쓰는 경로 닫음</td><td>네트워크. P3 후 전체</td></tr>
+<tr><td>7</td><td>롤백 시한 후 홈(<code>secrets/</code> 포함)·복사본·스테이징 삭제·기록</td><td>운영 승인. <strong>이후 롤백 불가</strong></td></tr>
+<tr><td>8</td><td>DNS·모니터링·문서에서 제거</td><td>-</td></tr>
+</tbody></table></div>
+<details><summary>명령 (3번)</summary><ul>
+<li>Rocky <code>systemctl disable --now jenkins</code> / Windows <code>Stop-Service &lt;이름&gt;; Set-Service &lt;이름&gt; -StartupType Disabled</code></li>
+<li>5번 SSH 키는 서비스 서버 <code>authorized_keys</code>에서 제거</li>
+</ul></details>
 </section>
 
     <section id="s13">
 <h2>13. 롤백</h2>
 <div class="flow"><span class="chip">P1 복원 중<br><small>04 백업·첫 기동 전 스냅샷</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-s3">P2 업그레이드 ~ 활성 전<br><small>업그레이드 직전 스냅샷(2.541.3)</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">활성 후~온프레 서비스 정지 전<br><small>DNS·웹훅 되돌림</small></span><span class="arr" aria-hidden="true">→</span><span class="chip">서비스 정지 후~홈 삭제 전<br><small>온프레 재기동 후 동일</small></span><span class="arr" aria-hidden="true">→</span><span class="chip chip-dep">홈 삭제 후<br><small>롤백 불가</small></span></div>
-<div class="tbl">
-        <table>
-          <thead><tr><th>시점</th><th>방법</th><th>온프레미스 영향</th></tr></thead>
-          <tbody>
-            <tr><td>P1 복원 중 (2.541.3)</td><td>AWS 쪽은 첫 기동 직전 백업(Rocky 04 <code>backup_home</code>, Windows 7.4 스냅샷)에서 다시 시작. 같은 버전이라 다시 복원해도 됨</td><td>없음 (6대 운영 중)</td></tr>
-            <tr><td><strong>P2 업그레이드 중·후 ~ 활성 전</strong> <span class="tag-new">일괄 전환</span></td><td>Jenkins 정지 → 루트 볼륨을 업그레이드 직전 스냅샷으로 교체(<code>create-replace-root-volume-task</code>, 인스턴스 running) + 홈(데이터) 볼륨을 같은 시점 스냅샷의 새 볼륨으로 교체 → P1에서 검증한 2.541.3 상태 → 원인(플러그인·Java·<code>jenkins.xml</code>) 고친 뒤 업그레이드 재실행</td><td>없음 (해당 환경 온프레미스 운영 중)</td></tr>
-            <tr><td>활성 후 ~ 온프레미스 서비스 정지 전</td><td>AWS 해당 환경 quietDown → 온프레미스 잡 비활성 해제(목록) → <code>/cancelQuietDown</code> → DNS·웹훅 되돌림. 서비스 서버 에이전트는 온프레미스 노드 설정의 JavaPath가 바뀌었으면 되돌림</td><td>온프레미스로 되돌아감</td></tr>
-            <tr><td>서비스 정지 후 ~ 홈 삭제 전</td><td>온프레미스 서비스를 다시 켠 뒤 위와 같음. 정지 기간의 빌드는 AWS에만 있음</td><td>같음</td></tr>
-            <tr><td>홈 삭제 후</td><td>롤백 불가</td><td>-</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>시점</th><th>방법</th><th>온프레 영향</th></tr></thead><tbody>
+<tr><td>P1 복원 중</td><td>첫 기동 직전 백업(04 <code>backup_home</code> / 7.4 스냅샷)에서 재시작</td><td>없음</td></tr>
+<tr><td><strong>P2 업그레이드 ~ 활성 전</strong> <span class="tag-new">일괄 전환</span></td><td>정지 → 루트·홈 볼륨을 직전 스냅샷으로 교체 → 원인 수정 후 재업그레이드</td><td>없음</td></tr>
+<tr><td>활성 후 ~ 온프레 정지 전</td><td>AWS quietDown → 온프레 잡 해제 → <code>/cancelQuietDown</code> → DNS·웹훅 복귀</td><td>온프레로 복귀</td></tr>
+<tr><td>정지 후 ~ 홈 삭제 전</td><td>온프레 재기동 후 위와 같음 (정지 기간 빌드는 AWS에만)</td><td>같음</td></tr>
+<tr><td>홈 삭제 후</td><td>롤백 불가</td><td>-</td></tr>
+</tbody></table></div>
 <ul>
-        <li>업그레이드만 되돌리려면 반드시 스냅샷을 씀. <span class="ok">확인</span> 2.580.2가 한 번 저장한 홈은 2.541.3에서 쓰지 않음(기존 가이드 11장과 같은 이유) → <code>dnf downgrade</code>나 MSI 재설치로 코어만 내리지 않음</li>
-        <li><span class="ok">확인</span> 루트 볼륨 교체는 그 인스턴스의 현재·이전 루트에서 직접 만든 스냅샷만 쓸 수 있음(사본 불가), 데이터 볼륨·IP는 유지 (AWS 문서)</li>
-        <li>활성 뒤에 AWS 안에서 2.541.3 스냅샷으로 되돌리면 그 뒤 AWS 빌드·설정이 사라짐 → 활성 뒤 롤백은 온프레미스로 되돌리는 쪽을 씀</li>
-        <li>업그레이드 직전 스냅샷은 해당 환경 롤백 시한(P3 prd는 P3 롤백 시한)까지 보관. 보관 기한·비용은 S3 삭제 기한과 같이 합의 <span class="chk">미확인</span></li>
-        <li>AWS에서 돈 빌드의 이력은 온프레미스로 되돌릴 수 없음</li>
-        <li>P3 롤백은 GitLab·Nexus 롤백(싱크 대시보드 역방향 동기화 등)과 묶여 있음 → 각 작업가이드와 같은 시한을 씀</li>
-      </ul>
+<li>업그레이드만 되돌릴 땐 스냅샷. <span class="ok">확인</span> 2.580.2가 저장한 홈은 2.541.3에서 안 씀 → <code>dnf downgrade</code>·MSI 재설치 금지</li>
+<li>원인 예: 플러그인·Java·<code>jenkins.xml</code>. 온프레 노드 JavaPath를 바꿨으면 활성 후 롤백 때 되돌림</li>
+<li>활성 뒤 AWS 안에서 스냅샷 복귀 = 이후 빌드·설정 소실 → 온프레 복귀를 씀</li>
+<li>직전 스냅샷은 환경 롤백 시한까지 보관 (기한·비용 <span class="chk">미확인</span> 합의)</li>
+<li>AWS 빌드 이력은 온프레로 못 되돌림</li>
+<li>P3 롤백은 GitLab·Nexus 롤백(역방향 동기화)과 같은 시한</li>
+</ul>
 </section>
 
     <section id="s14">
 <h2>14. 병행 기간(P1~P3) 보안 위험 <span class="tag-new">일괄 전환</span></h2>
-<div class="tbl">
-        <table>
-          <thead><tr><th>위험</th><th>Jenkins에서의 모습</th><th>대응</th></tr></thead>
-          <tbody>
-            <tr><td>구버전 취약점 노출</td><td>온프레미스 2.541.3(Java 17 마지막 LTS)이 P3까지 운영, AWS도 P1~P2 업그레이드 전까지 2.541.3. 이후 공개되는 보안 권고가 패치 없이 노출됨. <span class="ok">확인</span> Windows Server 2016은 연장 지원이 2027-01-13에 끝남(이후 ESU)</td><td>병행 기간 상한, 온프레미스 Jenkins 접근 IP 제한, Jenkins 보안 권고(jenkins.io/security/advisories) 주간 확인. P3를 2027-01 전에 끝내거나 ESU 검토</td></tr>
-            <tr><td>자격증명·<code>master.key</code> 양쪽 존재</td><td>552개 자격증명과 <code>secrets/</code>가 P1부터 AWS 6대에도 있음. P1~P2에 대기 중인 6대(prd는 P3까지)에 운영 자격증명이 있음. 업그레이드 직전 스냅샷에도 같은 비밀값이 들어감</td><td>대기 중인 AWS 인바운드는 이관 담당자 IP만, 관리자 계정 최소화, 스크립트 콘솔 접근 = 전체 자격증명 접근으로 봄. 교체할 때는 양쪽 동시 적용. Deprecated 후 온프레미스 홈·백업 폐기(12장), 스냅샷은 KMS 암호화·보관 기한</td></tr>
-            <tr><td>S3 백업에 비밀값 포함</td><td>홈 백업에 <code>credentials.xml</code>·<code>secrets/</code>(키 제외)가 들어감</td><td>SSE-KMS, <code>master.key</code> 분리 보관, 버킷·키 정책으로 역할 제한, 수명 주기 삭제 기한, CloudTrail로 접근 기록</td></tr>
-            <tr><td>계정·권한 이중 관리</td><td>LDAP 연동이 양쪽에 있고, 내장 사용자·권한 매트릭스는 복원 시점 값으로 갈라짐</td><td>양쪽 같은 LDAP, 병행 기간 권한 변경 동결. 퇴사자 차단은 LDAP에서 하고 내장 사용자는 양쪽에서 확인</td></tr>
-            
-            <tr><td>이중 네트워크 경로</td><td>AWS ↔ 온프레미스 경로(GitLab·Nexus·서비스 서버·웹훅·S3 업로드)</td><td>환경별 보안 그룹, 필요한 Phase에만 개방, P3 후 닫기(4.3·12장)</td></tr>
-            <tr><td>웹훅 secret·deploy key·토큰 복제</td><td>job 트리거 Secret token, GitLab 연결 토큰, SSH 배포 키가 양쪽에 같음</td><td>Deprecated 때 온프레미스 쪽 폐기 확인(12장), P3 후 GitLab 연결 토큰은 AWS GitLab에서 새로 발급</td></tr>
-            <tr><td>Windows 서비스 계정</td><td>도메인 서비스 계정 비밀번호가 양쪽 서버에서 쓰임. MSI 무인 설치의 <code>SERVICE_PASSWORD</code>는 명령줄·설치 로그에 남을 수 있음 <span class="chk">미확인</span></td><td>비밀번호는 대화형 입력(7.2), 환경별 계정 분리 검토, Deprecated 후 온프레미스 쪽 "Log on as a service" 권한 회수</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>위험</th><th>Jenkins에서의 모습</th><th>대응</th></tr></thead><tbody>
+<tr><td>구버전 취약점</td><td>온프레 2.541.3이 P3까지, AWS도 업그레이드 전까지. <span class="ok">확인</span> Win2016 연장 지원 2027-01-13 종료</td><td>병행 상한, IP 제한, 보안 권고 주간 확인, P3를 2027-01 전 완료 또는 ESU</td></tr>
+<tr><td>자격증명·<code>master.key</code> 양쪽</td><td>552개·secrets가 P1부터 AWS 6대·스냅샷에도</td><td>대기 중 인바운드는 담당자 IP만, 관리자 최소화, 교체는 양쪽 동시</td></tr>
+<tr><td>S3 백업에 비밀값</td><td><code>credentials.xml</code>·<code>secrets/</code>(키 제외) 포함</td><td>SSE-KMS, 키 분리, 정책 제한, 수명 주기, CloudTrail</td></tr>
+<tr><td>계정·권한 이중 관리</td><td>LDAP 양쪽, 내장 사용자·권한은 갈라짐</td><td>같은 LDAP, 권한 변경 동결, 퇴사자 양쪽 확인</td></tr>
+<tr><td>이중 네트워크</td><td>AWS ↔ 온프레 (GitLab·Nexus·서버·웹훅·S3)</td><td>환경별 SG, 필요한 Phase만, P3 후 닫기</td></tr>
+<tr><td>웹훅 secret·키·토큰 복제</td><td>트리거 토큰·GitLab 토큰·배포 키가 양쪽 같음</td><td>Deprecated 때 온프레 폐기, P3 후 GitLab 토큰 재발급</td></tr>
+<tr><td>Win 서비스 계정</td><td>비번 양쪽 사용, <code>SERVICE_PASSWORD</code> 로그 잔존 가능 <span class="chk">미확인</span></td><td>대화형 입력(7.2), 환경별 분리 검토, 온프레 권한 회수</td></tr>
+</tbody></table></div>
+<ul>
+<li>스크립트 콘솔 접근 = 전체 자격증명 접근으로 봄</li>
+<li>Deprecated 후 온프레 홈·백업 폐기(12장), 스냅샷은 KMS 암호화·보관 기한</li>
+</ul>
 </section>
 
     <section id="sv">
 <h2>검증 결과</h2>
 <ul>
-<li>새로 시험한 것 없음. 이번 방식 변경의 공식 문서 확인은 3.4</li>
-<li>사용 근거: 기존 가이드 로컬 Docker 결과(2026-11-16, Tomcat 9.0.83 + 2.346.3 → Rocky 9 + 2.580.2), <code>migration-scripts/jenkins/RESULT.md</code>(2026-11-17, 28/28 PASS)</li>
+<li>새로 시험한 것 없음. 방식 변경의 공식 문서 확인은 3.4</li>
+<li>근거: 기존 가이드 로컬 Docker (2026-11-16, Tomcat 9.0.83 + 2.346.3 → Rocky 9 + 2.580.2), <code>migration-scripts/jenkins/RESULT.md</code> (2026-11-17, 28/28 PASS)</li>
 </ul>
-<div class="tbl">
-        <table>
-          <thead><tr><th>항목</th><th>상태</th></tr></thead>
-          <tbody>
-            <tr><td>Rocky 00~06 (원격 SSH 소스, 2.346.3 홈)</td><td><span class="ok">확인</span> 28/28 PASS</td></tr>
-            <tr><td>quietDown 기동 차단, 실행기 0, 아웃바운드 검사</td><td><span class="ok">확인</span> 로컬 시험</td></tr>
-            <tr><td>에이전트 Java 21 필수, JavaPath, 빌드 JDK 8</td><td><span class="ok">확인</span> 로컬 시험</td></tr>
-            <tr><td>웹훅 비밀 토큰·커밋 상태·로컬 네트워크 설정 (GitLab EE 19.5.4)</td><td><span class="ok">확인</span> 로컬 시험</td></tr>
-            <tr><td>2.541.3 같은 버전 복원(AS-IS 플러그인, Java 21)</td><td><span class="chk">미확인</span> 시험 안 함</td></tr>
-            <tr><td>Rocky <code>dnf</code> 2.541.3 → 2.580.2 제자리 업그레이드, 플러그인 전·후 갱신</td><td><span class="chk">미확인</span> 시험 안 함</td></tr>
-            <tr><td>Windows MSI 2.541.3 → 2.580.2 덮어 설치, <code>jenkins.xml</code> 복구</td><td><span class="chk">미확인</span> 시험 안 함 (동작은 <code>jenkins.wxs</code> 소스로만 확인)</td></tr>
-            <tr><td>스냅샷 되돌림(루트 볼륨 교체 + 홈 볼륨 교체), 10.2 B</td><td><span class="chk">미확인</span> 시험 안 함</td></tr>
-            <tr><td>S3 경유 전송(tar 스트림, s3 sync), 루프백 SSH 스테이징 소스</td><td><span class="chk">미확인</span> 시험 안 함</td></tr>
-            <tr><td>Windows 7장 전체 (MSI, 서비스 계정, robocopy, PIMT, 격리, 권한)</td><td><span class="chk">미확인</span> 시험 안 함</td></tr>
-            <tr><td>8장 잡 비활성 Groovy</td><td><span class="chk">미확인</span> 시험 안 함</td></tr>
-          </tbody>
-        </table>
-      </div>
+<div class="tbl"><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
+<tr><td>Rocky 00~06 (원격 SSH 소스, 2.346.3 홈)</td><td><span class="ok">확인</span> 28/28 PASS</td></tr>
+<tr><td>quietDown 기동 차단, 실행기 0, 아웃바운드 검사</td><td><span class="ok">확인</span> 로컬</td></tr>
+<tr><td>에이전트 Java 21 필수, JavaPath, 빌드 JDK 8</td><td><span class="ok">확인</span> 로컬</td></tr>
+<tr><td>웹훅 토큰·커밋 상태·로컬 네트워크 (GitLab EE 19.5.4)</td><td><span class="ok">확인</span> 로컬</td></tr>
+<tr><td>2.541.3 같은 버전 복원 (AS-IS 플러그인, Java 21)</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>Rocky <code>dnf</code> 제자리 업그레이드, 플러그인 전·후 갱신</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>Win MSI 덮어 설치, <code>jenkins.xml</code> 복구</td><td><span class="chk">미확인</span> 미시험 (소스로만 확인)</td></tr>
+<tr><td>스냅샷 되돌림 (루트·홈 교체), 10.2 B</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>S3 경유 전송, 루프백 SSH 스테이징</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>Windows 7장 전체</td><td><span class="chk">미확인</span> 미시험</td></tr>
+<tr><td>8장 잡 비활성 Groovy</td><td><span class="chk">미확인</span> 미시험</td></tr>
+</tbody></table></div>
 </section>
 
     <section id="s15">
 <h2>15. 작업 전 확인 필요</h2>
-<div class="tbl"><table><thead><tr><th>#</th><th>확인 항목</th><th>상태</th></tr></thead><tbody><tr><td>1</td><td>6대 각각의 AS-IS 버전·설치 형태·컨트롤러 Java (2.541.3인지, 2장) → <strong>P1 복원 버전이 이 값으로 정해짐</strong></td><td><span class="chk">미확인</span></td></tr>
-<tr><td>2</td><td>AS-IS가 2.541 미만이면 같은 버전 RPM·MSI를 받을 수 있는지 (3.3)</td><td><span class="chk">미확인</span></td></tr>
+<div class="tbl"><table><thead><tr><th>#</th><th>확인 항목</th><th>상태</th></tr></thead><tbody>
+<tr><td>1</td><td>6대 AS-IS 버전·설치 형태·Java (2장) → <strong>P1 복원 버전</strong></td><td><span class="chk">미확인</span></td></tr>
+<tr><td>2</td><td>2.541 미만이면 같은 버전 RPM·MSI 확보 (3.3)</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>3</td><td>job 490·자격증명 552가 6대 합계인지, 대별 수</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>4</td><td>AS-IS 플러그인이 2.541.3 + <strong>Java 21</strong>에서 로드되는지 (AS-IS가 Java 17이면 P1 검증에서 확인)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>5</td><td>Windows AS-IS의 <code>JENKINS_HOME</code>·서비스 계정·힙, job의 절대 경로 사용</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>6</td><td>온프레미스에 AWS CLI 설치 가능 여부(불가하면 중계 서버), 온프레미스 → S3 대역폭</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>7</td><td>Windows Server 2016의 <code>tar.exe</code> 유무, <code>aws s3 sync</code> 제외 패턴·긴 경로 동작</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>8</td><td>robocopy <code>/MIR</code> + <code>/XD</code>에서 대상 <code>nodes\</code> 보존 여부 (plugins는 이제 복사 대상)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>9</td><td><code>dnf upgrade jenkins-2.580.2</code> 뒤 서비스 disabled·override·<code>excludepkgs</code> 유지 여부 (6.4)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>10</td><td>MSI 2.580.2 무인 업그레이드 결과: 서비스 계정 유지, 자동 기동이 만든 기본 홈, <code>jenkins.xml</code> 복구 절차, Windows 로그 파일 위치 (7.5)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>11</td><td>PowerShell 5.1 BOM이 붙은 <code>config.xml</code>을 Jenkins가 읽는지 (또는 PowerShell 7 사용)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>12</td><td>루프백 SSH로 스테이징을 소스로 지정했을 때 00~06 동작</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>13</td><td>2.541.3에서 API 토큰 quietDown, LDAP 로그인 유지</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>14</td><td>Maven 프로젝트 유형 job의 빌드 JDK (AS-IS에서 이미 실패 중인지)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>15</td><td>Environment Injector·JCasC(<code>crumbIssuer</code>) 사용 여부 (2.555, P2 플러그인 갱신 ① 전에 처리)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>16</td><td>서비스 서버 에이전트의 접속 방식(SSH·인바운드·Windows 서비스)별 Java 21 설정 위치, 같은 서버에 두 컨트롤러가 붙는 경우</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>17</td><td>AWS GitLab(복원본)에 남은 웹훅이 동기화 push로 AWS Jenkins를 부르는지 (P2~P3)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>18</td><td>Jenkins·GitLab·Nexus 도메인 재사용 여부 (고객 합의)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>19</td><td>관찰 기간·롤백 시한·S3 삭제 기한·업그레이드 직전 스냅샷 보관 기한 합의</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>20</td><td>10.2 B(되돌림 + 증분 + 업그레이드 재실행) 소요 시간 → 활성 창, A 허용 조건</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>21</td><td>스크립트 작업 필요(6.5) 반영 여부와 시점 (반영 전에는 우회 절차)</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>22</td><td>Windows 골든 AMI(Image Builder) 레시피 (MSI 2.541.3)</td><td><span class="chk">미확인</span></td></tr></tbody></table></div>
+<tr><td>4</td><td>AS-IS 플러그인이 2.541.3 + <strong>Java 21</strong>에서 로드되는지</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>5</td><td>Win AS-IS <code>JENKINS_HOME</code>·계정·힙, job 절대 경로</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>6</td><td>온프레 AWS CLI 설치 가능 여부, S3 대역폭</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>7</td><td>Win2016 <code>tar.exe</code>, <code>s3 sync</code> 제외 패턴·긴 경로</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>8</td><td>robocopy <code>/MIR</code> + <code>/XD</code>에서 대상 <code>nodes\</code> 보존</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>9</td><td><code>dnf upgrade</code> 뒤 disabled·override·<code>excludepkgs</code> 유지 (6.4)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>10</td><td>MSI 무인 업그레이드: 계정 유지·기본 홈·복구·로그 위치 (7.5)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>11</td><td>PS 5.1 BOM <code>config.xml</code> 읽기 (또는 PS 7)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>12</td><td>루프백 SSH 스테이징 소스로 00~06 동작</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>13</td><td>2.541.3에서 API 토큰 quietDown, LDAP 로그인</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>14</td><td>Maven 프로젝트 job 빌드 JDK (AS-IS 실패 여부)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>15</td><td>Environment Injector·JCasC <code>crumbIssuer</code> 사용 (갱신 ① 전)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>16</td><td>에이전트 접속 방식별 Java 21 설정 위치, 두 컨트롤러 공유</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>17</td><td>AWS GitLab 복원 웹훅이 동기화 push로 AWS Jenkins 호출하는지</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>18</td><td>Jenkins·GitLab·Nexus 도메인 재사용 (고객 합의)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>19</td><td>관찰 기간·롤백 시한·S3 삭제·스냅샷 보관 기한</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>20</td><td>10.2 B 소요 시간 → 활성 창, A 허용 조건</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>21</td><td>6.5 반영 여부·시점 (전에는 우회)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>22</td><td>Windows 골든 AMI 레시피 (MSI 2.541.3)</td><td><span class="chk">미확인</span></td></tr>
+</tbody></table></div>
 </section>
 
     <section id="refs">
@@ -1113,3 +1064,20 @@ println "비활성 목록 ${done.size()}개"
 </section>
   </main>
 </div>
+<script>
+(function(){
+  var links=[].slice.call(document.querySelectorAll('nav.toc a[href^="#"]'));
+  var secs=links.map(function(a){return document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));});
+  function set(i){links.forEach(function(a,j){a.classList.toggle('active',j===i);});}
+  function onScroll(){
+    var y=window.innerHeight*0.25, cur=0;
+    for(var i=0;i<secs.length;i++){ if(secs[i] && secs[i].getBoundingClientRect().top<=y) cur=i; }
+    if((window.innerHeight+window.scrollY)>=document.documentElement.scrollHeight-2) cur=secs.length-1;
+    set(cur);
+  }
+  links.forEach(function(a,i){a.addEventListener('click',function(){setTimeout(function(){set(i);},50);});});
+  window.addEventListener('scroll',onScroll,{passive:true});
+  window.addEventListener('hashchange',onScroll);
+  onScroll();
+})();
+</script>

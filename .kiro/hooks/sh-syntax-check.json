@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "셸 스크립트 문법 검사",
+      "description": "에이전트가 .sh 파일을 저장하면 bash -n(있으면 shellcheck)으로 검사. 오류는 에이전트에 전달되어 바로 고치게 함",
+      "trigger": "PostFileSave",
+      "matcher": "\\.sh$",
+      "action": {
+        "type": "command",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .kiro/hooks/scripts/check-sh.ps1"
+      },
+      "timeout": 60
+    }
+  ]
+}

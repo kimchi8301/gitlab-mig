@@ -1,0 +1,36 @@
+# Kiro 권한 규칙 예시 → 사용자 범위 ~/.kiro/settings/permissions.yaml 로 복사해 사용
+# (워크스페이스 범위 파일은 저장소 밖 ~/.kiro/workspace-roots/<hash>/ 에 있어 저장소로 배포할 수 없음)
+# 우선순위: deny > ask > allow. shell 패턴은 * 만 지원, ; && || | 로 이은 명령은 나눠서 각각 검사함
+rules:
+  # 비밀값 읽기 금지
+  - capability: fs_read
+    match: ["**/.env", "**/.env.*", "**/.src_token", "**/.tgt_token", "**/*.secrets.env", "**/test-secrets.env",
+            "**/dashboard/data/**", "**/*_ed25519", "**/*.pem", "**/*.key", "**/.ssh/**"]
+    exclude: ["**/.env.example"]
+    effect: deny
+
+  # 위험 명령 금지
+  - capability: shell
+    match: ["rm -rf *", "rm -fr *", "sudo *", "ssh *", "scp *", "git push*", "git reset --hard*", "git clean*",
+            "docker rm *", "docker system prune*", "docker volume rm *", "systemctl *", "dnf *", "yum *",
+            "curl * -X DELETE*", "kubectl *", "aws *"]
+    effect: deny
+
+  # 셸로 비밀값 파일을 읽는 것도 금지 (fs_read 규칙은 셸 명령을 막지 않음)
+  - capability: shell
+    match: ["cat *.env*", "cat *token*", "cat *secrets*", "cat *_ed25519*", "type *.env*", "Get-Content *.env*",
+            "* dashboard/data/*", "printenv*", "env"]
+    exclude: ["cat *.env.example*"]
+    effect: deny
+
+  # 확인 후 실행
+  - capability: shell
+    match: ["docker *", "git commit*", "git checkout*", "npm install*", "npm run e2e*", "bash *"]
+    effect: ask
+
+  # 읽기·검사 명령은 자동 허용
+  - capability: shell
+    match: ["git status*", "git diff*", "git log*", "git show*", "bash -n *", "shellcheck *", "ls*", "cat *",
+            "grep *", "rg *", "head *", "tail *", "wc *", "npm run lint*", "npm run typecheck*", "npm test*",
+            "npx vitest run*", "docker ps*", "docker logs *", "docker inspect *"]
+    effect: allow

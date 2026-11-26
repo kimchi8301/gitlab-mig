@@ -1,0 +1,36 @@
+# Kiro 에이전트가 읽지 않을 파일 (gitignore 문법)
+# 활성화: Kiro 설정 kiroAgent.agentIgnoreFiles 에 ".kiroignore" 추가 (.kiro/README.md 참고)
+
+# 비밀값
+.env
+.env.*
+!.env.example
+.src_token
+.tgt_token
+**/.secrets.env
+**/*.secrets.env
+**/test-secrets.env
+*.pem
+*.key
+*_ed25519
+*_ed25519.pub
+id_rsa*
+
+# 관리자 토큰이 들어 있는 대시보드 데이터
+dashboard/data/
+
+# 로컬 검증 산출물(키·비밀값·바이너리·로그)
+docs/migration-scripts/**/local-test/work/
+docs/migration-scripts/**/local-test/cache/
+docs/migration-scripts/integration/work/
+docs/migration-scripts/integration/logs/
+docs/migration-scripts/integration/coexist-poc/work/
+docs/migration-scripts/integration/coexist-poc/logs/
+token-inventory-*/
+
+# 대용량(base64 이미지 포함) 문서 사본 → PDF로 대체
+docs/*-설정가이드.html
+
+# 의존성·빌드 산출물
+dashboard/node_modules/
+dashboard/.next/
