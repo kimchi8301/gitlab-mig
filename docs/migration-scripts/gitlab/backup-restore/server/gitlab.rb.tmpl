@@ -1,0 +1,37 @@
+## ---- gitlab-migration: 대상(AWS EC2) 설정 ----
+## - server/lib.sh build_gitlab_rb가 소스 gitlab.rb 뒤에 붙임(01-install은 이 부분만으로 gitlab.rb 생성)
+## - @VAR@ 는 server/env 값, @IF_VAR@ 줄은 VAR가 비면 빠짐
+## - 소스에서 그대로 쓰는 항목: LDAP(ldap_servers), 이메일(gitlab_email_*), puma·sidekiq 포트, 모니터링
+external_url '@EXTERNAL_URL@'
+
+## 인증서: 온프렘처럼 앞단(ALB/프록시)이 TLS를 끝내면 Let's Encrypt를 끔
+letsencrypt['enable'] = false
+
+## nginx (온프렘: 8880 HTTP 수신, 앞단 Apache가 TLS 프록시)
+nginx['listen_addresses'] = ['*', '[::]']
+@IF_NGINX_LISTEN_PORT@nginx['listen_port'] = @NGINX_LISTEN_PORT@
+@IF_NGINX_LISTEN_HTTPS@nginx['listen_https'] = @NGINX_LISTEN_HTTPS@
+@IF_NGINX_SSL_CERT@nginx['ssl_certificate'] = '@NGINX_SSL_CERT@'
+@IF_NGINX_SSL_KEY@nginx['ssl_certificate_key'] = '@NGINX_SSL_KEY@'
+@IF_NGINX_SSL_CERT@nginx['redirect_http_to_https'] = true
+@IF_TRUSTED_PROXIES@gitlab_rails['trusted_proxies'] = @TRUSTED_PROXIES@
+@IF_TRUSTED_PROXIES@nginx['real_ip_trusted_addresses'] = @TRUSTED_PROXIES@
+@IF_TRUSTED_PROXIES@nginx['real_ip_header'] = 'X-Forwarded-For'
+@IF_TRUSTED_PROXIES@nginx['real_ip_recursive'] = 'on'
+
+## 시간대 (온프렘 미설정 = UTC)
+@IF_GITLAB_TIME_ZONE@gitlab_rails['time_zone'] = '@GITLAB_TIME_ZONE@'
+
+## LDAP 서버 주소만 대상 네트워크 기준으로 바꿀 때(bind_dn·비밀번호 등은 소스 gitlab.rb 값 유지)
+@IF_LDAP_HOST@gitlab_rails['ldap_servers']['main']['host'] = '@LDAP_HOST@' if gitlab_rails['ldap_servers'].is_a?(Hash) && gitlab_rails['ldap_servers']['main']
+
+## 저장소 위치 (온프렘: git_data_dirs → /DATA/gitlab/repositories)
+## 18.0에서 git_data_dirs 제거 → 03-upgrade.sh가 18.x 진입 전에 gitaly['configuration'] storage 형식으로 바꿈
+@IF_REPO_DATA_DIR@git_data_dirs({
+@IF_REPO_DATA_DIR@  "default" => {
+@IF_REPO_DATA_DIR@    "path" => "@REPO_DATA_DIR@"
+@IF_REPO_DATA_DIR@  }
+@IF_REPO_DATA_DIR@})
+
+## 로컬 컨테이너 검증 등 추가 설정(EXTRA_GITLAB_RB 환경변수, 한 줄에 하나씩 ';'로 구분)
+@IF_EXTRA_GITLAB_RB@@EXTRA_GITLAB_RB@

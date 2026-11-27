@@ -1,0 +1,27 @@
+src-00-inventory	OK	2s
+src-11-hot-backup	OK	5s
+src-20-upload-hot	OK	15s
+src-10-cold-backup	OK	29s
+src-20-upload	OK	9s
+src-20-upload-rerun	OK	7s
+source-config-unchanged	OK	etc·keystores sha256 동일
+source-readonly	OK	GET/HEAD + 핫 백업 태스크 실행(POST .../run)만
+00-preflight	OK	4s
+01-install	OK	0s
+02-restore	OK	1s
+03-upgrade-mid	OK	1s
+04-db-migrate	OK	0s
+05-upgrade-final	OK	1s
+06-db-postgres	OK	0s
+07-verify	OK	2s
+rerun-00-preflight	OK	4s
+rerun-01-install	OK	1s
+rerun-02-restore	OK	0s
+rerun-03-upgrade-mid	OK	1s
+rerun-04-db-migrate	OK	0s
+rerun-05-upgrade-final	OK	1s
+rerun-06-db-postgres	OK	0s
+rerun-07-verify	OK	1s
+systemd-restart	OK	nexus 65536 
+common-files-same	OK	lib.sh, nexus-inventory.sh
+secrets-not-logged	OK	로그·state에서 비밀번호·키 문자열 검색

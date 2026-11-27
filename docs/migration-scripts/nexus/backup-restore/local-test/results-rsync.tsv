@@ -1,0 +1,25 @@
+src-rsync-preinstalled	no(첫 실행 기록)	온프렘 모사(Rocky 9.5 컨테이너)에 rsync 없음 → 컨테이너 안에서만 설치. 이 파일의 재실행 시점에는 이미 설치됨
+00-preflight	OK	2s
+01-install	OK	9s
+01r-interrupted	FAIL	25s
+rsync-partial-kept	OK	중단 뒤 .rsync-partial 파일 104464384 bytes
+01r-resume	OK	10s
+rsync-resume-reused	OK	이어받기 Matched data 104458600 bytes(받다 만 부분 재사용)
+01r-rerun	OK	7s
+gate-deny-command	OK	임의 명령(id): denied rc=1 
+gate-deny-write	OK	쓰기 시도: denied rsync: connection unexpectedly closed (0 bytes received so far) [sender] rc=12 
+gate-deny-outside	OK	data dir 밖(../../etc): /usr/share/doc/rsync/support/rrsync error: do not use .. in arg (anchor the path at the root of your restricted dir) rsync: connection unexpectedly cl
+hostkey-pinned	OK	다른 호스트 키: Host key verification failed.
+01s-rsync-final	OK	40s
+source-config-unchanged	OK	설치본 bin·etc + data etc·keystores sha256 동일
+source-up	OK	01s 뒤 소스 재기동
+delete-propagated	OK	소스에서 지운 시험 파일이 대상에서도 지워짐(RSYNC_DELETE=1)
+02-restore	OK	43s
+late-change-maven	OK	demo-lib 1.2.085353(마지막 01r 뒤 업로드) HTTP 200 (3.18.1)
+s3-not-used	OK	02 로그에 S3 경로 없음
+rerun-00-preflight	OK	1s
+rerun-01-install	OK	0s
+rerun-01r-rsync-presync	OK	1s
+rerun-01s-rsync-final	OK	1s
+rerun-02-restore	OK	1s
+secrets-not-logged	OK	로그·state에서 비밀번호·비공개 키 검색

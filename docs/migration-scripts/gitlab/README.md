@@ -1,4 +1,5 @@
 # GitLab 이관 선행 스크립트
+- 백업·S3·복원·단계 업그레이드 방식 이관 스크립트: [`backup-restore/`](backup-restore/README.md) (검증 결과 `backup-restore/RESULT.md`)
 
 ## 00-token-inventory.sh — AS-IS 사용자별 토큰·키 현황 (이관 전 먼저 실행)
 

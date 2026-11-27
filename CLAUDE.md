@@ -9,7 +9,7 @@ GitLab·Jenkins·Nexus를 온프레미스에서 AWS로 이관하는 프로젝트
 - `dashboard/`: GitLab 싱크 대시보드(Next.js). Direct Transfer 뒤에 source → target 증분 동기화와 target → source 롤백 동기화를 담당함
 - `specs/`: 대시보드 명세. 01 요구사항(F·N·G 번호), 02 설계, 03 작업, 04 테스트 결과
 - 루트 `*.sh`, `docker-compose.yml`, `source-rocky/`: 로컬 GitLab 쌍(source CE 17.1.2 on Rocky 9.5 :8081, target EE 19.5.4 :8082)과 검증 스크립트
-- `docs/`: 이관 결정·작업가이드·ASIS 확인항목, `docs/migration-scripts/`(Jenkins·Nexus 이관 셸 스크립트, 통합 테스트)
+- `docs/`: 이관 결정·작업가이드·ASIS 확인항목, `docs/migration-scripts/`(GitLab·Nexus 백업·복원·업그레이드 `*/backup-restore/`, Jenkins·Nexus 이관 셸 스크립트, 온프렘 정보 수집, 통합 테스트)
   - 상위 폴더 `C:\00.project\KTG`의 문서·`migration-scripts/`와 같은 내용의 사본임. 작업은 상위 폴더에서 하고 이 저장소로 복사해 커밋함 → `/sync-docs` 사용
   - 스크립트 규칙은 상위 폴더 `CLAUDE.md`와 `docs/migration-scripts/BRIEF-common.md`를 따름
 - 커밋 메시지·문서·주석은 한국어. 문서는 개조식(~함, ~됨)

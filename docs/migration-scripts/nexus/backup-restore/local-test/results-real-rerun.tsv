@@ -1,0 +1,17 @@
+00-preflight	OK	5s
+01-install	OK	0s
+01b-prefetch-blobs	OK	0s
+02-restore	OK	1s
+exp-398-direct-on-orientdb	OK(기동 불가 확인)	exited: 2026-11-26 06:08:06,205+0000 INFO  [jetty-main-1] *SYSTEM org.sonatype.nexus.extender.internal.NexusServletContextListener - Running lifecycle phases [KERNEL, STORAGE, RESTORE, UPGRADE, SCHEMAS, EVENTS, SECURITY, SERVICE 2026-11-26 06:08:06,396+0000 ERROR [jetty-main-1] *SYSTEM org.sonatype.nexus.datastore.mybatis.MyBatisDataStore -  This instance is using a legacy Orient database.  
+03-upgrade-mid	OK	0s
+04-db-migrate	OK	1s
+05-upgrade-final	OK	0s
+06-db-postgres	OK	0s
+07-verify	OK	2s
+docker-connector-ports	OK	포트:/v2/ 응답 8080:401 8090:401 8091:401 8092:401 8093:401 (온프렘 DB의 커넥터 5개)
+docker-pull-hosted	OK	docker-registry(8080) ktng/curl:v2-060453(마지막 사전 동기화 뒤 push) manifest HTTP 200
+late-change-maven	OK	demo-lib 1.2.060453(마지막 사전 동기화 뒤 업로드) HTTP 200 75a1f01b8bd2
+secrets-not-logged	OK	로그·state에서 비밀번호·키 문자열 검색
+rerun-src-12-presync	OK	2s 동기화 /DATA/UNEXS/sonatype-work/nexus3/blobs → s3://nexus-migration/backup-restore/o
+rerun-src-13-final-sync	OK	1s 이미 완료됨(/BACKUP/nexus-migration/state/backup-20261126-060454-final.done) → 건�
+rerun-src-20-upload	OK	9s 있음(크기 같음): SHA256SUMS

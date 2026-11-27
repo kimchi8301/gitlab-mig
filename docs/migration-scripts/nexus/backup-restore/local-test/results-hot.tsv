@@ -1,0 +1,5 @@
+hot-02-restore	OK	33s
+hot-03-upgrade-mid	OK	53s
+hot-04-db-migrate	OK	69s
+hot-05-upgrade-final	OK	50s
+hot-07-verify	OK	2s

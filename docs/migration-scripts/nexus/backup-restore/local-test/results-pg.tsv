@@ -1,0 +1,11 @@
+00-preflight	OK	17s
+01-install	OK	36s
+02-restore	OK	33s
+03-upgrade-mid	OK	53s
+04-db-migrate	OK	78s
+05-upgrade-final	OK	52s
+06-db-postgres	OK	54s
+07-verify	OK	2s
+rerun-06-db-postgres	OK	0s
+pg-tables	OK	249개 테이블
+store-props-perm	OK	600 nexus

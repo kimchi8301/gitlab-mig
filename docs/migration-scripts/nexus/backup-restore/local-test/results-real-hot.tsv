@@ -1,0 +1,6 @@
+src-11-hot-backup	OK	16s
+src-20-upload-hot	OK	20s
+src-up-during-hot	OK	핫 백업 중 무중단
+00-preflight	OK	38s
+01-install	OK	132s
+02-restore	OK	55s

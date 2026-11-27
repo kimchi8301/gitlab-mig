@@ -1,0 +1,14 @@
+00-preflight	OK	24s
+01-install	OK	11s
+01b-prefetch-blobs	OK	3s
+02-restore	OK	60s
+exp-398-direct-on-orientdb	OK(기동 불가 확인)	exited: 2026-11-26 06:08:06,205+0000 INFO  [jetty-main-1] *SYSTEM org.sonatype.nexus.extender.internal.NexusServletContextListener - Running lifecycle phases [KERNEL, STORAGE, RESTORE, UPGRADE, SCHEMAS, EVENTS, SECURITY, SERVICE 2026-11-26 06:08:06,396+0000 ERROR [jetty-main-1] *SYSTEM org.sonatype.nexus.datastore.mybatis.MyBatisDataStore -  This instance is using a legacy Orient database.  
+03-upgrade-mid	OK	98s
+04-db-migrate	OK	133s
+05-upgrade-final	OK	161s
+06-db-postgres	OK	1s
+07-verify	OK	2s
+docker-connector-ports	OK	포트:/v2/ 응답 8080:401 8090:401 8091:401 8092:401 8093:401 (온프렘 DB의 커넥터 5개)
+docker-pull-hosted	FAIL	docker-registry(8080) ktng/curl:v2-085353(마지막 사전 동기화 뒤 push) manifest HTTP 404
+late-change-maven	FAIL	demo-lib 1.2.085353(마지막 사전 동기화 뒤 업로드) HTTP 404 bb31b098c227
+secrets-not-logged	OK	로그·state에서 비밀번호·키 문자열 검색

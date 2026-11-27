@@ -8,9 +8,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 | 도구 | 소스(온프레미스) | 대상(AWS) | 방식 |
 |---|---|---|---|
-| GitLab | CE 17.1.2 | EE 19.5.4 | Direct Transfer + 커스텀 싱크 대시보드(롤백 대비 증분·역방향 동기화) |
+| GitLab | CE 17.1.2 | EE 19.5.4 | 백업·복원(CE 17.1.2) → EE 전환 → 단계 업그레이드(`migration-scripts/gitlab/backup-restore/`). Direct Transfer + 싱크 대시보드는 이전 방식 |
 | Jenkins | 2.346.x (Tomcat) | 2.580.2 (RPM + systemd, Java 21) | 홈 rsync + 플러그인 최신화 |
-| Nexus | 3.18.1 | 3.98.1 (bundle) | REST 기반 설정 재구성 + 콘텐츠 복사 |
+| Nexus | 3.18.1 | 3.98.1 (bundle) | 백업·복원(3.18.1) → 3.70.5 → DB 마이그레이션(OrientDB→H2) → 3.98.1(`migration-scripts/nexus/backup-restore/`, 전송은 S3 또는 rsync). REST 재구성 + 콘텐츠 복사(`nexus/server/`)는 대안 |
 
 - 대상 OS: Rocky Linux 9.5. 단일 AZ에 GitLab·Nexus 각 1대, Jenkins는 환경별 3대(dev·stg·prod)
 - 서비스 배포: 서비스당 EC2 2대(Multi-AZ) + 블루그린. Jenkins 배포 잡 하나로 처리(SSM 배포, CodeDeploy 미사용), 골든 AMI 기반
@@ -25,7 +25,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `specs/`: 대시보드 요구사항·설계·테스트 결과(01~04)
   - `docker-compose.yml`: 로컬 GitLab 쌍. source=Rocky 9.5에 CE 17.1.2(:8081), target=EE 19.5.4(:8082)
   - `*.sh`: 로컬 검증용 스크립트(PAT 발급, 샘플 데이터 생성, Direct Transfer 시작, 사용자·변수 동기화)
-- `migration-scripts/`: Jenkins·Nexus 설치·이관 셸 스크립트와 통합 테스트
+- `migration-scripts/`: GitLab·Nexus 백업·복원·업그레이드(`*/backup-restore/`), Jenkins·Nexus 설치·이관 셸 스크립트, 온프렘 정보 수집(`onprem-collect/`), 통합 테스트
 
 ## GitLab 싱크 대시보드 (`gitlab-dx/dashboard`)
 

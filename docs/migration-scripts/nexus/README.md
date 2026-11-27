@@ -1,6 +1,8 @@
 # Nexus 3.18.1(온프레미스) → 3.98.1(AWS EC2, bundle) 설치·이관 스크립트
 
 근거: `C:\00.project\KTG\Nexus-마이그레이션-작업가이드.md` (0장 결정 사항). 로컬 검증 결과는 `RESULT.md`.
+- **기본 방식은 백업·복원·업그레이드(DB 마이그레이션 포함)로 변경됨: [`backup-restore/`](backup-restore/README.md)** (검증 결과 `backup-restore/RESULT.md`)
+- 이 문서의 `server/`(REST 재구성 + 콘텐츠 복사)는 **대안(이전 방식)**. 백업·복원이 막힐 때만 사용
 
 ## 구성
 

@@ -1,0 +1,5 @@
+c8f45e8f4a5030d69176eb9294d48dc19d54a2b405fee84060a83a06f07236b6  /etc/gitlab/gitlab.rb
+6bb0240ff820b053cb858386e69050f1de06bc12a89ef912ef59af47efc35200  /etc/gitlab/gitlab-secrets.json
+gitlab-ce-17.1.2-ce.0.el9.x86_64
+/DATA/backups
+ls: cannot access '/DATA/backups': No such file or directory

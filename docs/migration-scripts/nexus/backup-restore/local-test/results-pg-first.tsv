@@ -1,0 +1,7 @@
+00-preflight	OK	17s
+01-install	OK	11s
+02-restore	OK	35s
+03-upgrade-mid	OK	60s
+04-db-migrate	OK	75s
+05-upgrade-final	OK	54s
+06-db-postgres	FAIL	6s

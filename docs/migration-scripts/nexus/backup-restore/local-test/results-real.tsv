@@ -1,0 +1,20 @@
+src-00-inventory	OK	12s
+src-12-presync	OK	3s
+src-12-presync-2	OK	3s
+00-preflight	OK	18s
+01-install	OK	39s
+01b-prefetch-blobs	OK	3s
+src-13-final-sync	OK	60s
+source-config-unchanged	OK	설치본 bin·etc + data etc·keystores sha256 동일
+source-up	OK	최종 동기화 뒤 소스 재기동
+02-restore	OK	48s
+00-preflight	OK	6s
+01-install	OK	1s
+01b-prefetch-blobs	OK	1s
+02-restore	OK	0s
+exp-398-direct-on-orientdb	OK(기동 불가 확인)	exited: 2026-11-26 06:08:06,205+0000 INFO  [jetty-main-1] *SYSTEM org.sonatype.nexus.extender.internal.NexusServletContextListener - Running lifecycle phases [KERNEL, STORAGE, RESTORE, UPGRADE, SCHEMAS, EVENTS, SECURITY, SERVICE 2026-11-26 06:08:06,396+0000 ERROR [jetty-main-1] *SYSTEM org.sonatype.nexus.datastore.mybatis.MyBatisDataStore -  This instance is using a legacy Orient database.  
+03-upgrade-mid	OK	76s
+04-db-migrate	OK	126s
+05-upgrade-final	OK	144s
+06-db-postgres	OK	1s
+07-verify	FAIL	9s
