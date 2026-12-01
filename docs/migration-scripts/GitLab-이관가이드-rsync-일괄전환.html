@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>GitLab 이관 가이드</title>
+<style>body{margin:0}
+#plan{--navy:#17365d;--blue:#2f75b5;--line:#d7dde5;--muted:#596a7a;--warn:#b55b19;--ok:#508336;--bad:#b3261e;color:#202b36;font:15px/1.65 'Malgun Gothic','Noto Sans CJK KR',sans-serif;background:#f4f6f9;min-height:100vh}
+#plan *{box-sizing:border-box}
+#plan .sidebar{position:fixed;left:0;top:0;bottom:0;width:280px;background:#17365d;color:#fff;overflow:auto;display:flex;flex-direction:column;z-index:5}
+#plan .sidebar-top-logo{padding:14px 18px 10px;border-bottom:1px solid #ffffff2b}#plan .sidebar-top-logo img{display:block;width:111.3px;height:43.4px}
+#plan .sidebar-bottom-logo{margin-top:auto;padding:14px 18px 18px;border-top:1px solid #ffffff2b}#plan .sidebar-bottom-logo img{display:block;width:76.3px;height:39.9px}
+#plan .brand{padding:16px 12px;border-bottom:1px solid #ffffff2b}#plan .brand h1{font-size:15px;line-height:1.3;margin:0;color:#fff}#plan .brand p{margin:8px 0 0;color:#cbd8e7;font-size:11px}
+#plan nav{padding:12px 0 30px}
+#plan nav a{display:block;padding:10px 18px;color:#dce7f3;text-decoration:none;border-left:4px solid transparent;font-size:13px}
+#plan nav a.sub{padding:5px 18px 5px 48px;font-size:12px;color:#b9cbe0}
+#plan nav a.is-new{color:#ffd27a}
+#plan nav a:hover,#plan nav a:focus,#plan nav a.on{background:#ffffff12;color:#fff;border-left-color:#70ad47}
+#plan nav b{display:inline-block;width:30px;color:#9fb6cd}
+#plan .wrap{margin-left:280px;max-width:1600px;padding:26px 34px 50px}
+#plan .top,#plan section{background:#fff;border:1px solid var(--line);border-radius:8px;margin-bottom:18px;overflow:hidden}
+#plan .top{position:relative;padding:24px 200px 24px 24px;min-height:110px}
+#plan .save-tools{position:absolute;right:20px;top:18px;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+#plan #save-html{background:#17365d;color:#fff;border:0;border-radius:4px;padding:9px 14px;font-weight:700;cursor:pointer;font:inherit;font-size:13px}
+#plan #saved-at{font-size:11px;color:var(--muted)}
+#plan h1{color:var(--navy);font-size:26px;line-height:1.3;margin:5px 0}
+#plan h2{font-size:18px;color:var(--navy);background:#eef3f8;border-bottom:1px solid var(--line);padding:12px 18px;margin:0}
+#plan h3{font-size:15px;color:var(--navy);margin:20px 0 8px;padding-left:8px;border-left:4px solid var(--blue);scroll-margin-top:20px}
+#plan section{scroll-margin-top:20px}
+#plan .body{padding:18px}
+#plan .muted{color:var(--muted);font-size:13px}
+#plan .legend{margin:10px 0 0}
+#plan .badge{display:inline-block;background:#e8f1fb;color:var(--navy);border-radius:14px;padding:2px 10px;font-weight:700;font-size:12px}
+#plan .note{background:#fff8e6;border-left:4px solid #dfa600;padding:12px;margin:12px 0}
+#plan p.lead{margin:4px 0 8px;font-weight:700}
+#plan ul{padding-left:20px;margin:8px 0}#plan li{margin-bottom:5px}
+#plan table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0 12px}
+#plan th,#plan td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+#plan th{background:#f6f8fa;color:var(--navy)}
+#plan thead th{position:sticky;top:0;z-index:1}
+#plan tr.grp td{background:#eef3f8;font-weight:700;color:var(--navy)}
+#plan td.n{text-align:right;white-space:nowrap}#plan td.d{white-space:nowrap}
+#plan code{font-family:Consolas,monospace;font-size:12px;background:#f3f6f9;padding:0 3px;border-radius:3px}
+#plan .b{display:inline-block;padding:0 7px;border-radius:10px;font-size:11px;line-height:18px;border:1px solid;white-space:nowrap;margin-right:2px;font-weight:700}
+#plan .f{color:var(--ok);border-color:var(--ok);background:#eef6ea}
+#plan .e{color:var(--warn);border-color:var(--warn);background:#fdf1e7}
+#plan .s{color:var(--blue);border-color:var(--blue);background:#e8f1fb}
+#plan .c{color:var(--bad);border-color:var(--bad);background:#fdecea}
+#plan .h{color:#fff;background:var(--bad);border-color:var(--bad)}
+#plan .m{color:#fff;background:var(--warn);border-color:var(--warn)}
+#plan .lo{color:#fff;background:#698f50;border-color:#698f50}
+#plan .cite{font-family:Consolas,monospace;font-size:10.5px;color:var(--muted)}
+#plan .cards{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:8px 0 12px}
+#plan .card{background:#f6f8fa;border:1px solid var(--line);border-top:3px solid var(--blue);padding:10px 12px;border-radius:5px}
+#plan .card .v{font-size:22px;font-weight:700;color:var(--navy)}#plan .card .k{font-size:12px;color:var(--muted)}
+#plan .wv{margin:2px 0 4px;font-size:13px;line-height:2}#plan .wv .wv-s{white-space:nowrap}#plan .wv .wv-g{color:var(--muted);font-size:12px;margin:0 4px 0 8px}#plan .concl{border-left:4px solid var(--navy);background:#f4f9fd;padding:10px 16px;border-radius:4px}
+#plan .limit{font-weight:700;color:var(--bad);margin:6px 0}
+#plan .diag{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#plan .diag figure{margin:0;border:1px solid var(--line);padding:8px;border-radius:5px;background:#fff}
+#plan .diag figcaption{font-weight:700;color:var(--navy);margin-bottom:4px}
+#plan svg text{font-family:'Malgun Gothic',sans-serif}
+#plan .src li{font-family:Consolas,monospace;font-size:11.5px}
+#plan .filters{margin:4px 0 6px}
+#plan .filters button{font:inherit;font-size:12px;padding:3px 10px;margin-right:4px;border:1px solid var(--navy);background:#fff;color:var(--navy);border-radius:12px;cursor:pointer}
+#plan .filters button.on{background:var(--navy);color:#fff}
+#plan .gwrap{overflow-x:auto;border:1px solid var(--line);border-radius:5px;padding:10px 12px;background:#fff;margin:6px 0 8px}
+#plan .gantt{display:grid;grid-template-columns:170px repeat(84,minmax(9px,1fr));grid-auto-rows:56px;min-width:1000px;font-size:12px}
+#plan .gh{grid-row:1;font-size:11px;color:var(--muted);padding:2px 0 0 4px;border-left:1px solid var(--line);line-height:1.3}#plan .gh b{display:block;color:var(--navy)}
+#plan .gl{grid-column:1;display:flex;flex-direction:column;justify-content:center;font-weight:700;color:var(--navy);border-top:1px solid var(--line);padding-right:6px;line-height:1.3}#plan .gl small{font-weight:400;color:var(--muted);font-size:11px}
+#plan .grow{grid-column:2/-1;border-top:1px solid var(--line)}
+#plan .bar{align-self:center;height:14px;border-radius:4px;background:var(--blue);z-index:2}#plan .bar.wip{background:var(--warn)}#plan .bar.risk{background:var(--bad)}#plan .bar.alt{background:#dbe6f1;border:2px dashed var(--blue)}#plan .gl.alt{color:var(--muted);font-weight:400}
+#plan .ms{align-self:center;justify-self:center;width:11px;height:11px;background:#fff;border:2px solid var(--navy);transform:rotate(45deg);z-index:3}#plan .ms.risk{border-color:var(--bad)}
+#plan .msl{align-self:start;justify-self:center;font-size:10.5px;font-weight:700;color:var(--navy);white-space:nowrap;z-index:3;line-height:1.2}#plan .msl.bt{align-self:end}#plan .msl.risk{color:var(--bad)}
+#plan .freeze{grid-row:2/10;background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 7px);z-index:1}
+#plan .today{grid-row:1/10;width:2px;justify-self:center;background:var(--bad);z-index:4}
+#plan .cards.c3{grid-template-columns:repeat(3,1fr)}#plan .card.rk{border-top-color:var(--bad)}#plan .card.md{border-top-color:var(--warn)}#plan .card.ok{border-top-color:var(--ok)}
+#plan .tl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}#plan .tl-i{flex:1 1 110px;border:1px solid var(--line);border-top:3px solid var(--blue);border-radius:5px;background:#f6f8fa;padding:6px 8px;font-size:12px;line-height:1.35}#plan .tl-i b{display:block;color:var(--navy);font-size:14px}#plan .tl-i.risk{border-top-color:var(--bad)}#plan .tl-i.key{border-top-color:var(--ok);background:#eef6ea}#plan .tl-i.frz{border-top-color:var(--muted);background:repeating-linear-gradient(135deg,#f6f8fa 0 5px,#e9edf2 5px 7px)}
+#plan ul.chk{list-style:none;padding-left:0}#plan ul.chk li{padding-left:22px;position:relative}#plan ul.chk li::before{content:"☐";position:absolute;left:0;color:var(--navy)}#plan ul.chk li.done{color:var(--muted)}#plan ul.chk li.done::before{content:"☑";color:var(--ok)}
+#plan .dg{display:block;width:100%;height:auto}#plan .dg .zone{fill:none;stroke:#9aa1ab;stroke-width:1.5;stroke-dasharray:6 5}#plan .dg .zl{font-size:18px;font-weight:700;fill:var(--muted)}#plan .dg .node{fill:#f6f8fa;stroke:var(--c);stroke-width:2}#plan .dg .nt{font-size:24px;font-weight:700;fill:#202b36}#plan .dg .ns{font-size:17px;fill:var(--muted)}#plan .dg .ln{stroke:var(--muted);stroke-width:2.2;fill:none}#plan .dg .lt{font-size:17px;fill:var(--muted);font-weight:600}#plan .dg .ah{fill:var(--muted)}
+@media(max-width:800px){#plan .cards.c3{grid-template-columns:1fr}}
+@media print{#plan .gwrap{overflow:visible}#plan .gantt{min-width:0;font-size:10px;grid-template-columns:110px repeat(84,minmax(0,1fr))!important}#plan .gantt.hr{grid-template-columns:110px repeat(30,minmax(0,1fr))!important}#plan .msl{font-size:9px}}
+@media(max-width:1100px) and (min-width:801px){#plan .sidebar{width:220px}#plan .wrap{margin-left:220px;padding:15px}#plan .cards{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:800px){#plan .sidebar{position:relative;width:100%;height:auto}#plan nav{display:grid;grid-template-columns:1fr 1fr;padding:8px 0}#plan .sidebar-bottom-logo{display:none}#plan .wrap{margin:0;padding:15px}#plan .diag,#plan .cards{grid-template-columns:1fr}#plan .top{padding:18px}#plan .save-tools{position:static;align-items:flex-end;margin-bottom:10px}}
+@media print{#plan{background:#fff}#plan .sidebar,#plan .save-tools,#plan .filters{display:none}#plan .wrap{margin:0;padding:0}#plan thead th{position:static}#plan section{break-inside:auto}#plan tr{break-inside:avoid}#plan tr[hidden]{display:table-row!important}#plan *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+#plan pre.cmd{background:#1e2a36;color:#e6edf3;font:12px/1.55 Consolas,monospace;padding:12px 14px;border-radius:5px;overflow-x:auto;white-space:pre;margin:8px 0 14px}
+@media print{#plan pre.cmd{white-space:pre-wrap}}
+</style>
+</head>
+<body>
+<div id="plan"><aside class="sidebar"><div class="sidebar-top-logo"><img alt="KT&amp;G 로고" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTU5IiBoZWlnaHQ9IjYyIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB4bWw6c3BhY2U9InByZXNlcnZlIiBvdmVyZmxvdz0iaGlkZGVuIj48ZGVmcz48Y2xpcFBhdGggaWQ9ImNsaXAwIj48cmVjdCB4PSItMjQxIiB5PSIxMDMiIHdpZHRoPSIxNTkiIGhlaWdodD0iNjIiLz48L2NsaXBQYXRoPjwvZGVmcz48ZyBjbGlwLXBhdGg9InVybCgjY2xpcDApIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyNDEgLTEwMykiPjxwYXRoIGQ9Ik0xMzguMTg0IDI4LjY5OTNDMTM4LjA4OSAyOS4wOTEgMTM3Ljk5IDI5LjQ5MDMgMTM3Ljg4OCAyOS44OTcyIDE0MC43MjQgMzIuMzQyNCAxNDAuNzg5IDM0LjE3NTMgMTM5LjgxOSAzNS42NTQ2IDEzOS40NDMgMzYuMjI4OCAxMzguOTU2IDM2LjY4NTEgMTM4LjMxIDM2LjkyNDcgMTM3LjczNiAzNy4xMzc2IDEzNy4wMjggMzcuMTg3MSAxMzYuMTU0IDM3LjAxNTkgMTM1LjU2NCAzOS42NTUxIDEzNS4xMzEgNDIuMDU0NiAxMzUuMTM0IDQzLjY4NiAxMzUuMTUzIDQ3LjgzODYgMTM1Ljk4NiA0OS44OTU5IDEzNy4xOTIgNTAuNzcwNSAxMzcuNzUxIDUxLjE4MTIgMTM4LjM5NyA1MS4zMzMzIDEzOS4wODIgNTEuMzMzMyAxNDEuMjQyIDUxLjMyNTcgMTQyLjk5MSA0OS43MzYxIDE0Mi45NzIgNDMuNjU5MyAxNDIuOTYgNDAuNjY2NiAxNDEuMzYzIDM1LjEyOTggMTQwLjA0OCAzMC4yNjYxIDEzOS40NTggMjkuNzY0MSAxMzguODI3IDI5LjIzOTMgMTM4LjE3NyAyOC42OTkzWiIgZmlsbD0iIzk5OTk5OSIgdHJhbnNmb3JtPSJtYXRyaXgoMS4wMDcyNyAwIDAgMSAtMjQwLjk0MiAxMDMpIi8+PHBhdGggZD0iTTEzOC44OTkgMjUuNjM0M0MxNDAuMDc0IDIwLjIxMTYgMTQyLjg1OCAxMS42NDQgMTQyLjgzNSA3LjY1NDkzIDE0Mi44MTYgMS41NzQzNCAxNDEuMDU5LTAuMDA3NjA1NSAxMzguODkyIDAgMTM2LjcyOCAwLjAwNzYwNTUgMTM0Ljk3OSAxLjYwNDc2IDEzNS4wMDUgNy42ODUzNSAxMzUuMDIgMTEuNjcwNiAxMzcuNjc1IDIwLjIxMTYgMTM4Ljg4OCAyNS42MTUzIDEzOC44ODggMjUuNjE5MSAxMzguODg4IDI1LjYyMjkgMTM4Ljg5MiAyNS42MzA1TDEzOC44OTkgMjUuNjMwNVoiIGZpbGw9IiM5OTk5OTkiIHRyYW5zZm9ybT0ibWF0cml4KDEuMDA3MjcgMCAwIDEgLTI0MC45NDIgMTAzKSIvPjxwYXRoIGQ9Ik0xNTUuMDM0IDQzLjM2MjdDMTUyLjY3NyA0MC4xMzggMTQ1LjMzMyAzNC45MDE2IDE0MS4xNzcgMzEuMjQ3MkwxNDEuMTYyIDMxLjI1ODZDMTQzLjQwNSAzNi4zMDg2IDE0Ni4zNTMgNDQuNzczNiAxNDguNzEgNDcuOTk4MyAxNTEuMTU5IDUxLjM0NDcgMTUzLjA0MiA1Mi41MTU5IDE1NC41NCA1Mi41MTU5IDE1NS4yMzIgNTIuNTE1OSAxNTUuODUyIDUyLjI2MTIgMTU2LjM5OSA1MS44NTgxIDE1OC4xNDUgNTAuNTgwMyAxNTguNjI4IDQ4LjI2MDcgMTU1LjAzIDQzLjM1ODlaIiBmaWxsPSIjRjE1QTIyIiB0cmFuc2Zvcm09Im1hdHJpeCgxLjAwNzI3IDAgMCAxIC0yNDAuOTQyIDEwMykiLz48cGF0aCBkPSJNMTM4Ljg5MiAyNS42MzA1IDEzOC44OTIgMjUuNjMwNUMxMzguODkyIDI1LjYzMDUgMTM4Ljg5MiAyNS42MTkxIDEzOC44OTIgMjUuNjE1MyAxMzcuMTg4IDIxLjIzODMgMTM1LjM3IDE2LjUyNjcgMTMzLjc1IDE0LjMyMTEgMTMwLjE2IDkuNDE5NDEgMTI3LjgwNyA5LjE3MjIzIDEyNi4wNjEgMTAuNDUzOCAxMjQuMzE2IDExLjczMTUgMTIzLjg0IDE0LjA1MTIgMTI3LjQzOCAxOC45NTY3IDEyOS4zMDEgMjEuNTAwNyAxMzQuMTc2IDI1LjM3NTcgMTM4LjE4OCAyOC42OTU1IDEzOC44NDIgMjkuMjM1NSAxMzkuNDcgMjkuNzYwMyAxNDAuMDU5IDMwLjI2MjMgMTQwLjQzMiAzMC41ODE3IDE0MC43OTMgMzAuODg5NyAxNDEuMTI4IDMxLjE4NjNMMTQxLjE0MyAzMS4xNzg3QzE0MC40MzkgMjkuNTgxNiAxMzkuNjc5IDI3LjYzODQgMTM4Ljg5NSAyNS42MjI5WiIgZmlsbD0iI0Y3OTQxRCIgdHJhbnNmb3JtPSJtYXRyaXgoMS4wMDcyNyAwIDAgMSAtMjQwLjk0MiAxMDMpIi8+PHBhdGggZD0iTTEzOC44OTIgMjUuNjMwNUMxMzguODkyIDI1LjYzMDUgMTM4Ljg5MiAyNS42MjI5IDEzOC44ODggMjUuNjE1MyAxMzguODg4IDI1LjYxOTEgMTM4Ljg4OCAyNS42MjI5IDEzOC44ODggMjUuNjI2N0wxMzguODg4IDI1LjYyNjdaIiBmaWxsPSIjRjc5NDFEIiB0cmFuc2Zvcm09Im1hdHJpeCgxLjAwNzI3IDAgMCAxIC0yNDAuOTQyIDEwMykiLz48cGF0aCBkPSJNMTM1LjU3MiAyOC4xNzQ2QzEzMi4yMjUgMjUuOTgwNCAxMjMuNTIxIDIzLjYzNzkgMTE4LjM0NSAyMS42NjgxTDExOC4zMzQgMjEuNjc5NUMxMjIuMTk3IDI1LjYzODEgMTI3LjkyOCAzMi41MzI1IDEzMS4yNjMgMzQuNzMwNSAxMzMuMzA5IDM2LjA3MjkgMTM0LjkwMiAzNi43NzI2IDEzNi4xNTQgMzcuMDE5NyAxMzYuNjcxIDM0LjcwNzcgMTM3LjMxIDMyLjIxNjkgMTM3Ljg4OCAyOS45MDEgMTM3LjI1NiAyOS4zNTcyIDEzNi40OTIgMjguNzgzIDEzNS41NzIgMjguMTc4NFoiIGZpbGw9IiM4REM2M0YiIHRyYW5zZm9ybT0ibWF0cml4KDEuMDA3MjcgMCAwIDEgLTI0MC45NDIgMTAzKSIvPjxwYXRoIGQ9Ik0xMzguMzEgMzYuOTI0N0MxMzguOTU2IDM2LjY4NTEgMTM5LjQ0NyAzNi4yMjg4IDEzOS44MTkgMzUuNjU0NiAxNDAuNzg5IDM0LjE3OTEgMTQwLjcyNCAzMi4zNDYyIDEzNy44ODggMjkuODk3MiAxMzcuMzEgMzIuMjEzMSAxMzYuNjcxIDM0LjcwMzkgMTM2LjE1NCAzNy4wMTU5IDEzNy4wMjQgMzcuMTg3MSAxMzcuNzMyIDM3LjEzNzYgMTM4LjMxIDM2LjkyNDdaIiBmaWxsPSIjNTk4NjNDIiB0cmFuc2Zvcm09Im1hdHJpeCgxLjAwNzI3IDAgMCAxIC0yNDAuOTQyIDEwMykiLz48cGF0aCBkPSJNMTA1LjQ2NSA4LjQxMTY4QzEwMC4zODEgNS4wNzI4NyA5OC4wOTU3IDUuNjY5OSA5Ni45MDU0IDcuNDc2MiA5NS43MTkgOS4yODI1MSA5Ni4wODc4IDExLjYyMTIgMTAxLjE2OCAxNC45NiAxMDQuNTA3IDE3LjE0NjYgMTEzLjEwMSAxOS42NTI2IDExOC4yNzMgMjEuNjI2MkwxMTguMjg4IDIxLjYxODZDMTE0LjQxNyAxNy42NDQ4IDEwOC44MDQgMTAuNTk0NSAxMDUuNDY5IDguNDA3ODhaIiBmaWxsPSIjMDA5RURCIiB0cmFuc2Zvcm09Im1hdHJpeCgxLjAwNzI3IDAgMCAxIC0yNDAuOTQyIDEwMykiLz48cGF0aCBkPSJNNzkuNDM5NCAzOC44NzE3Qzc5LjA4OTUgMzguODcxNyA3OC45MjIyIDM5Ljc3NjcgNzcuODA4IDQwLjc5MjEgNzYuNTAzNyA0MS45ODYxIDc1LjMyODYgNDIuNDQyNSA3Mi43MTIzIDQzLjM2NjUgNjkuNzk1NiA0NC4zODk1IDY4LjgxMDcgNDUuNjYzNCA2Ny45MjQ3IDQ3LjQ2MjEgNjcuNDM3OSA0OC40NjYgNjcuMjgyIDQ5LjYyMjEgNjcuMzk2MSA1MC4yNzIzIDY3LjQ1MzEgNTAuNTk5NCA2Ny41MTQgNTAuOTQxNiA2Ny43MzgzIDUwLjg3MzIgNjguMDQyNiA1MC43ODE5IDY4LjkwNTggNDcuNzczOSA3MS43NjkzIDQ3LjU4IDczLjEwNCA0Ny40ODQ5IDc0Ljc2OTYgNDcuOTc1NSA3NS4zODU3IDUwLjAxNzUgNzUuNDc2OSA1MC4zMTA0IDc1LjQ5OTcgNTAuNjE0NiA3NS41MjI2IDUwLjkwNzQgNzUuODY4NiA1NS4xNDc0IDcxLjcxOTggNTkuMTI4OSA2Ni43MTU0IDU4LjkxOTggNjIuOTgxMSA1OC43NTYzIDU4LjkxOTggNTYuMzgzMyA1OC4yNjE5IDUxLjk0MTcgNTcuNzEwNSA0OC4yMzc5IDU5LjI0MyA0NC4zNjI5IDYxLjgwNjEgNDIuOTg2MyA2Mi4xNjczIDQzLjA4ODkgNjIuNjM4OSA0My4yMTA2IDYzLjE2NzQgNDMuMzE3MSA2NC4xODY2IDQzLjUxNDggNjUuMDU3NCA0My41Mzc3IDY1Ljk2NjMgNDMuMzgxNyA2Ni44MzcxIDQzLjIzMzQgNjcuODcxNCA0Mi43MDg3IDY3Ljc1NzQgNDEuODg3MyA2Ny41ODI0IDQwLjY5MzIgNjUuNjQ2OCA0MC41MzM1IDY0LjYzNTMgNDAuNTQ0OSA2My41NDM5IDQwLjU1MjUgNjIuNzIyNSA0MC43MjM2IDYyLjMyMzIgNDAuODMwMSA2MS41Mzk5IDQwLjE4MzYgNjEuMDQ1NSAzOS40ODc3IDYwLjcxNDcgMzguMzA1MSA2MC4wMzAyIDM1LjkxNyA2MS4zNjg3IDMxLjg4OTggNjUuMjQ3NSAzMS40OTA2IDY3LjcxNTUgMzEuMjMyIDY5LjMwMTMgMzIuMjU0OSA3MC4zMTY2IDMzLjU0MDIgNzEuMzMxOSAzNC44Mjk0IDcxLjY3NDIgMzUuMzA0NyA3MS45MzI4IDM1LjIxNzIgNzIuMTE5MSAzNS4xNTI2IDcyLjE5OSAzNS4wMDgxIDcyLjIxOCAzNC41OTc0TDcyLjIyOTQgMzIuMTQ4NEM3Mi4yMTQyIDMxLjg4NiA3Mi4xODc2IDMxLjYyNzUgNzIuMTI2NyAzMS4zOTU1IDcxLjc2OTMgMjkuOTU4IDY4LjM1ODIgMjguNDQ0NiA2NC43MDc2IDI4LjYxNTcgNjMuNTU1MyAyOC42NjUxIDYyLjc5NDggMjguNzUyNiA2MS4wMTg5IDI5LjM2NDggNTYuODU0OSAzMC43OTg1IDU1LjUxNjMgMzQuNTU5NCA1NS44ODE0IDM3LjMzOTIgNTYuMjY5MyA0MC4yMjkzIDU4LjY5OTIgNDEuNjMyNSA1OC42OTkyIDQxLjYzMjUgNTQuNDU1MyA0My4yODI5IDUxLjAzNjcgNDcuODQ2MiA1Mi41MzEyIDUzLjc5MzcgNTQuMDMzMiA1OS43MzM2IDYwLjc2MDMgNjEuOTAxMSA2NS4zMDQ2IDYxLjk5MjQgNzAuMzIwNCA2Mi4wOTg5IDczLjg5ODggNjAuMTM2NyA3Ni4wODU0IDU3Ljc3ODkgNzcuOTA2OSA1NS44MTI5IDc5LjAwMjEgNTIuOTU3MSA3OC41ODM4IDUwLjE4NDkgNzguNDM1NSA0OS4yMzA0IDc3LjY5MDEgNDcuMDg1NiA3Ni4wMzU5IDQ2LjA2NjUgNzYuMDM1OSA0Ni4wNjY1IDc2Ljk1NjIgNDUuNzQ3MSA3Ny41NzIzIDQ1LjI3OTMgNzkuMDAyMSA0NC4yMTQ1IDc5LjY0NDggNDIuODk4OCA3OS44NDI1IDQxLjU3MTYgODAuMDIxMiA0MC40MzQ2IDc5LjgzMTEgMzkuMzU4NCA3OS42NDA5IDM5LjAwNDggNzkuNjQwOSAzOS4wMDQ4IDc5LjU2ODcgMzguODY0MSA3OS40NDcgMzguODY0MVoiIGZpbGw9IiNGRkZGRkYiIHRyYW5zZm9ybT0ibWF0cml4KDEuMDA3MjcgMCAwIDEgLTI0MC45NDIgMTAzKSIvPjxwYXRoIGQ9Ik05My42MDg0IDU4LjkzNUM5Ni40MzAxIDU4LjkzNSAxMDUuOTk4IDU4LjkyNzQgMTA2LjAxMyA1OC45MzUgMTEwLjAzMyA1OC45MzUgMTE0LjEyNCA1Ni44Mzk3IDExNC40NDQgNTEuNDc3OCAxMTQuNzY3IDQ1Ljk4MjggMTExLjQ0MyA0My45MDY1IDEwNy4yNiA0My45MDY1TDEwMS42NzggNDMuOTA2NUMxMDAuMTk1IDQzLjkwNjUgOTkuMzY5NiA0My45NDg0IDk4LjQ0NTUgNDUuNTU2OUw5Ni42MDEyIDQ5LjAxNzQgMTAzLjk1NiA0OS4wMTc0QzEwNS42ODYgNDkuMDE3NCAxMDYuNDM1IDUwLjE2MiAxMDYuNDM1IDUxLjQ4NTQgMTA2LjQzNSA1Mi44MDg4IDEwNS42NTIgNTMuODI0MSAxMDQuMDAxIDUzLjgyNDFMOTcuMjg1NyA1My44MjQxQzk1LjQxMDkgNTMuODI0MSA5My43NTY3IDUzLjE5MjggOTIuNjUzOSA1MS44MzkxIDkxLjc2NzkgNTAuNzM2MyA5MC45NzY5IDQ5LjI4NzQgOTAuOTc2OSA0Ni43MzU4IDkwLjk3NjkgNDMuOTkwMiA5MS44Mjg4IDQyLjgxODkgOTIuNjUzOSA0MS43NzcgOTMuNjMxMyA0MC41NTI1IDk1LjE4NjYgNDAuMSA5Ni42NDMgMzkuOTUxN0w5Ny4zMTYxIDM5LjkyMTIgMTA5LjM3NSAzOS45MjEyIDEwOS4zNzUgMzkuOTEzNkMxMTAuODUgMzkuOTEzNiAxMTEuNjg3IDM5Ljg3NTYgMTEyLjYwNyAzOC4yNzA5TDExNC40MjggMzQuODM3IDkzLjgzNjYgMzQuODM3Qzg3LjM4NzEgMzQuODM3IDgyLjcwMjIgNDAuMDM1MyA4Mi43MDIyIDQ2LjkxMDcgODIuNzAyMiA1My4wOTc4IDg2LjQ1MTcgNTcuOTk1NyA5MS45NzMzIDU4Ljg1MTMgOTEuOTczMyA1OC44NTEzIDkyLjQxNDQgNTguOTQ2NCA5My42MDg0IDU4Ljk0NjRaIiBmaWxsPSIjRkZGRkZGIiB0cmFuc2Zvcm09Im1hdHJpeCgxLjAwNzI3IDAgMCAxIC0yNDAuOTQyIDEwMykiLz48cGF0aCBkPSJNMzMuODI1NCA0Mi4wNTg0QzMzLjgyNTQgMzkuODYwNCAzMi4wMTE1IDM5LjkyMTIgMzIuMDExNSAzOS45MjEyTDIyLjQ1MTQgMzkuOTIxMiAxNi43ODE1IDQ1LjI4MzEgMjcuNzgyOSA1OC45NDI2IDIwLjI1MzQgNTguOTQyNkMxNy40NTg0IDU4Ljk0MjYgMTYuNDUwNyA1Ny41OTI2IDE0LjkwMyA1NS41MzUzTDE0LjkwMyA1NS41MzUzIDkuNjU4OTggNDguNTgwMUM5LjUyNTg4IDQ4LjQwNTIgOS4yMjE2NiA0OC4xNTA0IDguNzUwMTIgNDguMzEwMSA4LjQ2ODcyIDQ4LjQwNTIgOC4zNzM2NSA0OC42NTYyIDguMzUwODMgNDguODY1M0w4LjM1MDgzIDU4LjkzODggMCA1OC45Mzg4IDAgMzQuODE0MiA4LjM0NzAzIDM0LjgxNDIgOC4zNDcwMyA0NS4wMzk3IDE2Ljg5MTggMzYuNTlDMTcuNzI0NiAzNS44MDY3IDE4LjMzNjggMzUuMzQ2NSAxOS4xOTI1IDM1LjA5NTYgMTkuNzU1MyAzNC45MjA2IDIwLjQyNDYgMzQuODQ4NCAyMS4zMzcyIDM0LjgxOCAyMS4zNTI0IDM0LjgxNDIgMjEuMzYzOCAzNC44MTQyIDIxLjM3OSAzNC44MTQyTDUzLjU5NTkgMzQuODE0MiA1MS43NTkyIDM4LjI3ODVDNTAuODc3IDM5LjgxMSA1MC4wNzg0IDM5LjkxMzYgNDguNzE3IDM5LjkyMTJMNDEuOTU1NyAzOS45MjEyIDQxLjk1NTcgNTguOTQ2NCAzMy44MjU0IDU4Ljk0NjQgMzMuODI1NCA0Mi4wNTg0WiIgZmlsbD0iI0ZGRkZGRiIgdHJhbnNmb3JtPSJtYXRyaXgoMS4wMDcyNyAwIDAgMSAtMjQwLjk0MiAxMDMpIi8+PC9nPjwvc3ZnPg=="></div><div class="brand"><h1>GitLab 이관 가이드</h1><p>KT&amp;G 데이터센터 클라우드 전환 및 운영</p></div><nav aria-label="문서 목차"><a href="#s0"><b>00</b> 개요</a><a class="sub" href="#s0f">흐름</a><a class="sub" href="#s0s">스크립트</a><a href="#s1"><b>01</b> 사전 준비</a><a class="sub" href="#s1r">요청·승인</a><a class="sub" href="#s1x">소스 예외 변경</a><a class="sub" href="#s1c">설치 명령</a><a class="sub" href="#s1e">대상 env</a><a href="#s2"><b>02</b> 리허설</a><a href="#s3"><b>03</b> 컷오버</a><a href="#s4"><b>04</b> 검증·롤백</a><a href="#s5"><b>05</b> 정리</a><a href="#s6"><b>06</b> 검토 결과</a><a class="sub" href="#s6a">반영 완료</a><a class="sub" href="#s6b">남은 항목</a><a href="#s7"><b>07</b> 검증·소요 시간</a></nav><div class="sidebar-bottom-logo"><img alt="SK AX 로고" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTA5IiBoZWlnaHQ9IjU3IiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB4bWw6c3BhY2U9InByZXNlcnZlIiBvdmVyZmxvdz0iaGlkZGVuIj48ZGVmcz48aW1hZ2Ugd2lkdGg9IjEwOSIgaGVpZ2h0PSI1NyIgeGxpbms6aHJlZj0iZGF0YTppbWFnZS9wbmc7YmFzZTY0LGlWQk9SdzBLR2dvQUFBQU5TVWhFVWdBQUFHMEFBQUE1Q0FNQUFBQUxPVldGQUFBQUFYTlNSMElBcnM0YzZRQUFBQVJuUVUxQkFBQ3hqd3Y4WVFVQUFBRFNVRXhVUlFBQUFQLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy80YUx5R3NBQUFCR2RGSk9Vd0FRMDd0MEpBVC9UT3ZidHlqRFNKc1lxL3VqZ004VTF3eGdoMFMvYkpOVTR5RGZ0bkJBQ01lTGtQT3ZNT2YzcHp5WE9DeFFhQ09QTGx5REg4dFluM3l6NzJRY05IaWF3d3JrQUFBQUNYQklXWE1BQUE3REFBQU93d0hIYjZoa0FBQUV2MGxFUVZSWVIrMlk2MUxxU0JTRk95QlpJSUloTkNUeDZJRmtUR0FpTjFFUG82TmNSTjcvbGFiMjdtN0VnRlduaWpCVlV6WHJCNkV2OUpmdTdGc1FZbDlXb1hoV3luYWVURFlBRk12WjdsT3BRamljLzB1OEF0T0E2a1YyNUJTcWFscXRibVdIVHFCTEJidDBHbTdUemc3bUxzbXdWdHNqYS9Hem8za3JZTnJaRlY4SzdleHd6dnJCbVBLMU90RGlpUSt6eEpTYnBxTGhaM1k4WDdGN285SFJOQVRaQ2ZtcVN3dzNqRFR0ait2bTFXMmNaR2ZscFI1RCttY0sxdnFUTDJuMXhzbE96RVYzdlB6NWdDL0RVRVV5QUtQeEpEczFCOTJyeFgzNmNLZGxBeU1WSDdLVGo1Wnk3OVNoejBBWTIxVHE1aDQ4bFh2ZlBRSzRFdjVvaDFWNytqWHpCdG41eDJsQ0MwZC9GWUNxTFo1cG00MFhLZVhONDkrZGhndU04bldKRU1EcnJ4cmcrV3d5NmNYYmJENmZGMXRtaS8zc0w0NlJQYjluNDB0OElSd1h1RmV4YkVmNTI0b1NPZDFDNXlDalpaeWRsWmZDRlJEb0FNMGEzWit5UkhvSHlpcTRrQ3J5K0lCaWhlRzNlY1gyTUJscVZ2ZjI2R2haR3ROaW94NnQxSW1pYU15OXpTaUtvanA5ZTB3dHhTb0UzOTdTYit2SmVHOWtLNysrcHQ1YjZybmlDZllMZS90MUhoWGZ3TlV3UE9vb1FyUUo5UzcxVnV3VzNHWStBWVRLdWRWTC9mbDVUUzFOYTFPR0s1Z0N5SWxtUENqRVJmeXBxZXF5NHcrNkpMRkpnSUdrMnhaaHJPL3ZJdWJLSm82cFhFd0J2S2orTGMwdWNxYlo5bTQxTitkQUI4ODlTUXVnWlVNZ0ZDS1VVa1pvU1NrdHFaNkllSGRWcVFIRVFyVHBoNDN0Y29wR09jQTlsTXBvYnpVNmpMTFoyd1lqWGxiUjR1MjloSWJtQVN2YU5kTlUwZDgwRHN1ME9qMjA3eUp2QUx4WHNOUXRhNFZ5aExxaENic0J0K2RpUmxtTGFSTzRyN3lXb3ZYNVZ0eTU0aEh0bkc1QW1lTytCaU5JOGNNMWh6OURVUVJvMllhMlFjVVJUb3JBME9aWXZxSEh0TGtVd3RkUnlaVmtnU3F6ZlY5RXRpTktRbUlCZEtoWmNqRWdrdzBNcllwTElVUURkNXJtcDNoTVVncml0Q3B0ZnFaOWdBaUdsaDdPMEhZVkViK0pMTldNTWVaQ2lESzZpYWJONFFsaEQvR2lhZThZMnVLUzdBUjRVMmIzb0tvZU9oMmllV1QrbE5uMjlZS1JzbXZybW1aTU1lSVY3ckRSdEhDSVF0L0RxNlZwUFVxRkU3SVQ5ZHhZYkdnb2FDdFJycjBEMlNvTXR6RjVIZnFpWkh4cThyR09JdmJKNUhhRkxrVTRwbDBBZEFUbkNIWnB3aDRUenRjZXNLQ0czQTV1RmNndnNvUndnay81UW5TQ0lQQlFDNEtndzdRK2F2UzdCWHFhWmlsN2VLTEFiTzk2Ti9iajRtNmFJNS9hZFRCdW11b2FpSWhtRDVVak9hOTRVTFR4K1cxSldHVjZWK3R0STVkRFdXSGZVcHlRTkVPUHI1U2tFdlV0RENkTVc1dG11RGJlYmNTMDZjN05QU3NhMmZBUGVuU0hMY1Y0MGxkcEsvbFVkaGJUZGc2SEhKcG9IRlQ1VmZHZ3BleXR3enBBcTM1cEF4OUNEQzUxWHZZWUVpRGQ4S0ROVm5yQVVtZ2RjcktNUWxTK3BuVzUrdnJjRFh6UXVkbDBCc3BZbktrNVBaK1AvM1AycDRMeGdUTElXbVNLUGl2ekdJNHZaLzdYZjBick9lZnM5ZUtOTG9FODFRdUIwa2FWRllsSHpocWo5MDBlekVuUnlPVllQM1c5eEkvMmcxdXVxa05xbCs5RC9zUk5kanhmTmRLazFlWFRTenczRTV0eVY5dWRDNmtDS2YzeHNNaU81NnN6VktLaDJsSWR4YUdxRTA0bWJ5aWxiRkcwZDRhVmR1ZFFNc2hQTVdlbERsVTJWVXJ0U3p4bHArU29jWThpdWQxNnRjOXdUejZlcnZUcnlPL3BIeFhiZCtjeCtIaVFBQUFBQUVsRlRrU3VRbUNDIiBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJub25lIiBpZD0iaW1nMCI+PC9pbWFnZT48Y2xpcFBhdGggaWQ9ImNsaXAxIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTAzODIyNSIgaGVpZ2h0PSI1NDI5MjUiLz48L2NsaXBQYXRoPjwvZGVmcz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgtNzkgLTY1NikiPjxnIHRyYW5zZm9ybT0ibWF0cml4KDAuMDAwMTA0OTg3IDAgMCAwLjAwMDEwNDk4NyA3OSA2NTYpIj48ZyBjbGlwLXBhdGg9InVybCgjY2xpcDEpIj48dXNlIHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiIHhsaW5rOmhyZWY9IiNpbWcwIiB0cmFuc2Zvcm09InNjYWxlKDk1MjUgOTUyNSkiPjwvdXNlPjwvZz48L2c+PC9nPjwvc3ZnPg=="></div></aside><main class="wrap">
+<div class="top"><div class="save-tools"><button type="button" id="save-html">HTML 저장</button><span id="saved-at">저장 일시: 2026. 12. 01. (KST)</span></div><span class="badge">KT&amp;G 데이터센터 클라우드 전환 및 운영</span><h1>GitLab 이관 가이드 · rsync 백업·복원·단계 업그레이드</h1><div class="muted">v1 · 기준일 2026-12-01 · 방식: 일괄전환(결정) · CE 17.1.2(10.7.1.143) → AWS EC2 EE 19.5.4 · 작성 프로젝트팀(CI/CD)</div><p class="muted legend"><b>범례</b> <span class="b f">사실</span> 확인값 <span class="b s">제안</span> 승인 전 제안 · 위험도 <span class="b h">상</span><span class="b m">중</span><span class="b lo">하</span></p></div>
+<section id="s0"><h2>00. 개요</h2><div class="body">
+<div class="concl"><p class="lead">신규 EC2가 온프렘 백업 묶음을 rsync로 직접 받아 CE 17.1.2로 복원 → EE 전환 → 공식 stop 10단계로 19.5.4까지 올림 <span class="b f">로컬 검증 완료</span></p>
+<p class="muted">스크립트 <code>migration-scripts/gitlab/backup-restore/</code> · 상세 규칙 <code>README.md</code> · 검증 결과 <code>RESULT.md</code> · 기준 문서: 전환 영향도 분석 v2(컷오버 12/18 금 오후~12/20, 12/21 월 오픈)</p></div>
+<div class="cards"><div class="card"><div class="v">10~16h</div><div class="k">쓰기 중지~19.5.4 검증(추정)</div></div><div class="card"><div class="v">약 90G</div><div class="k">묶음(저장소 67G + LFS 21G + DB)</div></div><div class="card"><div class="v">11단계</div><div class="k">CE→EE + stop 10개</div></div><div class="card"><div class="v">3</div><div class="k">승인 지점(10 · 02 · 03)</div></div><div class="card ok"><div class="v">TCP 22</div><div class="k">필요 경로: EC2 → 온프렘 1개</div></div><div class="card md"><div class="v">7</div><div class="k">소스 예외 변경(정리 시 원복)</div></div></div>
+<h3 id="s0f">흐름</h3>
+<div class="tl"><div class="tl-i"><b>소스 10</b><span>쓰기 중지 → 백업 묶음</span></div><div class="tl-i"><b>대상 00</b><span>사전 점검(ssh·게이트·디스크)</span></div><div class="tl-i"><b>대상 01</b><span>CE 17.1.2 설치</span></div><div class="tl-i"><b>대상 01r</b><span>rsync pull + sha256</span></div><div class="tl-i risk"><b>대상 02</b><span>복원(승인 2)</span></div><div class="tl-i"><b>04</b><span>복원 직후 검증 → EBS 스냅샷</span></div><div class="tl-i risk"><b>대상 03</b><span>EE 전환 + 10단계(승인 3)</span></div><div class="tl-i key"><b>04</b><span>19.5.4 최종 검증 → DNS 전환</span></div></div>
+<h3 id="s0s">스크립트</h3>
+<table><thead><tr><th>위치</th><th>스크립트</th><th>하는 일</th><th>승인</th></tr></thead><tbody>
+<tr class="grp"><td colspan="4">source/ — 온프렘 GitLab(10.7.1.143), root</td></tr>
+<tr><td>소스</td><td><code>10-backup.sh</code></td><td>버전·백업 링크·용량·/BACKUP 공용 경고 → (<code>WRITE_FREEZE=1</code>) cron 끔·puma 중지·Sidekiq 큐 0·sidekiq 중지 → 수치·HEAD 기록 → <code>gitlab-backup create STRATEGY=copy</code> → /etc/gitlab·ssh 키 tar → SHA256SUMS</td><td><span class="b h">1</span></td></tr>
+<tr><td>소스</td><td><code>11-unfreeze.sh</code></td><td>쓰기 중지 해제(롤백): puma·sidekiq 기동, 10이 끈 cron만 다시 켬</td><td>-</td></tr>
+<tr><td>소스</td><td><code>rsync-gate.sh</code> · <code>gate.env</code></td><td>SSH 강제 명령: <code>rrsync -ro /BACKUP/migration</code> + <code>latest</code>·<code>list</code>만 허용, 나머지 거부</td><td>-</td></tr>
+<tr class="grp"><td colspan="4">server/ — 대상 EC2(Rocky 9.5), root</td></tr>
+<tr><td>대상</td><td><code>00-preflight.sh</code></td><td>OS·CPU·메모리·디스크, rsync·ssh, 호스트 키 지문, 게이트 응답, 원격 묶음 완료·크기, tar 복원 시험</td><td>-</td></tr>
+<tr><td>대상</td><td><code>01-install.sh</code></td><td>gitlab.rb 템플릿 생성 → CE 17.1.2 설치(01r과 동시 실행 가능)</td><td>-</td></tr>
+<tr><td>대상</td><td><code>01r-rsync-pull.sh</code></td><td>묶음 pull(이어받기 <code>--partial-dir</code>, <code>RSYNC_BWLIMIT</code>) → SHA256SUMS 확인 → 700/600</td><td>-</td></tr>
+<tr><td>대상</td><td><code>02-restore.sh</code></td><td>secrets·ssl 배치 → reconfigure → restore → ANALYZE → gitlab:check · doctor:secrets → 받은 묶음 삭제</td><td><span class="b h">2</span></td></tr>
+<tr><td>대상</td><td><code>03-upgrade.sh</code></td><td>CE→EE → 17.3.7 → 17.5.5 → 17.8.7 → 17.11.7 → 18.2.8 → 18.5.7 → 18.8.11 → 18.11.15 → 19.2.11 → 19.5.4. stop마다 마이그레이션·BBM 대기, 18.x 전 git_data_dirs 전환, 끝나면 gitlab 패키지 고정</td><td><span class="b h">3</span></td></tr>
+<tr><td>대상</td><td><code>04-verify.sh</code></td><td>버전·BBM·수치 19종·프로젝트별 HEAD·웹 로그인·clone+fsck·LFS·secrets</td><td>-</td></tr>
+</tbody></table>
+<p class="muted">모든 스크립트는 재실행 안전(<code>/var/lib/gitlab-migration/*.done</code>이 있으면 건너뜀, 강제는 <code>FORCE=1</code>). 로그 <code>/var/log/gitlab-migration/</code>, 단계 요약 <code>stages.log</code>. 무인 실행 <code>AUTO_APPROVE=1</code>(로그에 기록)</p>
+</div></section>
+
+<section id="s1"><h2>01. 사전 준비 (12/7까지)</h2><div class="body">
+<h3 id="s1r">요청·승인</h3>
+<table><thead><tr><th>#</th><th>항목</th><th>내용</th><th>담당</th><th>기한</th></tr></thead><tbody>
+<tr><td>P-01</td><td>대상 EC2</td><td>Rocky 9.5, 4 vCPU/19G 이상(컷오버 동안 8~16 vCPU 권장 → 오픈 전 축소), 데이터 EBS <code>/DATA</code>(저장소) + <code>/var/opt/gitlab</code>(묶음 90G + 복원 ×3 + 10G 여유)</td><td>AWS 인프라 담당</td><td class="d">12/7</td></tr>
+<tr><td>P-02</td><td>방화벽</td><td>온프렘 인바운드 TCP 22, 출발지 = 대상 EC2 사설 IP 1개</td><td>ITO · 정보보호실</td><td class="d">12/7</td></tr>
+<tr><td>P-03</td><td>소스 예외 변경 승인</td><td>아래 7개(계정·게이트·authorized_keys·그룹 읽기·임시 링크·쓰기 중지)</td><td>고객 PM · ITO</td><td class="d">12/7</td></tr>
+<tr><td>P-04</td><td>ALB</td><td>리스너 443(ACM, TLS 종료) · 80(→443) · 8880 → 대상 8880. 헬스체크 <code>/-/readiness</code>(<code>MONITORING_WHITELIST</code>에 ALB 서브넷 필수)</td><td>AWS 인프라 담당</td><td class="d">12/7</td></tr>
+<tr><td>P-05</td><td>연동 경로</td><td>AWS → 온프렘 AD 389(LDAP 사용자 158명) · SMTP(SES 또는 릴레이) · packages.gitlab.com</td><td>ITO · AWS 인프라 담당</td><td class="d">12/7</td></tr>
+<tr><td>P-06</td><td>임시 도메인</td><td>리허설·검증용 임시 도메인 DNS · 컷오버 때 gitlab.ktng.com 전환</td><td>ITO</td><td class="d">12/7</td></tr>
+</tbody></table>
+<h3 id="s1x">소스(온프렘) 예외 변경 — 정리 때 원상복구</h3>
+<table><thead><tr><th>#</th><th>변경</th><th>내용</th><th>원상복구</th></tr></thead><tbody>
+<tr><td>1</td><td>rsync·rrsync</td><td>온프렘 rsync 3.2.3 설치돼 있음(rrsync는 perl). <code>rpm -q rsync</code> 재확인</td><td>새로 설치했을 때만 <code>dnf remove rsync</code></td></tr>
+<tr><td>2</td><td>전용 계정</td><td><code>gitlab-migration</code>(비밀번호 없음. <code>PermitRootLogin no</code>라 root 불가). <code>AllowUsers/AllowGroups</code>가 있으면 sshd 변경 추가 승인</td><td><code>userdel -r gitlab-migration</code></td></tr>
+<tr><td>3</td><td>묶음 그룹 읽기</td><td><code>EXPORT_GROUP=gitlab-migration</code> → 묶음 750/640. sudo 규칙 쓰지 않음</td><td><code>/BACKUP/migration</code> root 700 원복</td></tr>
+<tr><td>4</td><td>게이트</td><td><code>/BACKUP/gitlab-migration-scripts/</code>에 <code>rsync-gate.sh</code>·<code>gate.env</code></td><td>디렉터리 삭제(게이트 로그는 보관)</td></tr>
+<tr><td>5</td><td>authorized_keys</td><td><code>from="&lt;EC2 IP&gt;",command="…/rsync-gate.sh",no-pty,no-port-forwarding,…</code> 한 줄</td><td>계정 삭제로 함께 삭제</td></tr>
+<tr><td>6</td><td>임시 백업 링크</td><td><code>/DATA/backups</code> → <code>/BACKUP/backups</code>(끊어진 backup_path 링크 보정)</td><td>자동(<code>BACKUP_LINK_CLEANUP=1</code>)</td></tr>
+<tr><td>7</td><td>쓰기 중지(컷오버)</td><td>cron 끔, puma·sidekiq 중지 → 소스 읽기 전용</td><td>오픈 판정 전 롤백 시 <code>11-unfreeze.sh</code></td></tr>
+</tbody></table>
+<h3 id="s1c">설치 명령</h3>
+<pre class="cmd"># 대상 EC2 (root): 전용 키 생성 → 공개 키를 소스 담당에 전달
+ssh-keygen -t ed25519 -N "" -C gitlab-migration -f /root/.ssh/gitlab-mig
+
+# 소스 (root): 예외 변경 2~5
+useradd -r -m -s /bin/bash -c "GitLab 이관 rsync(강제 명령 전용)" gitlab-migration
+install -d -m 750 -o root -g gitlab-migration /BACKUP/gitlab-migration-scripts
+install -m 750 -o root -g gitlab-migration source/rsync-gate.sh /BACKUP/gitlab-migration-scripts/
+install -m 640 -o root -g gitlab-migration source/gate.env.sample /BACKUP/gitlab-migration-scripts/gate.env
+install -d -m 755 /var/log/gitlab-migration
+install -m 600 -o gitlab-migration -g gitlab-migration /dev/null /var/log/gitlab-migration/rsync-gate.log
+install -d -m 700 -o gitlab-migration -g gitlab-migration ~gitlab-migration/.ssh
+#   ~gitlab-migration/.ssh/authorized_keys(600)에 from=… 한 줄
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub   # 지문 → 대상 env SRC_SSH_HOSTKEY_FP</pre>
+<h3 id="s1e">대상 env 주요 값 (<code>server/env</code>, 600)</h3>
+<table><thead><tr><th>변수</th><th>값</th><th>비고</th></tr></thead><tbody>
+<tr><td><code>TRANSFER_MODE</code></td><td>rsync</td><td>결정 사항. 22 승인이 막히면 s3(점프 경유)로 바꿀 수 있음</td></tr>
+<tr><td><code>SRC_SSH_HOST</code> · <code>SRC_SSH_HOSTKEY_FP</code></td><td>10.7.1.143 · SHA256:…</td><td>지문이 다르면 00이 중단(<code>StrictHostKeyChecking=yes</code>)</td></tr>
+<tr><td><code>RSYNC_BWLIMIT</code></td><td>KB/s</td><td>운영 중 리허설은 제한, 컷오버는 비움</td></tr>
+<tr><td><code>EXTERNAL_URL</code></td><td>리허설: 임시 도메인</td><td>컷오버는 처음부터 <code>https://gitlab.ktng.com</code> + 검증자 hosts 파일 방식 검토(<a href="#s6">06</a> R-06)</td></tr>
+<tr><td><code>REPO_DATA_DIR</code> · <code>NGINX_LISTEN_PORT</code> · <code>NGINX_LISTEN_HTTPS</code></td><td>/DATA/gitlab · 8880 · false</td><td>온프렘과 같음, TLS는 ALB</td></tr>
+<tr><td><code>MONITORING_WHITELIST</code> · <code>TRUSTED_PROXIES</code></td><td>ALB 서브넷·VPC 대역</td><td>비우면 ALB 헬스체크 404 · 사용자 IP가 ALB IP로 기록</td></tr>
+<tr><td><code>SSH_HOST_KEYS</code></td><td>none(기본)</td><td>git SSH 사용 거의 없음, ALB는 22 미지원</td></tr>
+<tr><td><code>BBM_WAIT_TIMEOUT</code></td><td>5400</td><td>stop별 판단 주기 1.5시간. 리허설 실측 최장 × 2로 재조정</td></tr>
+<tr><td><code>VERIFY_USER</code> · <code>VERIFY_PROJECT</code> · <code>VERIFY_LFS_PROJECT</code></td><td>검증 계정·프로젝트</td><td><code>VERIFY_PASS</code>는 <code>read -rs</code>로 환경변수만</td></tr>
+</tbody></table>
+</div></section>
+
+<section id="s2"><h2>02. 리허설 (12/9~11)</h2><div class="body">
+<p class="lead">운영 중 백업(쓰기 중지 없음)으로 전 과정을 실데이터로 돌려 단계별 시간을 잼. 리허설 EC2는 확인 후 폐기(증분 복원 불가)</p>
+<pre class="cmd"># 소스 (root, tmux 안)
+EXPORT_GROUP=gitlab-migration source/10-backup.sh        # 승인 1. WRITE_FREEZE=0(기본) → 서비스 중지 없음
+
+# 대상 EC2 (root, tmux 안)
+cd /opt/gitlab-migration/server
+read -rs VERIFY_PASS; export VERIFY_PASS
+./00-preflight.sh
+./01-install.sh            # 다른 셸에서 ./01r-rsync-pull.sh 동시 실행 가능
+./01r-rsync-pull.sh        # 끊기면 그대로 다시 실행 → 이어받음
+./02-restore.sh            # 승인 2
+EXPECT_VERSION=17.1.2 EXPECT_EDITION=ce ./04-verify.sh
+aws ec2 create-snapshot --volume-id &lt;데이터 EBS&gt; --description "gitlab &lt;BACKUP_ID&gt; restored 17.1.2"
+./03-upgrade.sh            # 승인 3. 끊기면 그대로 다시 실행
+EXPECT_VERSION=19.5.4 EXPECT_EDITION=ee ./04-verify.sh</pre>
+<table><thead><tr><th>리허설 체크</th><th>합격 기준</th></tr></thead><tbody>
+<tr><td>대상 보안그룹 egress</td><td>복원 직후 Sidekiq이 웹훅(jenkinsdev)·메일·LDAP 동기화를 실제로 보냄 → 리허설 동안 Jenkins·SMTP 방향 차단, <code>EXTRA_GITLAB_RB="gitlab_rails['gitlab_email_enabled'] = false"</code></td></tr>
+<tr><td>단계별 실측</td><td><code>stages.log</code> · <code>upgrade-timings.tsv</code> · <code>rsync-pull.last</code>로 컷오버 표 재산정. 주말 창(금 13시~일)을 넘으면 Go/No-Go 보고</td></tr>
+<tr><td>BBM 최장값</td><td>stop별 BBM 최장 × 2로 <code>BBM_WAIT_TIMEOUT</code> 확정</td></tr>
+<tr><td>04 검증</td><td>수치 19종·HEAD 일치(운영 중 백업이라 차이가 있으면 백업 중 push 여부 확인), doctor:secrets 실패 0</td></tr>
+<tr><td>연동</td><td>임시 도메인으로 LDAP 로그인 · Jenkins clone/웹훅 · ITSM API(구형 Java 클라이언트) · Maven 해석 · 개발자 PC clone</td></tr>
+<tr><td>/BACKUP 용량</td><td>/BACKUP(199G)을 Nexus와 같이 씀 → 리허설 묶음 삭제, GitLab·Nexus 백업은 직렬로</td></tr>
+</tbody></table>
+</div></section>
+
+<section id="s3"><h2>03. 컷오버 (12/18 금 오후 ~ 12/20)</h2><div class="body">
+<p class="lead">쓰기 중지 → 최종 백업 → 새 대상(리허설 EC2 재사용 금지, 00부터) → 19.5.4 검증 → DNS 전환. 시각은 로컬 실측 기반 추정, 리허설 값으로 갱신</p>
+<table><thead><tr><th>시각(추정)</th><th>단계</th><th>명령·작업</th><th>소요(추정)</th><th>담당</th></tr></thead><tbody>
+<tr><td class="d">금 13:00</td><td>공지 · 쓰기 중지 · 백업</td><td><code>WRITE_FREEZE=1 FREEZE_KEEP_STOPPED=1 EXPORT_GROUP=gitlab-migration source/10-backup.sh</code>(승인 1)</td><td class="d">중지 15~30분 + 백업 1~2시간</td><td>프로젝트팀</td></tr>
+<tr><td class="d">금 15:30</td><td>전송</td><td><code>./00-preflight.sh</code> → <code>./01-install.sh</code> ∥ <code>./01r-rsync-pull.sh</code></td><td class="d">15~25분 + sha256 10분</td><td>프로젝트팀</td></tr>
+<tr><td class="d">금 16:30</td><td>복원</td><td><code>./02-restore.sh</code>(승인 2) → <code>04-verify.sh</code>(17.1.2) → EBS 스냅샷</td><td class="d">1.5~2.5시간</td><td>프로젝트팀</td></tr>
+<tr><td class="d">금 19:00</td><td>업그레이드</td><td><code>./03-upgrade.sh</code>(승인 3). 17.11.7 · 18.11.15(PG 업그레이드) 직후 스냅샷 권장</td><td class="d">5~8시간</td><td>프로젝트팀</td></tr>
+<tr><td class="d">토 03:00</td><td>최종 검증</td><td><code>EXPECT_VERSION=19.5.4 EXPECT_EDITION=ee ./04-verify.sh</code> + LDAP 로그인·Jenkins 웹훅·Maven·ITSM 시험</td><td class="d">30~60분</td><td>프로젝트팀 · 배포담당자</td></tr>
+<tr><td class="d">토 오전</td><td>DNS 전환</td><td>gitlab.ktng.com → ALB(임시 도메인으로 설치했다면 <code>external_url</code> 변경 + <code>gitlab-ctl reconfigure</code>)</td><td class="d">30분</td><td>ITO</td></tr>
+<tr><td class="d">토~일</td><td>안정화 · 오픈 판정</td><td>모니터링, 롤백 판단 기준 2시간 · 월 09:00 오픈</td><td class="d">-</td><td>고객 PM</td></tr>
+</tbody></table>
+<p class="note">02부터 한 번 다시 해도 토요일 안에 끝남(추정). 19.5.4에서 17.1.2로 되돌리는 복원은 불가 → <b>롤백은 오픈 판정 전까지만</b>, 이후는 수정 진행.</p>
+</div></section>
+
+<section id="s4"><h2>04. 검증 · 롤백</h2><div class="body">
+<h3 id="s4v">04-verify.sh 검증 항목</h3>
+<table><thead><tr><th>항목</th><th>기준</th></tr></thead><tbody>
+<tr><td>버전·에디션 · BBM</td><td>EXPECT_VERSION/EDITION 일치, 미완료 BBM 0</td></tr>
+<tr><td>수치 19종</td><td>projects·groups·users·issues·MR·notes·labels·snippets·보호 브랜치·웹훅·배포 키·SSH 키·LFS(개수·바이트)·CI 변수 등이 소스 백업 직전 값과 같음</td></tr>
+<tr><td>HEAD</td><td>프로젝트별 기본 브랜치 HEAD가 소스와 같음</td></tr>
+<tr><td>웹·git</td><td>웹 로그인, git clone + fsck, LFS 내려받기 sha256 일치</td></tr>
+<tr><td>secrets</td><td><code>gitlab:check</code> 'Try fixing it' 0, <code>gitlab:doctor:secrets</code> 복호화 실패 0</td></tr>
+</tbody></table>
+<h3 id="s4r">롤백 · 복구 지점</h3>
+<table><thead><tr><th>상황</th><th>조치</th></tr></thead><tbody>
+<tr><td>전송·복원·업그레이드 실패(오픈 판정 전)</td><td>원인 수정 후 해당 스크립트 재실행. 03은 끊긴 stop부터 이어서 진행</td></tr>
+<tr><td>03 stop에서 데이터 이상</td><td>02 직후(또는 PG 업그레이드 직후) EBS 스냅샷으로 볼륨 재생성 → 그 지점부터 03 재실행</td></tr>
+<tr><td>BBM이 <code>BBM_WAIT_TIMEOUT</code> 초과</td><td>03이 중단만 함(데이터 영향 없음) → 판단자가 진행(재실행)·롤백 결정</td></tr>
+<tr><td>컷오버 포기</td><td>소스 <code>source/11-unfreeze.sh</code>(puma·sidekiq 기동, 끈 cron만 복구). DNS는 전환 전이라 원복 불필요</td></tr>
+<tr><td>오픈 후 문제</td><td>롤백 불가(데이터가 이미 갈라짐) → 수정 진행</td></tr>
+</tbody></table>
+</div></section>
+
+<section id="s5"><h2>05. 정리 (안정화 후 바로)</h2><div class="body">
+<ul class="chk">
+<li>소스: <code>userdel -r gitlab-migration</code>(authorized_keys 포함) · <code>rm -rf /BACKUP/gitlab-migration-scripts</code>(게이트 로그 보관) · <code>/BACKUP/migration</code> 권한 원복</li>
+<li>소스: 묶음 <code>/BACKUP/migration/&lt;BACKUP_ID&gt;</code>(백업 tar · secrets · LDAP bind 비밀번호가 든 gitlab.rb) 보존 정책에 따라 삭제</li>
+<li>방화벽: 온프렘 인바운드 22 규칙 회수</li>
+<li>대상: <code>/root/.ssh/gitlab-mig*</code> · <code>known_hosts.src</code> 삭제, env <code>SRC_SSH_*</code> 비움, <code>BACKUP_DIR</code> 백업 tar 삭제</li>
+<li>대상: 컷오버 때 올린 인스턴스 크기 원복, 패키지 고정 확인(<code>/etc/dnf/dnf.conf</code> <code>excludepkgs=gitlab-ce,gitlab-ee</code>). 다음 업그레이드는 <code>dnf --disableexcludes=main install gitlab-ee-&lt;버전&gt;</code></li>
+<li>소스 서버: 이관 기간 <code>gitlab-ctl reconfigure</code> 금지(끊어진 백업 링크로 실패). 폐기 전까지 읽기 전용 유지</li>
+</ul>
+</div></section>
+<section id="s6"><h2>06. 스크립트 검토 결과 (2026-12-01)</h2><div class="body">
+<p class="lead">발견 27건(상 5 · 중 10 · 하 12). 상 5건은 모두 반영(1건은 일부), 중·하 일부 반영. 남은 항목은 리허설(12/9) 전 처리 대상</p>
+<h3 id="s6a">반영 완료</h3>
+<table><thead><tr><th>ID</th><th>문제</th><th>반영</th><th>검증</th></tr></thead><tbody>
+<tr><td>상-1</td><td>쓰기 중지 절차 없음(CE에 maintenance mode 없음) → 백업 중 쓰기 유실·04 불일치</td><td><code>WRITE_FREEZE</code>·<code>FREEZE_KEEP_STOPPED</code>, <code>11-unfreeze.sh</code></td><td><span class="b f">로컬 PASS</span></td></tr>
+<tr><td>상-2</td><td>rsync가 root 접속 전제인데 온프렘 <code>PermitRootLogin no</code></td><td>전용 계정 + 강제 명령 게이트 + 그룹 읽기(sudo 없음)</td><td><span class="b f">로컬 PASS</span> 거부 6종 · 회수 후 접속 거부</td></tr>
+<tr><td>상-3</td><td>/BACKUP 199G를 Nexus와 공유(GitLab 약 187G 필요)</td><td>10에 공용·이전 묶음 경고 <span class="b s">일부</span></td><td><span class="b f">로컬 PASS</span> · 백업 순서는 컷오버 표에서 직렬로 정해야 함</td></tr>
+<tr><td>상-4</td><td>ALB 헬스체크 <code>/-/readiness</code>가 외부에서 404</td><td>템플릿 <code>MONITORING_WHITELIST</code></td><td><span class="b f">로컬 PASS</span> 다른 컨테이너에서 200</td></tr>
+<tr><td>상-5</td><td>03 실패 시 복구 지점 없음 · BBM 대기 stop당 4시간</td><td>02 끝 스냅샷 안내, <code>BBM_WAIT_TIMEOUT</code> 14400 → 5400</td><td>로그 확인(EBS는 AWS에서)</td></tr>
+<tr><td>중-3</td><td>EC2 sshd 키를 온프렘 키로 교체</td><td><code>SSH_HOST_KEYS=none</code> 기본</td><td><span class="b f">로컬 PASS</span></td></tr>
+<tr><td>중-7</td><td>OS 패치가 gitlab-ee를 올려 필수 stop 건너뜀</td><td>03 끝 dnf <code>excludepkgs</code></td><td>함수만 확인(03 미실행)</td></tr>
+<tr><td>하-1</td><td>18.0 전 PG 점검이 16 → 공식 요건 16.5</td><td>16.5 이상 확인</td><td>문법만 확인</td></tr>
+</tbody></table>
+<h3 id="s6b">남은 항목 (리허설 전 결정·보완)</h3>
+<table><thead><tr><th>ID</th><th>항목</th><th>제안</th><th>담당</th><th>위험</th></tr></thead><tbody>
+<tr><td>R-01</td><td>04 검증 범위(위키 181 · 태그·다른 브랜치 · uploads · LFS 21G 전체)</td><td>양쪽 <code>gitlab:git:checksum_projects</code>(17.1.2 존재 여부 확인 필요) · <code>lfs:check</code> · <code>uploads:check</code> 추가</td><td>프로젝트팀</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-02</td><td>LDAP 로그인 검증 없음(사용자 158명)</td><td>04에 <code>gitlab-rake gitlab:ldap:check</code>, LDAP 계정 로그인 시험. AWS 구간 LDAPS(636) 검토</td><td>프로젝트팀 · ITO</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-03</td><td>EC2에 MTA 없음(온프렘은 로컬 sendmail)</td><td>운영은 SES SMTP 또는 사내 릴레이, 리허설은 메일 끔</td><td>AWS 인프라 담당</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-04</td><td>복원 직후 웹훅·LDAP 동기화가 실제로 나감</td><td>리허설 보안그룹 egress 제한 절차(02장)</td><td>AWS 인프라 담당</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-05</td><td>컷오버 때 external_url 변경이 수동 단계</td><td>컷오버는 01부터 <code>EXTERNAL_URL=https://gitlab.ktng.com</code>, 검증은 hosts 파일</td><td>프로젝트팀</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-06</td><td>임시 백업 링크 정리가 EXIT trap에만 의존(강제 종료 시 링크 잔존 → cron 백업 부활)</td><td>링크 생성 기록 후 다음 실행 때 정리, tmux 실행</td><td>프로젝트팀</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-07</td><td><code>TRUSTED_PROXIES</code> 빈 값 허용</td><td>ALB 뒤면 00에서 필수값 검사</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-08</td><td>복원 CPU 병목(4코어)</td><td>컷오버 동안 8~16 vCPU, 리허설에서 실측</td><td>AWS 인프라 담당</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-09</td><td>CE→EE 패키지 설치 직후 끊기면 재실행이 이어받지 않음</td><td>EE 전환 완료 표시 검사</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-10</td><td>tar.rb 패치 중 강제 종료 시 원복 안내 없음</td><td>시작 시 원본 백업 있으면 먼저 원복</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-11</td><td>로그 디렉터리 권한 755(프로젝트 경로 노출)</td><td><code>umask 077</code>, 로그 700</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-12</td><td><code>MIN_FREE_RATIO</code> 기본 2.5 vs 문서 2.1 불일치</td><td>한쪽으로 통일</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-13</td><td><code>skip-auto-backup</code> 잔존 → 이후 정기 업그레이드도 DB 자동 백업 생략</td><td>03 완료 시 삭제 또는 운영 문서에 명시</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-14</td><td>gitlab.rb에 LDAP bind 비밀번호 평문(과거본 7개 포함)</td><td>오픈 후 <code>gitlab:ldap:secret:edit</code>로 암호화 저장, 묶음 삭제</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+<tr><td>R-15</td><td>ITSM이 구형 Java API 클라이언트로 월 8.8천 건 호출</td><td>임시 도메인에서 ITSM 호출 시험(Go/No-Go 항목)</td><td>ITO</td><td><span class="b m">중</span></td></tr>
+<tr><td>R-16</td><td><code>00-token-inventory.sh</code> 안내가 Direct Transfer 전제("토큰 재발급")</td><td>백업·복원은 토큰·키를 그대로 옮김 → 정리 대상 식별용으로 문구 수정</td><td>프로젝트팀</td><td><span class="b lo">하</span></td></tr>
+</tbody></table>
+</div></section>
+
+<section id="s7"><h2>07. 검증 결과 · 소요 시간</h2><div class="body">
+<h3 id="s7a">로컬 검증 (Docker, Rocky 9.5 systemd 컨테이너)</h3>
+<table><thead><tr><th>경로</th><th>범위</th><th>결과</th><th>일자</th></tr></thead><tbody>
+<tr><td>s3</td><td>10 → 20 → 00 → 01 → 02 → 04 → 03(CE 17.1.2 → EE 19.5.4, 11단계) → 04 → 재실행</td><td><span class="b f">PASS</span> 업그레이드 14,643s(약 4.1시간, BBM 대기 67%)</td><td class="d">11-26</td></tr>
+<tr><td>rsync</td><td>10(쓰기 중지) → 11 → 00 → 01 → 01r(중단·이어받기·재실행) → 02 → 04(17.1.2) · 게이트 거부 6종 · 호스트 키 고정 · 정리 후 접속 거부</td><td><span class="b f">PASS</span> 10 131s · 01 376s · 02 290s · 04 41s</td><td class="d">12-01</td></tr>
+</tbody></table>
+<p class="muted">rsync 경로의 03은 전송 방식과 무관해 s3 경로 결과로 대신함. 미검증: 실제 AD 로그인, 90G 규모 시간, ALB·EBS 스냅샷, 03의 새 코드(PG 16.5 점검·패키지 고정 호출), 온프렘 <code>AllowUsers</code> 유무</p>
+<h3 id="s7b">운영 소요 예상 (추정, 리허설로 확정)</h3>
+<table><thead><tr><th>단계</th><th>로컬 실측</th><th>운영 예상</th><th>전제</th></tr></thead><tbody>
+<tr><td>쓰기 중지</td><td>73s</td><td>15~30분</td><td>Sidekiq 큐 비움 대기</td></tr>
+<tr><td>source/10 백업</td><td>26s(전체 68s)</td><td>1~2시간</td><td>90G, 4코어, gzip 단일 스레드</td></tr>
+<tr><td>01r pull + sha256</td><td>1GiB 14s(같은 PC)</td><td>15~25분 + 10분</td><td>사내→AWS 1Gbps 가정(100Mbps면 약 2시간)</td></tr>
+<tr><td>00 · 01</td><td>32s · 376s</td><td>3~5분 · 5~10분</td><td>01은 01r과 동시</td></tr>
+<tr><td>02 복원</td><td>290s</td><td>1.5~2.5시간</td><td>저장소 67G·LFS 21G 풀기 + ANALYZE</td></tr>
+<tr><td>03 업그레이드</td><td>약 4.1시간</td><td>5~8시간</td><td>BBM 스케줄 간격이 지배, PG 업그레이드 2회</td></tr>
+<tr><td>04 검증 · DNS</td><td>41~76s</td><td>약 1시간</td><td></td></tr>
+<tr><td><b>합계</b></td><td>약 4.5시간</td><td><b>약 10~16시간</b></td><td>금 13시 시작 → 토 새벽~오전 완료</td></tr>
+</tbody></table>
+</div></section>
+</main></div>
+<script>
+(function(){
+ document.querySelectorAll('#plan .filters').forEach(function(f){
+  var t=document.getElementById(f.dataset.t);
+  f.querySelectorAll('button').forEach(function(b){
+   b.onclick=function(){
+    f.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
+    var k=b.dataset.k;
+    t.querySelectorAll('tbody tr').forEach(function(r){
+     if(r.classList.contains('grp')){r.hidden=false;return}
+     r.hidden=!!k&&r.dataset.k!==k;
+    });
+   };
+  });
+ });
+ var links=[].slice.call(document.querySelectorAll('#plan nav a'));
+ var map=links.map(function(a){return [a,document.getElementById(a.getAttribute('href').slice(1))]}).filter(function(x){return x[1]});
+ function upd(){var cur=null;map.forEach(function(x){if(x[1].getBoundingClientRect().top<120)cur=x[0]});links.forEach(function(a){a.classList.toggle('on',a===cur)})}
+ window.addEventListener('scroll',upd,{passive:true});upd();
+})();
+</script>
+<script id="wave-save-script">
+(function(){
+ document.getElementById('save-html').addEventListener('click',function(){
+  var clone=document.documentElement.cloneNode(true);
+  var date=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+  clone.querySelector('#saved-at').textContent='저장 일시: '+date+' (KST)';
+  var content='<!DOCTYPE html>\n'+clone.outerHTML;
+  var link=document.createElement('a');link.href=URL.createObjectURL(new Blob([content],{type:'text/html;charset=utf-8'}));
+  var p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  var o={};p.forEach(function(x){o[x.type]=x.value});var stamp=o.year+o.month+o.day;
+  var fn;try{fn=decodeURIComponent(location.pathname.split('/').pop()||'')}catch(e){fn=''}
+  if(!/\.html?$/i.test(fn))fn='GitLab-이관가이드-rsync-일괄전환.html';
+  link.download=fn.replace(/\.html?$/i,'')+'_'+stamp+'.html';document.body.appendChild(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(link.href)},1000);
+ });
+})();
+</script>
+</body></html>

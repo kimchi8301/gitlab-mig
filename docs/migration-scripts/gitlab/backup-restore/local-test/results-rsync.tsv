@@ -1,0 +1,46 @@
+source-ready	OK	기동 + 백업 링크 끊어진 상태 유지	2026-12-01 10:41:39
+src-rsync-preinstalled	no	모사 소스 설치 전 rsync 유무(온프렘은 rsync 3.2.3 설치돼 있음)	2026-12-01 10:42:12
+src-rsync-version	INFO	rsync-3.2.7-4.el9_9.x86_64 #!/usr/bin/env python3 	2026-12-01 10:42:26
+src-permitrootlogin	INFO	permitrootlogin no	2026-12-01 10:42:26
+src-10-backup	OK	131s	2026-12-01 10:45:14
+freeze-order	OK	cron 끔 → puma 중지 → 큐 0 → sidekiq 중지 로그	2026-12-01 10:45:15
+freeze-kept	OK	백업 뒤 cron 켜진 것 79→0, puma down , 웹 응답 없음	2026-12-01 10:45:49
+source-ready	OK	기동 + 백업 링크 끊어진 상태 유지	2026-12-01 10:56:33
+src-11-unfreeze	OK	4s	2026-12-01 10:56:38
+unfreeze-restored	OK	되돌린 뒤 cron 79(백업 전 79), 로그인 화면 200	2026-12-01 10:57:13
+source-unchanged	OK	gitlab.rb·secrets sha256, rpm, backups 링크 상태, 서비스 상태 전후 동일	2026-12-01 10:57:14
+bundle-group-read	OK	묶음 750/640 그룹 gitlab-migration	2026-12-01 10:57:15
+src-allowusers	INFO	AllowUsers 없음	2026-12-01 10:57:15
+00-preflight	OK	32s	2026-12-01 10:58:03
+awscli-not-installed	OK	rsync 모드는 aws cli 설치 안 함	2026-12-01 10:58:03
+01-install	OK	376s	2026-12-01 11:04:19
+01r-interrupted	FAIL	12s	2026-12-01 11:04:31
+rsync-partial-kept	OK	중단 뒤 .rsync-partial 에 1048576 bytes 남음	2026-12-01 11:04:36
+01r-resume	OK	4s	2026-12-01 11:04:40
+rsync-resume-reused	OK	이어받기 Matched data 1048576 bytes(받다 만 부분 재사용)	2026-12-01 11:04:40
+stage-perms	OK	받은 묶음 700/600 root, .rsync-partial 정리	2026-12-01 11:04:41
+01r-rerun	OK	2s	2026-12-01 11:04:43
+01r-rerun-skipped	OK		2026-12-01 11:04:43
+gate-deny-command	OK	임의 명령(id): denied rc=1 	2026-12-01 11:04:44
+gate-deny-write	OK	쓰기(push): denied rsync: connection unexpectedly closed (0 bytes received so far) [sender] rc=12 	2026-12-01 11:04:45
+gate-deny-outside	OK	묶음 밖(../): /usr/share/doc/rsync/support/rrsync error: do not use .. in arg (anchor the path at the root of your restricted dir) rsync: connection unexp	2026-12-01 11:04:45
+gate-deny-absolute	OK	절대경로(/etc/gitlab/gitlab-secrets.json): /usr/share/doc/rsync/support/rrsync error: post-realpath open failed (race detected): /etc/gitlab/gitlab-secrets.json No such file or direct	2026-12-01 11:04:46
+gate-deny-shell	OK	대화형 셸: denied rc=0 	2026-12-01 11:04:47
+root-login-denied	OK	root 접속(PermitRootLogin no): root@mig-gbr-src: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password). rc=0 	2026-12-01 11:04:47
+hostkey-pinned	OK	다른 호스트 키: Host key verification failed.	2026-12-01 11:04:48
+preflight-fp-mismatch	OK	지문이 다르면 00 중단: rc=1 지문 불일치/조회 실패: mig-gbr-src:22  	2026-12-01 11:04:48
+02-restore	OK	290s	2026-12-01 11:09:38
+s3-not-used	OK	02 로그에 S3 경로 없음	2026-12-01 11:09:38
+stage-cleaned	OK	복원 후 받은 묶음 삭제(STAGE_CLEANUP=1), tar는 BACKUP_DIR	2026-12-01 11:09:39
+ebs-snapshot-hint	OK	02 끝에 스냅샷 권장 안내	2026-12-01 11:09:39
+ssh-hostkeys-default-none	OK	기본 none → 대상 sshd 키는 소스 키로 안 바뀜	2026-12-01 11:09:39
+04-verify-restored	OK	41s	2026-12-01 11:10:20
+monitoring-whitelist	OK	다른 호스트(ALB 대역 흉내)에서 /-/readiness HTTP 200, gitlab.rb: gitlab_rails['monitoring_whitelist'] = ['127.0.0.0/8', '::1/128'] + ['172.16.0.0/12']	2026-12-01 11:10:21
+rerun-00	OK	3s	2026-12-01 11:10:24
+rerun-01	OK	2s	2026-12-01 11:10:26
+rerun-01r	OK	2s	2026-12-01 11:10:29
+rerun-02	OK	2s	2026-12-01 11:10:31
+rerun-skipped	OK		2026-12-01 11:10:31
+pkg-lock	OK	dnf.conf excludepkgs, 일반 dnf 거부·--disableexcludes=main 허용	2026-12-01 11:10:33
+secrets-not-logged	OK	대상 로그·state, 호스트 로그에서 VERIFY_PASS·비공개 키 검색	2026-12-01 11:10:34
+revoke-denied	OK	회수 후 접속: gitlab-migration@mig-gbr-src: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password). 	2026-12-01 11:10:35

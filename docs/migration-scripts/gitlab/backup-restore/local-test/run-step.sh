@@ -12,6 +12,6 @@ docker exec "$c" mkdir -p /opt/gitlab-migration
 docker cp ../source "$c:/opt/gitlab-migration/" >/dev/null
 docker cp ../server "$c:/opt/gitlab-migration/" >/dev/null
 docker cp env.source.local "$c:/opt/gitlab-migration/source/env" >/dev/null
-docker cp env.server.local "$c:/opt/gitlab-migration/server/env" >/dev/null
+docker cp "${SERVER_ENV:-env.server.local}" "$c:/opt/gitlab-migration/server/env" >/dev/null   # rsync 검증은 SERVER_ENV로 다른 env
 docker exec "$c" sh -c 'chmod 600 /opt/gitlab-migration/*/env; chmod 700 /opt/gitlab-migration/*/*.sh; sed -i "s/\r$//" /opt/gitlab-migration/*/*.sh /opt/gitlab-migration/*/env'
 exec timeout "$to" docker exec -e AUTO_APPROVE=1 -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e VERIFY_PASS ${EXTRA_ENV:-} "$c" bash "/opt/gitlab-migration/$s"

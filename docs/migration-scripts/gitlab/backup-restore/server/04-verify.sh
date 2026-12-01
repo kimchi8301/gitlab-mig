@@ -9,7 +9,7 @@ init_step 04-verify
 require_root
 require_vars VERIFY_USER VERIFY_PASS VERIFY_PROJECT
 base="$STATE_DIR/baseline"
-[ -f "$base/counts.tsv" ] || die "기준 수치 없음: $base/counts.tsv (02-restore가 S3에서 받아 둠)"
+[ -f "$base/counts.tsv" ] || die "기준 수치 없음: $base/counts.tsv (02-restore가 백업 묶음에서 복사해 둠)"
 
 cur=$(installed_gitlab)
 OUT="$STATE_DIR/verify-${cur// /-}.tsv"

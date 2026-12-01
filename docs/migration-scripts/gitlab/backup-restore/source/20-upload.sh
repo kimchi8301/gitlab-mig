@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [소스 또는 점프 서버] 업로드 묶음을 S3에 올림
+# [소스 또는 점프 서버] (TRANSFER_MODE=s3 전용) 업로드 묶음을 S3에 올림. rsync 모드는 이 스크립트를 쓰지 않음(대상이 server/01r-rsync-pull.sh로 pull)
 #  - 소스에 aws cli가 있으면 소스에서 바로 실행
 #  - 없으면 묶음 디렉터리를 점프 서버로 옮긴 뒤(rsync/scp, 권한 유지) 점프 서버에서 실행. 소스에는 aws cli를 설치하지 않음
 #  - 업로드 전 sha256 재확인 → aws s3 cp(SSE) → 객체 크기 비교. 이미 같은 크기로 올라가 있으면 건너뜀

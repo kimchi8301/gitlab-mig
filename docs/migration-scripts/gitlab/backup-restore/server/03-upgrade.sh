@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # [대상] CE → EE 전환(같은 버전) 후 공식 업그레이드 경로의 stop을 차례로 설치
 #  - 근거: docs.gitlab.com/update/convert_to_ee/package, update/package, update/upgrade_paths, update/background_migrations
-#  - /etc/gitlab/skip-auto-backup 생성(패키지 업그레이드 때 자동 DB 백업 생략. 전체 백업은 S3 원본으로 대신함)
+#  - /etc/gitlab/skip-auto-backup 생성(패키지 업그레이드 때 자동 DB 백업 생략. 전체 백업은 원본 묶음(S3 또는 소스 /BACKUP/migration)으로 대신함)
 #  - stop마다: 사전 가드(git_data_dirs 전환·Mattermost·PostgreSQL 버전) → RPM 준비(cache/사전 내려받기) → dnf install gitlab-ee-<ver>
 #    (패키지 스크립트의 gitlab-ctl upgrade가 PG 자동 업그레이드·reconfigure·DB 마이그레이션·재시작 실행)
 #    → 응답 대기·미적용 마이그레이션 확인 → batched background migration 완료 대기 → 단계 사이 수치 확인
@@ -223,6 +223,7 @@ touch /etc/gitlab/skip-auto-backup
 
 if [ ${#steps[@]} -eq 0 ]; then
   wait_bbm; check_migrations
+  lock_gitlab_pkg
   log "모든 stop 완료 상태(현재 $cur_ed $cur_ver)"; mark_done 03-upgrade; exit 0
 fi
 confirm "업그레이드 시작: $cur_ed $cur_ver → ${steps[*]} (${#steps[@]}단계, 단계마다 서비스 재시작)"
@@ -247,7 +248,8 @@ for s in "${steps[@]}"; do
   if ver_ge "$ver" 18.0.0 && ! ver_ge "$(installed_version)" 18.0.0; then
     [ -z "$(active_rb 'git_data_dirs')" ] || convert_git_data_dirs
     [ -z "$(active_rb 'git_data_dirs')" ] || die "18.0 전에 git_data_dirs를 gitaly['configuration'] 저장소 설정으로 옮겨야 함(gitlab_18_changes)"
-    [ "$(pg_major)" -ge 16 ] || die "18.0 이상은 PostgreSQL 16 이상 필요(현재 $(pg_major)). gitlab-ctl pg-upgrade -V 16 후 재실행"
+    pgv=$(psql_q "SHOW server_version" | awk '{print $1}')
+    ver_ge "$pgv" 16.5 || die "18.0 이상은 PostgreSQL 16.5 이상 필요(gitlab_18_changes, 현재 $pgv). 17.11.x 자동 업그레이드 확인 또는 gitlab-ctl pg-upgrade -V 16 후 재실행"
   fi
   if ver_ge "$ver" 19.0.0 && ! ver_ge "$(installed_version)" 19.0.0; then
     [ -z "$(active_rb "^\s*(mattermost\[|mattermost_external_url|mattermost_nginx)")" ] || die "19.0 전에 gitlab.rb의 mattermost 설정 제거 필요(gitlab_19_changes)"
@@ -298,4 +300,5 @@ bad=$(grep -E 'failures: [1-9]' "$LOG_DIR/03-doctor-secrets.out" || true)
 [ -z "$bad" ] || { echo "$bad"; die "secrets 복호화 실패 항목 있음"; }
 log "최종: $(installed_gitlab), PostgreSQL $(psql_q 'SHOW server_version'), 이번 실행 업그레이드 합계 $(( $(date +%s) - UPG_T0 ))s"
 { column -t -s $'\t' "$TIMINGS" 2>/dev/null || cat "$TIMINGS"; } | sed 's/^/    /'
+lock_gitlab_pkg   # OS 패치가 gitlab-ee를 올려 필수 stop을 건너뛰지 않게(dnf excludepkgs)
 mark_done 03-upgrade

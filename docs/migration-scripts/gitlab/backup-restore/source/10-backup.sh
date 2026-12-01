@@ -11,13 +11,20 @@
 #  - 백업 위치: gitlab-backup은 gitlab.rb backup_path(기본 /var/opt/gitlab/backups)에만 씀. 실행 시 경로를 바꾸는 옵션 없음
 #    (공식 문서: 실행 시 변수 DIRECTORY는 원격 업로드용). 그래서 gitlab.rb는 그대로 두고
 #    backup_path가 끊어진 심볼릭 링크면 링크 대상 자리에 BACKUP_DIR을 가리키는 링크를 임시로 만들고 끝나면 지움(BACKUP_LINK_FIX)
-#  - 승인 1회: 백업 시작 전(운영 부하·디스크 사용)
+#  - 쓰기 중지(WRITE_FREEZE=1, 컷오버 최종 백업): 공식 migrate_to_new_server 순서로 Sidekiq cron 끔 → puma 중지(새 쓰기 차단)
+#    → Sidekiq 큐 0 대기 → sidekiq 중지 → 수치·HEAD·백업. 끝나면(실패해도) FREEZE_KEEP_STOPPED=0이면 다시 기동·cron 원복,
+#    1이면 중지 유지(컷오버: 소스는 읽기 전용으로 남김. 롤백은 source/11-unfreeze.sh). 기본 WRITE_FREEZE=0(리허설: 운영 중 백업)
+#  - EXPORT_GROUP: rsync 전송 계정(root 아님) 그룹. 묶음을 그 그룹 읽기(750/640)로 둠
+#  - 승인 1회: 백업 시작 전(운영 부하·디스크 사용, 쓰기 중지 포함)
 set -Eeuo pipefail
 . "$(dirname "$0")/../server/lib.sh"
 init_step src-10-backup
 require_root
 require_cmds gitlab-ctl gitlab-backup gitlab-psql gitlab-rails sha256sum tar readlink
 : "${BACKUP_LINK_FIX:=1}" "${BACKUP_LINK_CLEANUP:=1}" "${BACKUP_SIZE_ESTIMATE_GB:=}"
+: "${WRITE_FREEZE:=0}" "${FREEZE_KEEP_STOPPED:=0}" "${FREEZE_DRAIN_TIMEOUT:=1800}" "${EXPORT_GROUP:=}"
+[ -z "$EXPORT_GROUP" ] || getent group "$EXPORT_GROUP" >/dev/null || die "EXPORT_GROUP 그룹 없음: $EXPORT_GROUP (rsync 전송 계정 그룹, README rsync 절)"
+log "쓰기 중지 WRITE_FREEZE=$WRITE_FREEZE(끝나면 $( [ "$FREEZE_KEEP_STOPPED" = 1 ] && echo 중지 유지 || echo 다시 기동)), 묶음 읽기 그룹 ${EXPORT_GROUP:-없음(root 전용)}"
 
 # ---- 사전 확인 (읽기 전용) ----
 cur=$(installed_gitlab)
@@ -64,21 +71,42 @@ exp_fs=$(df -P "$EXPORT_DIR" | awk 'NR==2{print $1}'); bk_fs=$(df -P "$BACKUP_DI
 log "예상 백업 ${est_kb}KB(≈$((est_kb/1024/1024))GiB, cache 제외) → 필요 ${need_kb}KB(×$MIN_FREE_RATIO), 여유 ${free_kb}KB(≈$((free_kb/1024/1024))GiB) @ $BACKUP_DIR"
 [ "$free_kb" -ge "$need_kb" ] || die "백업 디스크 여유 부족(필요 ≈$((need_kb/1024/1024))GiB)"
 [ "$exp_fs" = "$bk_fs" ] || warn "EXPORT_DIR($EXPORT_DIR)이 BACKUP_DIR과 다른 파일시스템 → mv가 복사로 바뀌어 시간·공간 추가"
+# /BACKUP 공용(Nexus 이관과 같은 디스크) 확인: 이전 묶음·다른 작업 디렉터리가 있으면 경고(직렬로 실행, 끝난 묶음 삭제)
+prev=$(find "$EXPORT_DIR" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*_*' 2>/dev/null || true)
+[ -z "$prev" ] || warn "이전 묶음 $(echo "$prev" | wc -l)개($(du -csh $prev 2>/dev/null | tail -1 | cut -f1)) 남아 있음 → 전송·검증 끝난 묶음은 지워 공간 확보(secrets 포함): $(echo $prev | xargs -n1 basename | tr '\n' ' ')"
+mp=$(df -P "$BACKUP_DIR" | awk 'NR==2{print $6}')
+others=$(find "$mp" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name 'gitlab-migration*' 2>/dev/null | grep -vxF -e "$mp/$(echo "${BACKUP_DIR#$mp/}" | cut -d/ -f1)" -e "$mp/$(echo "${EXPORT_DIR#$mp/}" | cut -d/ -f1)" | xargs -r -n1 basename | tr '\n' ' ' || true)
+[ "$mp" = / ] || [ -z "$others" ] || warn "$mp 를 다른 디렉터리와 같이 씀: $others→ Nexus 등 다른 이관 백업과 겹치지 않게 직렬로 실행. 백업 뒤 예상 여유 ≈$(( (free_kb - need_kb) / 1024 / 1024 ))GiB"
 pmsg=$(psql_q "SELECT count(*) FROM ci_pipeline_messages" 2>/dev/null || echo ERR)
 log "ci_pipeline_messages ${pmsg}행 (150만 초과면 업그레이드 경로에 17.1.8 stop 필요)"
 # cron 백업과 겹치면 디스크가 모자람(온프렘 /LOG/backup_gitlab.sh는 BACKUP_DIR의 *_gitlab_backup.tar를 지움)
 crontab -l 2>/dev/null | grep -iE 'backup' | sed 's/^/    cron: /' || true
 
-confirm "소스 GitLab에서 gitlab-backup create STRATEGY=copy 실행 (운영 부하·디스크 ≈$((need_kb/1024/1024))GiB 사용${NEED_LINK:+, 임시 링크 $NEED_LINK → $BACKUP_DIR 생성 후 삭제})"
+confirm "소스 GitLab에서 gitlab-backup create STRATEGY=copy 실행 (운영 부하·디스크 ≈$((need_kb/1024/1024))GiB 사용${NEED_LINK:+, 임시 링크 $NEED_LINK → $BACKUP_DIR 생성 후 삭제}$( [ "$WRITE_FREEZE" = 1 ] && echo ", 쓰기 중지: cron 끔·puma·sidekiq 중지 → 끝나면 $( [ "$FREEZE_KEEP_STOPPED" = 1 ] && echo '중지 유지(컷오버, 되돌리기 11-unfreeze.sh)' || echo '다시 기동')"))"
+
+# 종료 처리(성공·실패 공통): 임시 링크 삭제, 쓰기 중지 해제(FREEZE_KEEP_STOPPED=0일 때)
+LINK_MADE=""; FROZE=""
+_src_exit() {
+  local rc=$1
+  if [ "$BACKUP_LINK_CLEANUP" = 1 ] && [ -n "$LINK_MADE" ] && [ -L "$LINK_MADE" ]; then rm -f "$LINK_MADE"; log "임시 링크 삭제: $LINK_MADE (원래 상태로 복구)"; fi
+  if [ -n "$FROZE" ]; then
+    if [ "$FREEZE_KEEP_STOPPED" = 1 ]; then
+      warn "소스 쓰기 중지 유지(FREEZE_KEEP_STOPPED=1, rc=$rc): puma·sidekiq 중지, cron 꺼짐 → 되돌리기(롤백): source/11-unfreeze.sh"
+    else src_unfreeze || warn "쓰기 중지 해제 실패 → source/11-unfreeze.sh 로 다시"; fi
+  fi
+  _on_exit "$rc"
+}
+trap '_src_exit $?' EXIT
 
 if [ -n "$NEED_LINK" ]; then
   chown git:git "$BACKUP_DIR"; chmod 700 "$BACKUP_DIR"
   ln -s "$BACKUP_DIR" "$NEED_LINK"; LINK_MADE="$NEED_LINK"
   log "임시 링크 생성: $NEED_LINK → $BACKUP_DIR (backup_path $bp 가 이제 $BACKUP_DIR 로 이어짐)"
-  if [ "$BACKUP_LINK_CLEANUP" = 1 ]; then
-    trap '_rc=$?; if [ -L "$LINK_MADE" ]; then rm -f "$LINK_MADE"; echo "[$(ts)] [$STEP_NAME] 임시 링크 삭제: $LINK_MADE (원래 상태로 복구)"; fi; _on_exit $_rc' EXIT
-  fi
 fi
+
+# ---- 쓰기 중지(WRITE_FREEZE=1, 컷오버 최종 백업용) — 수치·HEAD·백업이 같은 시점이 되게 그 앞에서 ----
+if [ "$WRITE_FREEZE" = 1 ]; then FROZE=1; src_freeze
+else warn "WRITE_FREEZE=0: 운영 중 백업(리허설용). 백업 중 들어온 쓰기는 대상에 없고 04 수치·HEAD가 다를 수 있음"; fi
 
 # ---- 백업 직전 수치 (같은 항목을 대상 검증에서 다시 실행해 비교) ----
 d=$(mktemp_dir)
@@ -129,8 +157,15 @@ SRC_GITLAB_SSH_ED25519_FP=$fp_gl
 SRC_CI_PIPELINE_MESSAGES=$pmsg
 EOF
 chmod 600 "$out"/*
+# rsync 전송 계정(root 아님)이 읽게 그룹 읽기 권한(EXPORT_GROUP). 그 계정은 authorized_keys 강제 명령(rrsync -ro)만 실행 가능
+if [ -n "$EXPORT_GROUP" ]; then
+  chgrp "$EXPORT_GROUP" "$EXPORT_DIR" "$out" "$out"/*; chmod 750 "$EXPORT_DIR" "$out"; chmod 640 "$out"/*
+  log "묶음 읽기 권한: 그룹 $EXPORT_GROUP (디렉터리 750, 파일 640)"
+fi
 ( cd "$out" && sha256sum -- *_gitlab_backup.tar gitlab-config.tar counts.tsv backup-meta.env $( [ -f refs.tsv ] && echo refs.tsv ) > SHA256SUMS )
 chmod 600 "$out/SHA256SUMS"
+[ -z "$EXPORT_GROUP" ] || { chgrp "$EXPORT_GROUP" "$out/SHA256SUMS"; chmod 640 "$out/SHA256SUMS"; }
 log "업로드 묶음: $out"; ls -l "$out" | sed 's/^/    /'
 echo "$BACKUP_ID" > "$EXPORT_DIR/LATEST"; chmod 600 "$EXPORT_DIR/LATEST"
-log "다음: 20-upload.sh (이 서버에 aws cli가 없으면 $out 를 점프 서버로 옮겨 실행)"
+[ -z "$EXPORT_GROUP" ] || { chgrp "$EXPORT_GROUP" "$EXPORT_DIR/LATEST"; chmod 640 "$EXPORT_DIR/LATEST"; }
+log "다음: TRANSFER_MODE=s3 → 20-upload.sh (aws cli가 없으면 $out 를 점프 서버로 옮겨 실행) / rsync → 대상 EC2에서 server/01r-rsync-pull.sh"

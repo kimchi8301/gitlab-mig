@@ -1,4 +1,4 @@
-# 검증 결과 — GitLab 백업·S3·복원·업그레이드 (2026-11-26)
+# 검증 결과 — GitLab 백업·전송(S3·rsync)·복원·업그레이드 (2026-11-26, rsync 2026-12-01)
 
 ## 요약
 
@@ -8,6 +8,46 @@
   - Rocky 9 최신 tar(1.34-13.el9_8)에서 GitLab 17.1.2 복원 실패(gitlab-org/gitlab#587492) → 02에 대응
   - 18.2부터 `ci_pipelines`가 `p_ci_pipelines`(파티션)로 바뀌어 수치 1항목 수집 실패 → 대체 SQL로 해결(데이터 문제 아님)
   - 로컬 한정: 호스트 공유 폴더(cache 바인드 마운트)에서 19.2.11 RPM을 읽다 `cpio: read failed`로 설치 실패 → 로컬 사본으로 설치 성공, 스크립트에 재시도 추가
+
+## rsync 경로 + 검토 반영 (2026-12-01, `local-test/run-rsync.sh`, `results-rsync.tsv`)
+
+- 범위: 소스(모사) 10-backup(쓰기 중지) → 11-unfreeze → 대상 `mig-gitlab-tgt-rsync` 00(rsync) → 01 → 01r(중단·이어받기) → 02 → 04(17.1.2) + 게이트·재실행·정리. **03 업그레이드는 전송 방식과 무관해 생략**(위 s3 경로 결과로 갈음)
+- 소스 모사는 온프렘처럼 `PermitRootLogin no`, 전용 계정 `gitlab-migration` + authorized_keys(from=·command=) + 묶음 그룹 읽기
+- 하니스가 11-unfreeze 대기 중 멈춰(아래 실패 1) 고친 뒤 `RESUME=1`로 11부터 이어서 실행 — 10·쓰기 중지 결과는 첫 실행 값
+
+| 단계·항목 | 결과 | 시간·근거 |
+|---|---|---|
+| src-10-backup (`WRITE_FREEZE=1 FREEZE_KEEP_STOPPED=1 EXPORT_GROUP=gitlab-migration`) | PASS | 131s(쓰기 중지 73s 포함: cron 79개 끔 → puma 중지 → 큐 `enqueued=0 busy=0` → sidekiq 중지) |
+| 쓰기 중지 유지 | PASS | 백업 뒤 켜진 cron 0, puma down, 로그인 화면 응답 없음 |
+| src-11-unfreeze | PASS(1회 실패 후) | 4s, 켜진 cron 79 = 백업 전 79, 로그인 화면 200 |
+| 소스 무변경 | PASS | gitlab.rb·secrets sha256, rpm, 백업 링크(끊어진 상태), 서비스 상태 전후 동일 |
+| 묶음 그룹 읽기 | PASS | 묶음 750/파일 640 그룹 gitlab-migration, 계정으로 읽기 가능 |
+| 00-preflight(rsync) | PASS | 32s. aws cli 설치 안 함, 호스트 키 지문 일치, 게이트 list·latest, 원격 묶음 완료·크기 |
+| 01-install | PASS | 376s |
+| 01r 중단(100KB/s, 10s에 끊음) | 의도한 FAIL | `.rsync-partial`에 1,048,576 bytes 남음 |
+| 01r 이어받기 | PASS | 4s, Matched data 1,048,576 bytes(받다 만 부분 재사용), sha256 5개 OK, 받은 묶음 700/600 root |
+| 01r 재실행 | PASS | 2s 건너뜀(.done) |
+| 게이트: 임의 명령·대화형 셸 / 쓰기(push) / `../` / 절대경로(`/etc/gitlab/gitlab-secrets.json`) | 모두 거부 | `denied` / `denied` / rrsync `do not use .. in arg` / 묶음 디렉터리 안으로 해석돼 없음 |
+| root 접속 | 거부 | `Permission denied`(PermitRootLogin no) |
+| 호스트 키 고정 | PASS | 다른 키면 `Host key verification failed`, env 지문이 다르면 00이 `지문 불일치`로 중단 |
+| 02-restore | PASS | 290s, 로그에 S3 없음, 받은 묶음 삭제(STAGE_CLEANUP=1), EBS 스냅샷 안내, SSH_HOST_KEYS 기본 none(대상 sshd 키 유지) |
+| 04-verify(17.1.2) | PASS | 41s, 수치·HEAD·로그인·clone·LFS 일치, ssh_host_key는 none이라 INFO |
+| monitoring_whitelist | PASS | 다른 컨테이너(ALB 대역 흉내 172.16.0.0/12)에서 `/-/readiness` 200 |
+| 재실행 00·01·01r·02 | PASS | 2~3s, 01·01r·02 건너뜀 |
+| 패키지 고정(`lock_gitlab_pkg` 단독) | PASS | dnf.conf `excludepkgs=gitlab-ce,gitlab-ee` → 일반 dnf는 거부, `--disableexcludes=main`은 허용 |
+| 비밀값·비공개 키 노출 | 없음 | 대상 로그·state, 호스트 로그 검색 0건 |
+| 정리 절차 후 접속 | 거부 | 계정·게이트 삭제 뒤 `Permission denied` |
+| 추가: 온프렘 rsync 3.2.3의 perl rrsync | PASS | Rocky 9.5 vault `rsync-3.2.3-20.el9`(서명 OK)에서 꺼낸 rrsync로 게이트 실행 → 실제 묶음 pull·sha256 OK, `..`·쓰기·절대경로 거부 |
+| 추가: 전송 속도 | 102.4 MiB/s | 1GiB 시험 묶음, perl rrsync + nice/ionice, 같은 호스트 Docker 네트워크(약 860Mbps). 운영은 회선 속도가 상한 → 90G 1Gbps 약 15~20분(추정) |
+| 추가: /BACKUP 공용 경고 | PASS | tmpfs를 /BACKUP처럼 두고 확인: 이전 묶음·`nexus-migration` 디렉터리 경고 |
+
+- 실패·수정(숨기지 않음)
+  1. 11-unfreeze가 기동 확인을 `http://127.0.0.1`(80)로 해 30분 대기 → 소스 env에 `GITLAB_LOCAL_URL=http://127.0.0.1:8880`(온프렘 포트) 추가
+  2. 모사 소스 재기동 실패: seed가 만든 끊어진 백업 링크 때문에 entrypoint의 reconfigure가 `mkdir /var/opt/gitlab/backups`에서 실패 → 하니스가 기동 동안만 빈 `/DATA/backups`를 둠(온프렘도 같은 상태에서 reconfigure하면 실패할 수 있음 → 운영 위험)
+  3. /BACKUP 공용 경고가 컨테이너(`/`가 마운트 지점)에서 시스템 디렉터리를 나열 → 마운트 지점이 `/`면 나열 생략
+  4. env 파일의 `BACKUP_ID=`(빈 값)가 실행 시 환경변수 `BACKUP_ID`를 덮어씀(기존 설계와 같음) → 특정 ID는 env 파일에 적음
+- s3 경로 회귀: 구조를 바꾼 00-preflight를 기존 s3 대상(`mig-gbr-tgt`, MinIO)에서 실행 → 통과(S3 객체 5개·용량 점검, `last-s3-regress-00.log`). 02의 s3 분기는 묶음 위치 함수만 바뀌어(경로 동일) 재실행하지 않음
+- 검토 반영 중 로컬 미검증: 03의 PG 16.5 점검(문법만), 02 직후 EBS 스냅샷(로컬에 EBS 없음), 03 끝 `lock_gitlab_pkg` 호출 위치(함수만 단독 검증)
 
 ## 업그레이드 결과 (2차, 단계별 표는 README "업그레이드 단계별 실측", 원본 `local-test/upgrade-timings.tsv`)
 
@@ -93,7 +133,7 @@
 | 소스 디스크 | /BACKUP 199G, 백업 최대 약 189G 필요(2배) → 여유 거의 없음. cron(화·목·토 05:30)이 겹치면 실패 | 크론 시간대 피함. 부족하면 `BACKUP_SKIP=lfs`로 나누거나 /BACKUP 증설 |
 | 백업 링크 | 임시 링크 동안 cron 백업도 살아나 디스크를 씀 | `BACKUP_LINK_CLEANUP=1`(기본)로 끝나면 바로 삭제. 예외 변경 1건으로 기록 |
 | 주말 컷오버 | 백업~복원 검증 약 4~7시간 + 업그레이드 약 5~8시간(로컬 실측 4.1시간 기반 추정) + 최종 검증·DNS 1시간 = 약 10~16시간 → 주말 안에는 들어감, 하룻밤(8시간)은 어려움 | 리허설로 90G·BBM 실측 필수. 증분 복원이 없어 리허설 대상은 버리고 최종 백업부터 다시 함 |
-| BBM 대기 | 업그레이드 시간의 67%. 운영에서 merge_requests(9,604)·notes(18,085) 대상 BBM이 늘 수 있음 | `BBM_WAIT_TIMEOUT`(기본 4시간/stop) 안에서 대기, 실패(status 4)면 중단. 리허설로 stop별 시간 확인 |
+| BBM 대기 | 업그레이드 시간의 67%. 운영에서 merge_requests(9,604)·notes(18,085) 대상 BBM이 늘 수 있음 | `BBM_WAIT_TIMEOUT` 기본 5400s(로컬 최장 1,910s의 약 2.8배)로 낮춤 → 넘으면 중단·판단 후 03 재실행. 리허설 실측 최장 × 2로 재조정 |
 | git_data_dirs | 18.0에서 제거 → 로컬에서 18.2.8 직전 전환 검증 완료 | 운영 gitlab.rb에 `gitaly['configuration']`이 이미 있으면 03이 멈춤(수동 병합). 온프렘은 없음 |
 | PostgreSQL 자동 업그레이드 | 17.11(14→16), 18.11(16→17) 두 번 자동 실행 → 디스크에 DB 사본이 생김(DB 964M라 약 2G 여유면 충분) | `/etc/gitlab/disable-postgresql-upgrade`를 두지 않음. 19.0 진입 전 PG 17 미만이면 03이 멈춤 |
 | RPM 읽기 오류 | 로컬은 호스트 공유 폴더에서 1G RPM 읽기 실패 1회 | EC2에서는 RPM을 로컬 EBS에 두거나 `RPM_PREFETCH_DIR` 사용(NFS/EFS 위 RPM 피함) |
@@ -101,9 +141,13 @@
 | 이메일 | 온프렘은 SMTP 설정 없이 로컬 sendmail | EC2에 MTA 또는 SES SMTP 설정 필요 |
 | 인증서 | 온프렘 ssl/은 gitlabtest.example.com 이름, nginx는 listen_https=false라 미사용 | ALB에 운영 인증서(ACM) |
 | 웹훅 | jenkinsdev.example.com 2개가 그대로 복원됨 | 대상 기동 직후 온프렘 Jenkins를 호출할 수 있음 → 리허설 때는 웹훅 대상 네트워크 차단 |
+| rsync 승인 | 온프렘 인바운드 22·전용 계정·authorized_keys·묶음 그룹 읽기가 예외 변경. `AllowUsers/AllowGroups`가 있으면 sshd 설정 변경이 추가로 필요(모사에는 없음) | 승인 막히면 `TRANSFER_MODE=s3`(점프 경유). 컷오버 후 정리 절차로 회수 |
+| 쓰기 중지 | 컷오버 백업 때 소스 puma·sidekiq 중지(서비스 중단). 롤백은 11-unfreeze | 승인 1에 포함. 오픈 판정 전까지만 롤백 유효 |
+| 소스 reconfigure | 온프렘 백업 링크가 끊어진 상태에서 `gitlab-ctl reconfigure`가 돌면 mkdir 실패(모사 재기동에서 재현) | 이관 기간 소스 reconfigure 금지. 필요 시 링크 대상 디렉터리를 먼저 만듦 |
+| 패키지 고정 | 03 이후 일반 `dnf update`는 gitlab 패키지를 건너뜀 | 정기 업그레이드는 `dnf --disableexcludes=main install gitlab-ee-<버전>`(README) |
 
 ## 산출물
 
-- `source/`(env.sample, 10-backup.sh, 20-upload.sh), `server/`(env.sample, lib.sh, gitlab.rb.tmpl, 00~04), `local-test/`(run-all.sh, run-step.sh, seed-source.sh, source-gitlab.rb.local, fetch-rpms.sh, minio-image/, results.tsv)
-- 컨테이너 `mig-gbr-src`(CE 17.1.2)·`mig-gbr-tgt`(업그레이드된 EE 19.5.4, PostgreSQL 17.11)·`mig-gbr-jump`·`mig-gbr-minio`는 남겨 둠
+- `source/`(env.sample, 10-backup.sh, 11-unfreeze.sh, 20-upload.sh, rsync-gate.sh, gate.env.sample), `server/`(env.sample, lib.sh, rsync-lib.sh, gitlab.rb.tmpl, 00·01·01r·02~04), `local-test/`(run-all.sh, run-rsync.sh, run-step.sh, env.server-rsync.local, seed-source.sh, source-gitlab.rb.local, fetch-rpms.sh, minio-image/, results.tsv, results-rsync.tsv)
+- 컨테이너 `mig-gbr-src`(CE 17.1.2)·`mig-gbr-tgt`(업그레이드된 EE 19.5.4, PostgreSQL 17.11)·`mig-gbr-jump`·`mig-gbr-minio`·`mig-gitlab-tgt-rsync`(rsync로 복원한 CE 17.1.2)는 남겨 둠(2026-12-01 정지 상태)
 - `local-test/upgrade-timings.tsv`: stop별 구간 시간 원본

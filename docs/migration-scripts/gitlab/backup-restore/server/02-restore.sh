@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [대상] S3 백업 내려받기 → sha256 확인 → /etc/gitlab(secrets·ssl·trusted-certs)·SSH 호스트 키·gitlab.rb 배치 → 복원 → 점검
+# [대상] 백업 묶음 확보(s3: 내려받기 / rsync: 01r이 받아 둔 사본) → sha256 확인 → /etc/gitlab(secrets·ssl·trusted-certs)·SSH 호스트 키·gitlab.rb 배치 → 복원 → 점검
 #  - 공식 절차(docs.gitlab.com/administration/backup_restore/restore_gitlab):
 #    백업 파일 git 소유로 backups 폴더에 둠 → gitlab-secrets.json·gitlab.rb·TLS/SSH 키 복원 → reconfigure
 #    → puma·sidekiq 중지 → GITLAB_ASSUME_YES=1 gitlab-backup restore BACKUP=<id> → reconfigure → start
@@ -8,14 +8,17 @@
 #  - EL9 tar 1.34-9 이상(보안 패치)에서 GitLab 17.1.2 복원이 "gtar: .: Cannot unlink: Invalid argument"로 실패함
 #    (gitlab-org/gitlab#587492). 사전 시험으로 감지하면 TAR_RESTORE_WORKAROUND=patch일 때
 #    복원하는 동안만 GitLab tar.rb에서 --unlink-first·--recursive-unlink를 뺌(상위 수정 MR !245778과 같은 변경) → 끝나면 원복
+#  - 받아 둔 묶음(<STAGE_DIR>/.mig-<BACKUP_ID>, secrets 포함)은 복원 성공 후 STAGE_CLEANUP=1(기본)이면 삭제. 백업 tar는 BACKUP_DIR로 옮겨 남김
 #  - 승인 1회: 복원 시작 전(대상 DB를 덮어씀)
 #  - 재실행: 02-restore.done이 있으면 건너뜀(업그레이드 뒤 실수로 다시 복원되는 것을 막음). 다시 하려면 FORCE=1
 set -Eeuo pipefail
 . "$(dirname "$0")/lib.sh"
 init_step 02-restore
 require_root
-require_vars S3_BUCKET EXTERNAL_URL
-require_cmds aws gitlab-ctl gitlab-backup gitlab-rake
+require_vars EXTERNAL_URL
+require_cmds gitlab-ctl gitlab-backup gitlab-rake sha256sum
+[ "$TRANSFER_MODE" = rsync ] || { require_vars S3_BUCKET; require_cmds aws; }
+: "${STAGE_CLEANUP:=1}"
 
 if is_done 02-restore; then log "건너뜀: 이미 복원 완료($(cat "$STATE_DIR/02-restore.done"))"; exit 0; fi
 [ -n "${BACKUP_ID:-}" ] || BACKUP_ID=$(cat "$STATE_DIR/backup-id" 2>/dev/null || true)
@@ -24,24 +27,30 @@ cur=$(installed_gitlab)
 [ "$cur" = "$GITLAB_SRC_EDITION $GITLAB_SRC_VERSION" ] || die "설치 버전($cur)이 백업 버전($GITLAB_SRC_EDITION $GITLAB_SRC_VERSION)과 다름 → 복원 불가"
 T0=$(date +%s)
 
-# ---- 1. 내려받기 + sha256 (BACKUP_DIR 아래 같은 파일시스템에 받아 mv가 즉시 끝나게 함) ----
-stage="$BACKUP_DIR/.mig-$BACKUP_ID"
+# ---- 1. 묶음 확보 + sha256 (STAGE_DIR 기본 = BACKUP_DIR → 같은 파일시스템이라 mv가 즉시 끝남) ----
+stage=$(stage_path "$BACKUP_ID")
 tarname="${BACKUP_ID}_gitlab_backup.tar"
-mkdir -p "$stage"; chmod 700 "$stage"
-src=$(s3_uri "$BACKUP_ID")
-S3_TIMEOUT=300 s3 cp --only-show-errors "$src/SHA256SUMS" "$stage/SHA256SUMS"
-# 이미 BACKUP_DIR로 옮긴 tar가 있으면 그 자리에서 확인
-[ -f "$BACKUP_DIR/$tarname" ] && [ ! -f "$stage/$tarname" ] && ln "$BACKUP_DIR/$tarname" "$stage/$tarname"
+if [ "$TRANSFER_MODE" = rsync ]; then
+  [ -f "$stage/SHA256SUMS" ] && [ -f "$STATE_DIR/01r-rsync-pull-$BACKUP_ID.done" ] || die "rsync로 받은 묶음 없음: $stage → 01r-rsync-pull.sh 먼저"
+  log "rsync로 받은 묶음 사용(S3 내려받기 없음): $stage"
+else
+  mkdir -p "$stage"; chmod 700 "$stage"
+  src=$(s3_uri "$BACKUP_ID")
+  S3_TIMEOUT=300 s3 cp --only-show-errors "$src/SHA256SUMS" "$stage/SHA256SUMS"
+fi
+# 이미 BACKUP_DIR로 옮긴 tar가 있으면(이전 실행이 복원 중 실패) 그 자리에서 확인. 다른 파일시스템이면 심볼릭 링크
+[ -f "$BACKUP_DIR/$tarname" ] && [ ! -e "$stage/$tarname" ] && { ln "$BACKUP_DIR/$tarname" "$stage/$tarname" 2>/dev/null || ln -s "$BACKUP_DIR/$tarname" "$stage/$tarname"; }
 t0=$(date +%s)
 for f in $(awk '{print $2}' "$stage/SHA256SUMS"); do
   want=$(awk -v n="$f" '$2==n{print $1}' "$stage/SHA256SUMS")
   if [ -f "$stage/$f" ] && [ "$(sha256sum "$stage/$f" | cut -d' ' -f1)" = "$want" ]; then log "있음(sha256 OK): $f"; continue; fi
+  [ "$TRANSFER_MODE" = s3 ] || die "sha256 불일치·누락: $f → FORCE=1 ./01r-rsync-pull.sh 로 다시 받기"
   log "내려받기: $f"
   S3_TIMEOUT=86400 s3 cp --only-show-errors "$src/$f" "$stage/$f"
   [ "$(sha256sum "$stage/$f" | cut -d' ' -f1)" = "$want" ] || die "sha256 불일치: $f"
   log "sha256 OK: $f ($(du -h "$stage/$f" | cut -f1))"
 done
-log "내려받기·확인 소요 $(( $(date +%s) - t0 ))s"
+log "묶음 확보·확인 소요 $(( $(date +%s) - t0 ))s"
 SRC_META_REPO_PATHS=$(. "$stage/backup-meta.env"; echo "${SRC_REPO_PATHS:-}")
 [ "$GITLAB_SRC_VERSION" = "$(tar -xOf "$stage/$tarname" backup_information.yml | awk -F': ' '/gitlab_version/{gsub(/[ "]/,"",$2); print $2}')" ] \
   || die "백업 안 gitlab_version이 $GITLAB_SRC_VERSION 아님"
@@ -104,7 +113,8 @@ if [ -n "$ksrc" ] && ls "$ksrc"/ssh_host_*_key >/dev/null 2>&1; then
   systemctl is-active --quiet sshd && systemctl restart sshd || true
   log "SSH 호스트 키 배치($SSH_HOST_KEYS): ed25519 $(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}')"
 else
-  warn "SSH 호스트 키 배치 안 함(SSH_HOST_KEYS=$SSH_HOST_KEYS 또는 묶음에 키 없음) → 컷오버 후 클라이언트에 호스트 키 변경 경고"
+  if [ "$SSH_HOST_KEYS" = none ]; then log "SSH 호스트 키 배치 안 함(SSH_HOST_KEYS=none, 기본): 대상 sshd 키 유지. git SSH를 쓰면 클라이언트가 호스트 키 변경 경고를 봄"
+  else warn "SSH 호스트 키 배치 안 함(SSH_HOST_KEYS=$SSH_HOST_KEYS인데 묶음에 키 없음) → 컷오버 후 클라이언트에 호스트 키 변경 경고"; fi
 fi
 
 # gitlab.rb: 소스 + 템플릿. RESTORE_GITLAB_RB=0이면 템플릿만
@@ -169,6 +179,8 @@ bad=$(grep -E 'failures: [1-9]' "$LOG_DIR/02-doctor-secrets.out" || true)
 [ -z "$bad" ] || { echo "$bad"; die "secrets 복호화 실패 항목 있음(gitlab-secrets.json 확인)"; }
 log "gitlab:doctor:secrets: 복호화 실패 0건"
 
-rm -rf "$stage"
+if [ "$STAGE_CLEANUP" = 1 ]; then rm -rf "$stage"; log "받아 둔 묶음 삭제(gitlab-config.tar·secrets 포함): $stage"
+else warn "STAGE_CLEANUP=0: $stage 남김(gitlab-secrets.json·LDAP bind 비밀번호 포함, 700/600) → 검증 후 직접 삭제"; fi
 log "복원 총 소요 $(( $(date +%s) - T0 ))s (restore ${RESTORE_SEC}s). 백업 tar는 $BACKUP_DIR/$tarname 에 남김(검증 후 삭제)"
 mark_done 02-restore
+log "권장: 지금(03 업그레이드 전) 데이터 EBS 볼륨 스냅샷 → 03 단계 실패 시 이 시점으로 되돌림(02 재실행·재전송 불필요). 예: aws ec2 create-snapshot --volume-id <vol> --description \"gitlab $BACKUP_ID restored 17.1.2\" (README \"복구 지점\")"

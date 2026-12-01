@@ -65,13 +65,13 @@ li{margin:2px 0}
   <div class="card kpi"><b>11/20</b><span>오픈 방식·도메인 결정 · 자원 요청</span></div>
   <div class="card kpi"><b>12/02</b><span>AWS 자원 생성 완료 (Cloud Atch)</span></div>
   <div class="card kpi"><b>12/15 · 12/17</b><span>GitLab 오픈 · Nexus 운영 전환</span></div>
-  <div class="card kpi"><b>1/15</b><span>웨이브1(약 17개) 전환 · 완료 보고</span></div>
+  <div class="card kpi"><b>1/15</b><span>웨이브1(6개) 전환 · 완료 보고</span></div>
 </div>
 
 <h2>1. 범위와 원칙</h2>
 <div class="card">
 <ul>
-  <li><b>범위</b>: AWS 자원 구성 → GitLab·Nexus·Jenkins 신규 구축·이관 → 웨이브1(약 17개) 운영 전환. 웨이브는 1~9까지 있고, 웨이브2~9는 1/15 이후 별도 일정</li>
+  <li><b>범위</b>: AWS 자원 구성 → GitLab·Nexus·Jenkins 신규 구축·이관 → 웨이브1(6개: CI/CD 도구 ZZJEN·ZZWIN·UNEXS + 업무 ZZSWP·UHARD·UETCL) 운영 전환. 웨이브는 1~9까지 있고, 웨이브2~9는 1/15 이후 별도 일정</li>
   <li><b>구성</b>: GitLab 1대, Nexus 1대, Jenkins는 환경별 3대(dev·stg·prod). 모두 단일 AZ(가용영역) EC2</li>
   <li><b>Jenkins 이관</b>: 온프레미스 dev·stg·prod Jenkins를 각각 대응하는 TO-BE 서버로 홈 복사(1:1). 오픈 순서는 dev → stg → prod</li>
   <li><b>제외</b>: 앱 DB(오라클) 이관, OZ·JEUS 라이선스 협상 (선행조건으로만 관리)</li>
@@ -92,7 +92,7 @@ li{margin:2px 0}
   <div class="n">3. GitLab 구축·이관</div><div></div><div></div><div class="b"></div><div class="b"></div><div class="b"></div><div></div><div></div><div></div><div></div>
   <div class="n">4. Nexus 구축·이관</div><div></div><div></div><div class="b"></div><div class="b"></div><div class="b"></div><div></div><div></div><div></div><div></div>
   <div class="n">5. Jenkins 구축·이관</div><div></div><div></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div>
-  <div class="n">6. 웨이브1 (약 17개)</div><div></div><div></div><div></div><div></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div>
+  <div class="n">6. 웨이브1 (6개)</div><div></div><div></div><div></div><div></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div><div class="b b2"></div>
   <div class="n">완료 보고</div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div class="b b3"></div>
   <div class="n small">변경 동결</div><div></div><div></div><div></div><div></div><div></div><div class="fz"></div><div class="fz"></div><div></div><div></div>
 </div>
@@ -142,7 +142,7 @@ li{margin:2px 0}
 <table>
 <tr><th>단계</th><th>기간</th><th>주요 작업</th><th>완료 기준</th><th>담당</th></tr>
 <tr><td>1. 착수·분석·설계</td><td class="c">11/16~11/27</td>
-<td><ul><li>Jenkins 잡 인벤토리(환경별), 웨이브1~9 구성</li><li>GitLab 오픈 방식·도메인 결정 (3장, 11/20)</li><li>Nexus 버전·DB·에디션 확인 → 이관 경로 확정</li><li>Nexus 연관도 분석: Jenkins 잡·소스 빌드 설정의 Nexus 주소</li><li>TO-BE 아키텍처·자원 요청서 (11/20 Cloud Atch 전달)</li><li>웨이브1 대상 선정: 독립 DB 앱 우선, DBA와 전환 일정 협의</li></ul></td>
+<td><ul><li>Jenkins 잡 인벤토리(환경별), 웨이브1~9 구성</li><li>GitLab 오픈 방식·도메인 결정 (3장, 11/20)</li><li>Nexus 버전·DB·에디션 확인 → 이관 경로 확정</li><li>Nexus 연관도 분석: Jenkins 잡·소스 빌드 설정의 Nexus 주소</li><li>TO-BE 아키텍처·자원 요청서 (11/20 Cloud Atch 전달)</li><li>웨이브1 대상 확정 (11/25): ZZJEN·ZZWIN·UNEXS·ZZSWP·UHARD·UETCL, 업무 3개 DBA 전환 일정 협의</li></ul></td>
 <td>결정 사항 고객 합의 (11/20), 웨이브1 대상 확정</td><td>나+고객</td></tr>
 <tr><td>2. AWS 자원 생성</td><td class="c">11/23~12/02</td>
 <td><ul><li>VPC·서브넷·보안 그룹(방화벽) 설계·생성</li><li>VPN/DX·AD 포트 오픈</li><li>EC2(GitLab 1·Nexus 1·Jenkins 3·에이전트)·EBS·S3·ALB·DNS</li><li>병행(우리 측): 설치 스크립트, Jenkinsfile 템플릿 준비</li></ul></td>
@@ -158,7 +158,7 @@ li{margin:2px 0}
 <td>환경별 오픈 후 job·자격증명·빌드 검증 통과 (05-verify)</td><td>나+엔지니어</td></tr>
 <tr><td>6. 웨이브1</td><td class="c">12/14~01/15</td>
 <td><ul><li>dev 준비 12/14~12/18: 앱별 배포 대상 서버 확인, 잡 이전, dev 배포 (신규 GitLab 12/15·Nexus 12/17 기준)</li><li>stg 배포·고객 검수 12/21~12/31 (연말 검수 인력 사전 확인)</li><li>운영 전환 1/7(목)·1/12(화)·1/14(목) 3회(prod Jenkins 1/5 오픈 뒤), 차수당 약 6개. 점심 배포 시간대 회피, DBA 일정 기준</li><li>회고·템플릿 보완 → 웨이브2~9 일정 수립</li></ul></td>
-<td>웨이브1 약 17개 운영 전환, 완료 보고 (1/15)</td><td>나+엔지니어</td></tr>
+<td>웨이브1 6개 운영 전환(업무 ZZSWP·UHARD·UETCL, CI/CD 도구 ZZJEN·ZZWIN·UNEXS), 완료 보고 (1/15)</td><td>나+엔지니어</td></tr>
 </table>
 </div>
 
@@ -229,7 +229,7 @@ li{margin:2px 0}
 <tr><td class="c">1/5</td><td>Jenkins prod 오픈</td><td>stg 운영 결과 이상 없음</td></tr>
 <tr><td class="c">12/18</td><td>웨이브1 dev 배포 완료</td><td>신규 GitLab·Nexus 전환 완료</td></tr>
 <tr><td class="c">12/31</td><td>웨이브1 stg 고객 검수 완료</td><td>검수 담당자 연말 가용</td></tr>
-<tr><td class="c">1/7 · 1/12 · 1/14</td><td>웨이브1 운영 전환 (약 17개, 예비일 없음)</td><td>DBA 일정 협의 완료</td></tr>
+<tr><td class="c">1/7 · 1/12 · 1/14</td><td>웨이브1 업무 3개(ZZSWP·UHARD·UETCL) 운영 전환 (예비일 없음)</td><td>DBA 일정 협의 완료</td></tr>
 <tr><td class="c">1/15</td><td>완료 보고</td><td>웨이브2~9 일정·인수인계 문서 포함</td></tr>
 </table>
 </div>
@@ -244,13 +244,13 @@ li{margin:2px 0}
 <tr><td>도메인 신규 사용으로 결정</td><td>Jenkins 잡 수백 개·소스 빌드 설정 수정</td><td>일괄 치환 스크립트 + 웨이브별 점검, 일정 재산정</td></tr>
 <tr><td>Nexus 컷오버 후 롤백</td><td>신규 업로드분 소실</td><td>롤백 판단 시한 D+2, 재빌드·수동 업로드로 보전</td></tr>
 <tr><td>Nexus CE 한도 초과</td><td>신규 컴포넌트 추가 중단</td><td>11/20까지 컴포넌트 수 집계, 초과 시 정리 또는 Pro 검토</td></tr>
-<tr><td>앱 DB(오라클) 일정</td><td>웨이브1 전환 선행조건 미충족</td><td>독립 DB 앱 우선 선정, DBA와 1/7~1/14 일정 확정</td></tr>
-<tr><td>웨이브1 규모(약 17개)</td><td>1/14까지 전환 미완료 (prod Jenkins 1/5 오픈으로 예비일 없음)</td><td>3회 분할, 미완료분은 웨이브2로 이월</td></tr>
+<tr><td>앱 DB(오라클) 일정</td><td>웨이브1 전환 선행조건 미충족</td><td>ZZSWP·UHARD·UETCL DB 전환을 DBA와 1/7~1/14 일정으로 확정</td></tr>
+<tr><td>웨이브1 업무 3개 운영 전환</td><td>1/14까지 전환 미완료 (prod Jenkins 1/5 오픈으로 예비일 없음)</td><td>3회 분할, 미완료분은 웨이브2로 이월</td></tr>
 <tr><td>웨이브1 dev 준비와 GitLab·Nexus 전환 겹침 (W5)</td><td>전환 장애 시 웨이브1 dev 지연</td><td>웨이브1 dev는 신규 GitLab·Nexus 정상 확인 후 착수, 12/16~12/17 장애 대응 우선</td></tr>
 </table>
 </div>
 
-<div class="warn"><b>11/20까지 확인 필요</b>: GitLab 오픈 방식·도메인, Nexus 버전·DB·에디션, 소스 빌드 설정의 Nexus 주소 사용 여부, 웨이브1 대상·DBA 일정·검수 담당자</div>
+<div class="warn"><b>11/20까지 확인 필요</b>: GitLab 오픈 방식·도메인, Nexus 버전·DB·에디션, 소스 빌드 설정의 Nexus 주소 사용 여부, 웨이브1 업무 DBA 일정·검수 담당자</div>
 
 </div>
 </body>

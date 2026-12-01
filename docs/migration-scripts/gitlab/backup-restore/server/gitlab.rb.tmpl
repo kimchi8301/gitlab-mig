@@ -19,6 +19,10 @@ nginx['listen_addresses'] = ['*', '[::]']
 @IF_TRUSTED_PROXIES@nginx['real_ip_header'] = 'X-Forwarded-For'
 @IF_TRUSTED_PROXIES@nginx['real_ip_recursive'] = 'on'
 
+## 헬스체크(/-/readiness·/-/liveness·/-/health)는 monitoring_whitelist 밖에서 404 → ALB 대상 헬스체크가 실패함
+## MONITORING_WHITELIST: ALB 서브넷·VPC 대역(Ruby 배열, 예: "['10.10.0.0/16']"). 로컬 주소는 항상 포함
+@IF_MONITORING_WHITELIST@gitlab_rails['monitoring_whitelist'] = ['127.0.0.0/8', '::1/128'] + @MONITORING_WHITELIST@
+
 ## 시간대 (온프렘 미설정 = UTC)
 @IF_GITLAB_TIME_ZONE@gitlab_rails['time_zone'] = '@GITLAB_TIME_ZONE@'
 

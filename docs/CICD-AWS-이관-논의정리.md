@@ -178,7 +178,8 @@ AS-IS 서버에서 확인할 항목과 결과별 방안: [GitLab](ASIS-확인항
 - [x] GitLab HA 필요 여부 → 단일 AZ 단일 노드로 결정 (Jenkins·Nexus도 단일 AZ EC2). 백업은 세 도구 모두 Multi-AZ 보관
 - [ ] GitLab·Jenkins·Nexus 백업 주기·보관 기간 합의, 다른 AZ 복구 시험 일정 (GitLab 작업가이드 3.5, Jenkins 4.4, Nexus 2.2)
 - [ ] GitLab 오픈 방식(빅뱅/웨이브별)·도메인(재사용/신규) 결정 (11/20)
-- [ ] 웨이브1 대상(약 17개, 독립 DB 우선)·DBA 전환 일정 협의
+- [x] 웨이브1 대상 확정 (11/25): 6개 시스템. CI/CD 도구 ZZJEN(Jenkins-리눅스)·ZZWIN(Jenkins-윈도우)·UNEXS(GitLab·Nexus) + 업무 ZZSWP(표준웹플랫폼)·UHARD(웹하드)·UETCL(넷클라이언트)
+- [ ] 웨이브1 업무 3개(ZZSWP·UHARD·UETCL) DBA 전환 일정 협의
 - [ ] 서비스별 EC2 2대 운영·블루그린 동시 기동 가능 여부 (라이선스 협상 결과 연동)
 - [ ] OZ·JEUS 벤더 클라우드 라이선스 조건
 - [ ] 싱크 대시보드 화면 구성·API 흐름 설계 (추후 요청 예정)
