@@ -6,12 +6,15 @@ import { api, useApi } from "@/lib/client";
 import type { SyncStatus } from "@/lib/status";
 import type { Direction, Kind, Options, PublicConfig } from "@/lib/types";
 
+export type MappingChoice = number | "all";
+
 type AppState = {
   config?: PublicConfig;
   configError?: string;
   reloadConfig(): void;
-  mappingIndex: number;
-  setMappingIndex(i: number): void;
+  /** 설정한 그룹 매핑 번호, 또는 "all"(원본 최상위 그룹 전체) */
+  mappingIndex: MappingChoice;
+  setMappingIndex(i: MappingChoice): void;
   direction: Direction;
   setDirection(d: Direction): void;
   /** 상단 바에서 바꾸는 옵션(켬/끔·방향·주기)을 바로 저장한다 */
@@ -80,7 +83,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const { data: config, error: configError, reload } = useApi<PublicConfig>("/api/settings");
   const [mapping, setMapping] = useStored("dx.mapping", "0");
   const count = config?.groupMappings.length ?? 0;
-  const index = Number(mapping);
+  // 매핑을 지워 범위를 벗어나면 첫 번째로, 매핑이 없으면 전체 그룹으로 되돌린다
+  const index: MappingChoice =
+    mapping === "all" ? "all" : Number(mapping) < count ? Number(mapping) : count > 0 ? 0 : "all";
   const { status, error: statusError, refresh: refreshStatus } = useSyncStatus();
 
   const updateOptions = async (patch: Partial<Options>) => {
@@ -101,8 +106,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         config,
         configError,
         reloadConfig: reload,
-        // 매핑을 지워 범위를 벗어나면 첫 번째로 되돌린다
-        mappingIndex: index < count ? index : 0,
+        mappingIndex: index,
         setMappingIndex: (i) => setMapping(String(i)),
         direction: config?.options.direction ?? "forward",
         setDirection: (d) => void updateOptions({ direction: d }),

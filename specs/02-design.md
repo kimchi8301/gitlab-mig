@@ -28,7 +28,7 @@ Next.js 서버 (route handler)
   "source": {"url": "http://localhost:8081", "token": "..."},
   "target": {"url": "http://localhost:8082", "token": "..."},
   "groupMappings": [{"source": "dx-demo", "target": "dx-demo"}],
-  "options": {"syncEnabled": false, "direction": "forward", "intervalMinutes": 0, "allowForcePush": false, "preserveAuthor": true}
+  "options": {"syncEnabled": false, "direction": "forward", "intervalMinutes": 0, "allowForcePush": false, "preserveAuthor": true, "autoKinds": ["repos", "..."], "autoScope": "mappings"}
 }
 ```
 - 환경변수 `DX_SOURCE_URL`, `DX_SOURCE_TOKEN`, `DX_TARGET_URL`, `DX_TARGET_TOKEN`이 있으면 파일 값보다 우선한다.
@@ -85,8 +85,8 @@ type DiffItem = {
 | GET/PUT/PATCH `/api/settings` | 설정 조회(마스킹), 연결·매핑 저장(PUT), 옵션 일부 변경(PATCH) |
 | POST `/api/settings/test` | 양쪽 연결 테스트 |
 | GET `/api/status` | 실행 상태: 지금 도는 동기화(종류·방향·그룹·수동/자동·시작 시각·단계 compare/write/verify·쓰는 건수), 대기 건수, 종류별 완료 횟수(`done`, 화면이 이 값의 변화를 보고 다시 비교), 다음 자동 실행 시각, 최근 자동 실행 결과. 서버 메모리 값이라 재시작하면 비워진다 |
-| GET `/api/diff?kind=&mapping=&direction=` | 종류 하나 비교 |
-| POST `/api/sync` `{kind, mapping, direction, keys?}` | 동기화 실행. keys 없으면 동기화 가능한 전체 |
+| GET `/api/diff?kind=&mapping=&direction=` | 종류 하나 비교. `mapping`은 매핑 번호 또는 `all`(11장) |
+| POST `/api/sync` `{kind, mapping, direction, keys?}` | 동기화 실행. keys 없으면 동기화 가능한 전체. `mapping: "all"`이면 keys는 `<최상위 그룹>\|<항목 키>` 형식 |
 | GET `/api/history` | 최근 이력 200건 |
 
 ## 7. 화면
@@ -105,6 +105,7 @@ type DiffItem = {
   - 방향은 source → target 고정이다. 화면의 방향 버튼을 눌렀다는 이유로 source 에 쓰지 않는다.
   - 강제 push와 충돌 항목은 실행하지 않는다.
   - 켜거나 주기를 바꾼 시점부터 한 주기를 센다(켜자마자 전체 동기화가 돌지 않는다).
+  - 범위(`autoScope`): `mappings`(기본)는 설정한 그룹 매핑, `all`은 source 최상위 그룹 전체를 같은 경로로 돈다(사용자는 첫 그룹에서 한 번만). 최상위 그룹 조회가 실패하면 그 회차를 실패 1건으로 이력에 남긴다.
   - 한 종류가 통째로 실패하면 그 매핑의 나머지 종류는 건너뛴다. 바뀐 항목이 있거나 실패한 실행만 이력에 `trigger: "auto"`로 남긴다.
 - 수동·자동 실행은 프로세스 안에서 한 번에 하나만 돈다(`lib/kinds/index.ts`의 직렬화). 같은 항목을 두 번 쓰거나 git 캐시를 동시에 건드리지 않는다.
 - 강제 push는 `allowForcePush`가 켜져 있어야 하고, 비교할 때 본 커밋이 대상에 그대로 있을 때만 통과한다(`--force-with-lease=<ref>:<sha>`).
@@ -135,3 +136,16 @@ type DiffItem = {
 | `GET /groups/:id/projects` | 600 | 같은 문서 |
 | `GET /projects/:id` | 400 | docs.gitlab.com/rate_limits/api/projects/ |
 | 댓글 생성 | 300 | docs.gitlab.com/rate_limits/content_creation/ |
+
+## 11. 전체 그룹 모드 (`mapping=all`, `lib/all-groups.ts`, `lib/kinds/all.ts`)
+일괄 전환(백업·복원)으로 source·target 그룹 경로가 같다는 전제에서, 설정한 매핑 대신 원본 최상위 그룹 전체를 비교·동기화한다.
+
+- 매핑 만들기: 원본(방향 기준 origin)에서 `GET /groups?top_level_only=true&all_available=true`로 최상위 그룹을 모아 `{source: p, target: p}` 매핑 목록을 만든다(`pairTopGroups`). groups 종류만 대상 최상위 그룹도 읽어, 대상에만 있는 경로를 `extra`(쓸 수 없음, "원본에 없는 최상위 그룹")로 붙인다.
+- 비교: 매핑마다 기존 `Ctx`로 `plan`을 돌린다(동시 2개, `lib/rate-limit.ts` 그대로). 충돌 판정·기준선 키는 매핑별 `Ctx` 기준이라 그룹별 모드와 공유된다. 한 그룹이 실패하면 메시지 앞에 `[그룹]`을 붙여 전체 비교를 실패로 돌려준다.
+- 인스턴스 종류(`INSTANCE_KINDS` = users)는 매핑과 무관해 `ALL_MAPPING`(`*`/`*`)으로 한 번만 돈다. 기준선 키도 `users|*|*|…`로 그룹별 모드와 따로다.
+- 항목 변환(`scopeItem`): `key` → `<루트>|<key>`(그룹 경로에 `|`가 없어 첫 `|`로 나눈다), `scope`·`scopeRel` → 루트 포함 경로(범위 없는 그룹 종류는 루트). 응답의 `origin.root`·`dest.root`는 빈 문자열이고 `all: true`, `groups`(비교한 최상위 그룹)를 더한다. 화면의 `scopeUrl`은 빈 root를 건너뛰고 경로를 잇는다.
+- 동기화: keys가 있으면 접두사로 매핑별로 나누고(`splitKeys`, 접두사 없는 키는 400), 없으면 원본 최상위 그룹 전체를 돈다. 매핑마다 기존 `execute`를 불러 직렬화·`syncEnabled`·충돌 제외·기준선 기록을 그대로 따른다. 시작 전에 스위치를 확인해 꺼져 있으면 400, 도중에 꺼지면 남은 그룹을 멈춘다. 그룹 하나가 실패하면 결과에 "실행 실패" 1건을 넣고 다음 그룹으로 간다.
+- 이력은 매핑별로 남긴다(쓸 항목이 없던 그룹은 남기지 않는다). 응답은 합친 `HistoryEntry` 모양(`mapping: ALL_MAPPING`, 결과 키·제목에 그룹 경로)이며 이력 파일에는 따로 쓰지 않는다.
+- 상태: `running.group`에 `전체 i/n · <그룹>`(사용자는 `전체 그룹`)을 넣는다.
+- 화면: 선택 상자 맨 위에 "전체 그룹(최상위 자동)"(값 `all`, 브라우저 저장값 `dx.mapping`). 매핑이 0개면 기본값이 된다.
+- 범위 밖: 사용자 개인 네임스페이스 프로젝트. 대상에만 있는 최상위 그룹은 groups 종류 외에는 표시하지 않는다.

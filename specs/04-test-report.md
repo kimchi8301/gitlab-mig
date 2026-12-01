@@ -116,3 +116,35 @@
 ## 운영 전 확인할 것
 - source 의 `dx-demo/backend/sample-app` 에 target 으로 향하는 push 미러가 걸려 있다. source 에 push 가 생기면 target 으로 자동 전파되므로, 컷오버 후 역방향 운영 전에 꺼야 한다.
 - 테스트가 양쪽에 `team-*`, `carol-*`, `dave-*` 테스트 데이터를 남겼다. 지우려면 양쪽에서 해당 하위그룹과 사용자를 삭제한다.
+
+## 전체 그룹 모드 (2026-11-27)
+그룹별 부분 전환 → 일괄 전환으로 방식이 바뀌어, 원본 최상위 그룹 전체를 같은 경로끼리 비교·동기화하는 `mapping=all`을 추가하고 로컬 GitLab 쌍(source CE 17.1.2, target EE 19.5.4)으로 확인함.
+
+- 정적 검사·단위 테스트: `npm run lint`·`npm run typecheck` 통과. `npm test` 5파일 52건 통과(새 `tests/all-groups.test.ts` 10건: 최상위 그룹 짝짓기, 키 접두사 붙이기·나누기, 범위·결과 제목 변환, 대상에만 있는 최상위 그룹 항목)
+- 시험 데이터: source에 최상위 그룹 `dx-alltest`(라벨 1개)를 만들어 원본 최상위 그룹 3개(dx-alltest·dx-demo·mig-coexist)로 확인함. target에는 `mig-integ`가 대상에만 있음. 끝나고 양쪽에서 지움(target은 최상위 그룹 즉시 삭제가 API로 안 돼 `gitlab-rails runner`의 `Groups::DestroyService`로 지움)
+- 비교(`GET /api/diff?mapping=all`, forward)
+
+| 종류 | 결과 | 시간 |
+|---|---|---|
+| groups | 최상위 3개 합침. 동일 42·대상에 없음 1(dx-alltest)·다름 1(mig-coexist 설명)·대상에만 2(dx-demo 하위 1, `mig-integ` "원본에 없는 최상위 그룹") | 6초 |
+| repos | 동일 182·다름 1(mig-coexist/app main, 충돌: 분기)·대상에만 1 | 10초 |
+| labels | 동일 877·대상에 없음 1(dx-alltest, "대상에 그룹 없음"으로 동기화 불가)·대상에만 1 | 7초 |
+| issues | 동일 75 | 8초 |
+| users | 동일 47(인스턴스 전체 한 번) | 2초 |
+
+- 그룹별 모드(`mapping=0`, dx-demo)와 비교: groups 동일 42·대상에만 1, labels 877·1, repos 181·1로 전체 모드의 dx-demo 몫과 같음
+- 역방향(`direction=reverse`): target 최상위 그룹(dx-demo·mig-coexist·mig-integ)을 기준으로 삼고, `mig-integ`는 대상(source)에 없음, source에만 있는 `dx-alltest`는 대상에만으로 나옴
+- 동기화(syncEnabled는 원래 켜져 있어 그대로 둠)
+  - groups `["dx-alltest|group:"]` → target에 최상위 그룹 생성 성공 1, 결과 제목 `dx-alltest`
+  - 그 뒤 labels 다시 비교 → dx-alltest 라벨이 동기화 가능으로 바뀜. `["dx-alltest|group:::alltest-label"]` → 생성 성공 1, 제목 `dx-alltest · alltest-label`. 재비교에서 동일
+  - 이력에는 매핑(`dx-alltest`)별로 남음
+  - 접두사 없는 키 → 400. 스위치를 끈 상태의 전체 그룹 동기화 → 400 "동기화가 꺼져 있습니다"(확인 뒤 다시 켬)
+  - keys 없는 labels 전체 동기화(쓸 항목 0) 중 `/api/status`의 `running.group`이 `전체 1/3 · dx-alltest` → `2/3 · dx-demo` → `3/3 · mig-coexist`로 바뀜. 결과 total 0, 빈 그룹은 이력에 남기지 않음
+  - `PATCH /api/settings {"autoScope":"x"}` → 400
+- 화면(헤드리스 Chrome, CDP로 `dx.mapping=all` 지정)
+  - 선택 상자: "전체 그룹(최상위 자동)" / "dx-demo"
+  - 개요: "전체 그룹(원본 최상위 그룹 전체, …)" 설명과 9종 건수 표시, 오류 없음
+  - 그룹 표: "source 최상위 그룹 3개 → target 같은 경로", 범위 열 링크 `http://localhost:8081/dx-alltest`·`http://localhost:8082/dx-alltest`
+  - 소스 싱크: 범위 `mig-coexist/app` → `http://localhost:8081/mig-coexist/app`, 대상에만 `dx-demo/m2tgt-mwe4k0vj/m2app` → target 링크
+- 확인하지 못한 것: 자동 동기화의 `autoScope=all` 실제 주기 실행(코드·검증 규칙만 확인), 최상위 그룹 21개 규모의 소요 시간, e2e(`npm run e2e`)는 돌리지 않음
+- 참고: 첫 개발 서버에서 브라우저가 페이지를 연 뒤 "Compiled in 1ms → GET /"가 반복되며 약 1.5초마다 다시 로드됨(파일 변경 없음). 서버를 내리고 `.next`를 지운 뒤 다시 띄우자 재현되지 않음. 앞서 적은 현상과 같으며 원인은 확인하지 못함

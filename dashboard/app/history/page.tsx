@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useOnSyncDone } from "@/components/app-state";
+import { mappingLabel } from "@/lib/all-groups";
 import { useApi } from "@/lib/client";
 import { KIND_LABELS, type HistoryEntry } from "@/lib/types";
 
@@ -57,7 +58,7 @@ export default function HistoryPage() {
                         {h.direction === "forward" ? "source → target" : "target → source"}
                       </Badge>
                     </TableCell>
-                    <TableCell className="font-mono text-xs">{h.mapping.source}</TableCell>
+                    <TableCell className="font-mono text-xs">{mappingLabel(h.mapping)}</TableCell>
                     <TableCell>
                       {KIND_LABELS[h.kind]} {h.trigger === "auto" && <Badge variant="outline">자동</Badge>}
                     </TableCell>

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { KINDS, MAX_INTERVAL_MINUTES, type GroupMapping, type Options, type PublicConfig, type Side } from "./types";
+import { AUTO_SCOPES, KINDS, MAX_INTERVAL_MINUTES, type GroupMapping, type Options, type PublicConfig, type Side } from "./types";
 
 export const DATA_DIR = process.env.DX_DATA_DIR ?? path.join(/* turbopackIgnore: true */ process.cwd(), "data");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
@@ -16,7 +16,7 @@ const DEFAULTS: Config = {
   source: { url: "", token: "" },
   target: { url: "", token: "" },
   groupMappings: [],
-  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true, autoKinds: [...KINDS] },
+  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true, autoKinds: [...KINDS], autoScope: "mappings" },
 };
 
 const ENV: Record<Side, { url: string; token: string }> = {
@@ -70,6 +70,7 @@ function checkOptions(o: Options): Options {
   if (!Array.isArray(o.autoKinds) || o.autoKinds.some((k) => !KINDS.includes(k))) {
     throw new Error(`autoKinds는 ${KINDS.join(", ")} 중에서 고른 배열이어야 합니다.`);
   }
+  if (!AUTO_SCOPES.includes(o.autoScope)) throw new Error(`autoScope는 ${AUTO_SCOPES.join(" 또는 ")} 여야 합니다.`);
   if (!o.autoKinds.length) throw new Error("자동 동기화할 종류를 하나 이상 고르세요. 자동 실행을 멈추려면 주기를 0으로 두세요.");
   return {
     syncEnabled: o.syncEnabled,
@@ -78,6 +79,7 @@ function checkOptions(o: Options): Options {
     allowForcePush: o.allowForcePush,
     preserveAuthor: o.preserveAuthor,
     autoKinds: KINDS.filter((k) => o.autoKinds.includes(k)),
+    autoScope: o.autoScope,
   };
 }
 

@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, useApi, type DiffResponse } from "@/lib/client";
+import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, type DiffItem, type HistoryEntry, type Kind, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -36,9 +37,12 @@ const CONFLICT_STYLE = "border-transparent bg-red-100 text-red-900 dark:bg-red-9
 
 const clip = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s) || "(없음)";
 
+const allLabel = (d: DiffResponse) => (d.groups?.length ? `최상위 그룹 ${d.groups.length}개` : "인스턴스 전체");
+
 const arrow = (d: string) => (d === "forward" ? "source → target" : "target → source");
 
-const scopeUrl = (side: DiffResponse["origin"], rel: string) => `${side.url}/${rel ? `${side.root}/${rel}` : side.root}`;
+// 전체 그룹 모드는 root가 비고 rel이 루트 포함 경로다
+const scopeUrl = (side: DiffResponse["origin"], rel: string) => `${side.url}/${[side.root, rel].filter(Boolean).join("/")}`;
 
 /** 범위(그룹·프로젝트)를 GitLab 화면으로 연다. 항목이 있는 쪽만 링크한다 */
 function ScopeLinks({ item, data }: { item: DiffItem; data: DiffResponse }) {
@@ -69,7 +73,7 @@ export function DiffView({ kind }: { kind: Kind }) {
 
 function DiffTable({ kind }: { kind: Kind }) {
   const { config, configError, mappingIndex, direction, status, refreshStatus } = useAppState();
-  const ready = !!config && config.groupMappings.length > 0;
+  const ready = !!config && (mappingIndex === "all" || config.groupMappings.length > 0);
   const url = ready ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
   const { data, error, loading, reload } = useApi<DiffResponse>(url);
 
@@ -169,10 +173,10 @@ function DiffTable({ kind }: { kind: Kind }) {
         {data && (
           <div className="flex items-center gap-2 text-sm">
             <Badge variant="outline">{data.origin.side}</Badge>
-            <span className="text-muted-foreground font-mono text-xs">{data.origin.root}</span>
+            <span className="text-muted-foreground font-mono text-xs">{data.all ? allLabel(data) : data.origin.root}</span>
             <ArrowRight className="size-4" />
             <Badge variant="outline">{data.dest.side}</Badge>
-            <span className="text-muted-foreground font-mono text-xs">{data.dest.root}</span>
+            <span className="text-muted-foreground font-mono text-xs">{data.all ? "같은 경로" : data.dest.root}</span>
           </div>
         )}
         {data &&
@@ -243,7 +247,7 @@ function DiffTable({ kind }: { kind: Kind }) {
         <Alert variant={lastRun.failed ? "destructive" : "default"}>
           <AlertTitle>
             최근 실행 ({new Date(lastRun.at).toLocaleTimeString("ko-KR", { hour12: false })} · {arrow(lastRun.direction)} ·{" "}
-            {lastRun.mapping.source}): 성공 {lastRun.ok}건 · 실패 {lastRun.failed}건
+            {mappingLabel(lastRun.mapping)}): 성공 {lastRun.ok}건 · 실패 {lastRun.failed}건
             {!!lastRun.skipped && ` · 건너뜀 ${lastRun.skipped}건`}
           </AlertTitle>
           <AlertDescription>

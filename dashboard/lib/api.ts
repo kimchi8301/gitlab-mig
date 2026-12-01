@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { makeCtx, UserError } from "./context";
+import { ALL } from "./all-groups";
+import { makeCtx, readyConfig, UserError } from "./context";
 import { GitLabError } from "./gitlab";
 import { KINDS, type Direction, type Kind } from "./types";
 
@@ -42,12 +43,14 @@ export function handle(fn: (req: NextRequest) => Promise<unknown>) {
   };
 }
 
+/** mapping이 "all"이면 ctx 대신 설정을 돌려준다(전체 그룹 모드, kinds/all.ts) */
 export function parseTarget(input: { kind?: unknown; mapping?: unknown; direction?: unknown }) {
   const kind = input.kind as Kind;
   if (!KINDS.includes(kind)) throw new UserError(`알 수 없는 종류: ${String(input.kind)}`);
   const direction = input.direction as Direction;
   if (direction !== "forward" && direction !== "reverse") throw new UserError("direction은 forward 또는 reverse");
+  if (input.mapping === ALL) return { kind, direction, all: readyConfig(), ctx: undefined } as const;
   const mapping = Number(input.mapping ?? 0);
-  if (!Number.isInteger(mapping) || mapping < 0) throw new UserError("mapping은 0 이상의 정수");
-  return { kind, ctx: makeCtx(mapping, direction) };
+  if (!Number.isInteger(mapping) || mapping < 0) throw new UserError(`mapping은 0 이상의 정수 또는 "${ALL}"`);
+  return { kind, direction, all: undefined, ctx: makeCtx(mapping, direction) } as const;
 }

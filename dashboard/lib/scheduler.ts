@@ -1,9 +1,11 @@
+import { ALL_MAPPING, INSTANCE_KINDS } from "./all-groups";
 import { loadConfig } from "./config";
-import { makeCtx } from "./context";
+import { Ctx, readyConfig } from "./context";
 import { appendHistory } from "./history";
 import { execute } from "./kinds";
+import { topLevelMappings } from "./kinds/all";
 import { armSchedule, restartSchedule, syncStatus } from "./status";
-import { SYNC_ORDER, type Direction } from "./types";
+import { SYNC_ORDER, type Direction, type GroupMapping } from "./types";
 
 const TICK_MS = 30_000;
 
@@ -15,9 +17,33 @@ const AUTO_DIRECTION: Direction = "forward";
 
 let running = false;
 
+/** 자동 동기화 범위에 따라 돌 매핑 목록. 전체 그룹이면 source 최상위 그룹을 같은 경로끼리 짝짓는다 */
+async function autoMappings(): Promise<{ mappings: GroupMapping[]; all: boolean }> {
+  const cfg = loadConfig();
+  if (cfg.options.autoScope !== "all") return { mappings: cfg.groupMappings, all: false };
+  return { mappings: (await topLevelMappings(readyConfig(), AUTO_DIRECTION, false)).mappings, all: true };
+}
+
 async function runAll() {
-  const mappings = loadConfig().groupMappings;
   const total = { ok: 0, failed: 0 };
+  let plan: Awaited<ReturnType<typeof autoMappings>>;
+  try {
+    plan = await autoMappings();
+  } catch (e) {
+    total.failed += 1;
+    appendHistory({
+      direction: AUTO_DIRECTION,
+      mapping: ALL_MAPPING,
+      kind: SYNC_ORDER[0],
+      trigger: "auto",
+      total: 1,
+      ok: 0,
+      failed: 1,
+      results: [{ key: "auto", title: "자동 동기화", ok: false, action: "최상위 그룹 조회 실패", message: (e as Error).message }],
+    });
+    return total;
+  }
+  const { mappings, all } = plan;
   for (let i = 0; i < mappings.length; i++) {
     // 한 종류가 통째로 실패하면 그 매핑의 나머지는 건너뛴다 (뒤 단계는 앞 단계에 의존한다)
     for (const kind of SYNC_ORDER) {
@@ -26,11 +52,16 @@ async function runAll() {
       if (!syncEnabled || !intervalMinutes) return total;
       // 고르지 않은 종류는 건너뛴다. 앞 단계가 빠지면 뒤 단계의 해당 항목은 비교에서 막힌 채로 남는다
       if (!autoKinds.includes(kind)) continue;
+      // 전체 그룹 범위에서는 인스턴스 전체 종류(사용자)를 첫 그룹에서 한 번만 돌린다
+      const instance = all && INSTANCE_KINDS.includes(kind);
+      if (instance && i > 0) continue;
+      const mapping = instance ? ALL_MAPPING : mappings[i];
       try {
-        const ctx = makeCtx(i, AUTO_DIRECTION);
+        const ctx = new Ctx(readyConfig(), AUTO_DIRECTION, mapping);
         // 분기된 브랜치·태그를 덮어쓰는 강제 push는 사람이 확인하고 실행할 때만 한다
         ctx.cfg.options.allowForcePush = false;
-        const entry = await execute(ctx, kind, undefined, "auto");
+        const label = all ? (instance ? "전체 그룹" : `전체 ${i + 1}/${mappings.length} · ${mapping.source}`) : undefined;
+        const entry = await execute(ctx, kind, undefined, "auto", label);
         total.ok += entry.ok;
         total.failed += entry.failed;
         if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
@@ -38,7 +69,7 @@ async function runAll() {
         total.failed += 1;
         appendHistory({
           direction: AUTO_DIRECTION,
-          mapping: mappings[i],
+          mapping,
           kind,
           trigger: "auto",
           total: 1,

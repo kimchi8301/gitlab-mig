@@ -166,13 +166,19 @@ export class Ctx {
   }
 }
 
-export function makeCtx(mappingIndex: number, direction: Direction): Ctx {
+/** 양쪽 연결 URL·토큰이 있는 설정. 없으면 사용자 오류 */
+export function readyConfig(): Config {
   const cfg = loadConfig();
   for (const side of ["source", "target"] as const) {
     if (!cfg[side].url || !cfg[side].token) {
       throw new UserError(`${side} URL·토큰이 설정되지 않았습니다. 설정 화면에서 입력하세요.`);
     }
   }
+  return cfg;
+}
+
+export function makeCtx(mappingIndex: number, direction: Direction): Ctx {
+  const cfg = readyConfig();
   const mapping = cfg.groupMappings[mappingIndex];
   if (!mapping) throw new UserError("그룹 매핑이 없습니다. 설정 화면에서 추가하세요.");
   return new Ctx(cfg, direction, mapping);

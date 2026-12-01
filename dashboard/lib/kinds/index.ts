@@ -71,7 +71,7 @@ const writable = (i: DiffItem) => i.syncable && (i.status === "missing" || i.sta
  * 동기화를 실행하고 이력에 남길 내용을 돌려준다 (기록은 호출자가 한다).
  * 충돌 항목은 keys로 직접 고른 경우에만 덮어쓴다.
  */
-export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual") {
+export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual", group?: string) {
   if (!ctx.cfg.options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
@@ -84,7 +84,8 @@ export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual"
     }
     syncStatus.running = {
       kind,
-      group: ctx.mapping.source,
+      // 전체 그룹 모드는 "전체 3/21 · 그룹"처럼 진행 위치를 넘긴다
+      group: group ?? ctx.mapping.source,
       direction: ctx.direction,
       trigger,
       startedAt: new Date().toISOString(),

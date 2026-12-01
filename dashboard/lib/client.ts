@@ -6,8 +6,13 @@ import type { DiffItem, Direction, Kind, Side, Summary } from "./types";
 export type DiffResponse = {
   kind: Kind;
   direction: Direction;
+  /** 전체 그룹 모드면 root는 빈 문자열이고 항목의 scopeRel에 루트 포함 경로가 들어 있다 */
   origin: { side: Side; url: string; root: string };
   dest: { side: Side; url: string; root: string };
+  /** 전체 그룹 모드 응답 */
+  all?: boolean;
+  /** 전체 그룹 모드에서 비교한 원본 최상위 그룹(사용자처럼 인스턴스 전체 종류는 빈 배열) */
+  groups?: string[];
   summary: Summary;
   items: DiffItem[];
 };

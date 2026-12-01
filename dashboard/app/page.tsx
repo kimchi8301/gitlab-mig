@@ -3,18 +3,19 @@
 import Link from "next/link";
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { useAppState, useOnSyncDone } from "@/components/app-state";
+import { useAppState, useOnSyncDone, type MappingChoice } from "@/components/app-state";
 import { ConnectionCards } from "@/components/connection-cards";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { mappingLabel } from "@/lib/all-groups";
 import { useApi, type DiffResponse } from "@/lib/client";
 import { KIND_LABELS, KINDS, type ConnectionTest, type Kind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: number; direction: string; round: number }) {
+function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: MappingChoice; direction: string; round: number }) {
   // round가 바뀌면 주소가 달라져 다시 비교한다
   const { data, error, loading } = useApi<DiffResponse>(
     `/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}&r=${round}`,
@@ -54,7 +55,8 @@ export default function OverviewPage() {
   const { config, mappingIndex, direction } = useAppState();
   const [round, setRound] = useState(0);
   const tests = useApi<ConnectionTest[]>("/api/settings/test", "POST");
-  const mapping = config?.groupMappings[mappingIndex];
+  const all = mappingIndex === "all";
+  const mapping = all ? undefined : config?.groupMappings[mappingIndex];
   // 동기화가 모두 끝나면 건수를 다시 센다 (자동 실행은 종류마다 끝나므로 마지막에 한 번만)
   useOnSyncDone(() => setRound((r) => r + 1), { whenIdle: true });
 
@@ -77,12 +79,12 @@ export default function OverviewPage() {
         <ConnectionCards tests={tests.data} loading={tests.loading} />
         {tests.error && <p className="text-destructive text-sm">{tests.error}</p>}
 
-        {mapping ? (
+        {mapping || (config && all) ? (
           <Card>
             <CardHeader>
               <CardTitle className="text-base">차이 요약</CardTitle>
               <CardDescription>
-                그룹 {mapping.source === mapping.target ? mapping.source : `${mapping.source} ↔ ${mapping.target}`} ·{" "}
+                {mapping ? `그룹 ${mappingLabel(mapping)}` : "전체 그룹(원본 최상위 그룹 전체, 같은 경로끼리 · 사용자는 인스턴스 전체)"} ·{" "}
                 {direction === "forward" ? "source → target" : "target → source (롤백)"} 기준
               </CardDescription>
             </CardHeader>

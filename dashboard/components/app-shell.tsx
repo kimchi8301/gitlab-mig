@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { ALL, mappingLabel } from "@/lib/all-groups";
 import type { SyncStatus } from "@/lib/status";
 import { KIND_LABELS, MAX_INTERVAL_MINUTES } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -155,22 +156,27 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="bg-background/95 sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b px-6 py-3 backdrop-blur">
           <div className="flex items-center gap-2">
             <span className="text-muted-foreground text-xs">그룹</span>
-            {mappings.length ? (
-              <Select value={String(mappingIndex)} onValueChange={(v) => setMappingIndex(Number(v))}>
-                <SelectTrigger size="sm" className="min-w-56" aria-label="그룹 매핑 선택">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {mappings.map((m, i) => (
-                    <SelectItem key={i} value={String(i)}>
-                      {m.source === m.target ? m.source : `${m.source} ↔ ${m.target}`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : (
-              <Link href="/settings" className="text-sm underline">
-                설정에서 그룹 매핑 추가
+            {/* 전체 그룹은 매핑이 없어도 연결 URL·토큰만 있으면 쓸 수 있다 */}
+            <Select
+              value={String(mappingIndex)}
+              onValueChange={(v) => setMappingIndex(v === ALL ? ALL : Number(v))}
+              disabled={!config}
+            >
+              <SelectTrigger size="sm" className="min-w-56" aria-label="그룹 매핑 선택">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>전체 그룹(최상위 자동)</SelectItem>
+                {mappings.map((m, i) => (
+                  <SelectItem key={i} value={String(i)}>
+                    {mappingLabel(m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!mappings.length && config && (
+              <Link href="/settings" className="text-muted-foreground text-xs underline">
+                그룹 매핑 추가
               </Link>
             )}
           </div>

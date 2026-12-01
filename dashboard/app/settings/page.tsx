@@ -62,7 +62,10 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
     // 켬/끔·방향·주기는 상단 바가 관리하므로 이 화면의 옵션만 바꾼다
     await api<PublicConfig>("/api/settings", {
       method: "PATCH",
-      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush, autoKinds: options.autoKinds },
+      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush,
+        autoKinds: options.autoKinds,
+        autoScope: options.autoScope,
+      },
     });
     setTokens({ source: "", target: "" });
     onSaved();
@@ -205,6 +208,20 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
               />
             </div>
           ))}
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <Label htmlFor="opt-autoScope">자동 동기화 범위: 전체 최상위 그룹</Label>
+              <p className="text-muted-foreground mt-1 text-xs">
+                켜면 주기 동기화가 위의 그룹 매핑 대신 source의 최상위 그룹 전체를 같은 경로의 target 그룹으로 동기화합니다.
+                사용자는 한 번만 실행합니다. 끄면 설정한 그룹 매핑만 돕니다.
+              </p>
+            </div>
+            <Switch
+              id="opt-autoScope"
+              checked={options.autoScope === "all"}
+              onCheckedChange={(v) => setOptions({ ...options, autoScope: v ? "all" : "mappings" })}
+            />
+          </div>
           <div>
             <Label>자동 동기화 종류</Label>
             <p className="text-muted-foreground mt-1 text-xs">

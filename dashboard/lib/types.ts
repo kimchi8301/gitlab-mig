@@ -80,7 +80,12 @@ export type Options = {
   preserveAuthor: boolean;
   /** 자동 동기화에 넣을 종류. 수동 비교·동기화와는 무관하다 */
   autoKinds: Kind[];
+  /** 자동 동기화 범위. mappings: 설정한 그룹 매핑, all: 원본(source)의 최상위 그룹 전체(같은 경로끼리) */
+  autoScope: AutoScope;
 };
+
+export const AUTO_SCOPES = ["mappings", "all"] as const;
+export type AutoScope = (typeof AUTO_SCOPES)[number];
 
 export type PublicConfig = {
   source: SidePublic;
