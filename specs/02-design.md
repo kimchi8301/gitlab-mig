@@ -11,9 +11,10 @@ Next.js 서버 (route handler)
    ├─ lib/diff-core.ts   순수 비교 함수 (단위 테스트 대상)
    ├─ lib/kinds/*.ts     종류별 수집(collect)·비교(diff)·동기화(sync)
    ├─ lib/git.ts         git fetch/push (토큰은 환경변수 헤더로 전달)
-   └─ lib/history.ts     data/history.jsonl 추가·조회
-        │ REST API v4 / Git over HTTP
-   source GitLab (CE 17.1.2)      target GitLab (EE 19.5.4)
+   ├─ lib/history.ts     data/history.jsonl 추가·조회
+   └─ lib/tools/*.ts     Jenkins job·Nexus 파일 비교·동기화 (12장)
+        │ REST API v4 / Git over HTTP              │ Jenkins REST·Nexus REST (Basic 인증)
+   source GitLab (CE 17.1.2)  target GitLab (EE 19.5.4)   온프레미스 Jenkins·Nexus ↔ AWS Jenkins·Nexus
 ```
 
 ## 2. 용어
@@ -28,7 +29,9 @@ Next.js 서버 (route handler)
   "source": {"url": "http://localhost:8081", "token": "..."},
   "target": {"url": "http://localhost:8082", "token": "..."},
   "groupMappings": [{"source": "dx-demo", "target": "dx-demo"}],
-  "options": {"syncEnabled": false, "direction": "forward", "intervalMinutes": 0, "allowForcePush": false, "preserveAuthor": true, "autoKinds": ["repos", "..."], "autoScope": "mappings"}
+  "options": {"syncEnabled": false, "direction": "forward", "intervalMinutes": 0, "allowForcePush": false, "preserveAuthor": true, "autoKinds": ["repos", "..."], "autoScope": "mappings", "autoTools": []},
+  "jenkins": [{"name": "dev", "source": {"url": "...", "user": "...", "token": "..."}, "target": {...}, "repositories": []}],
+  "nexus": [{"name": "nexus", "source": {...}, "target": {...}, "repositories": ["maven-releases"]}]
 }
 ```
 - 환경변수 `DX_SOURCE_URL`, `DX_SOURCE_TOKEN`, `DX_TARGET_URL`, `DX_TARGET_TOKEN`이 있으면 파일 값보다 우선한다.
@@ -85,9 +88,11 @@ type DiffItem = {
 | GET/PUT/PATCH `/api/settings` | 설정 조회(마스킹), 연결·매핑 저장(PUT), 옵션 일부 변경(PATCH) |
 | POST `/api/settings/test` | 양쪽 연결 테스트 |
 | GET `/api/status` | 실행 상태: 지금 도는 동기화(종류·방향·그룹·수동/자동·시작 시각·단계 compare/write/verify·쓰는 건수), 대기 건수, 종류별 완료 횟수(`done`, 화면이 이 값의 변화를 보고 다시 비교), 다음 자동 실행 시각, 최근 자동 실행 결과. 서버 메모리 값이라 재시작하면 비워진다 |
-| GET `/api/diff?kind=&mapping=&direction=` | 종류 하나 비교. `mapping`은 매핑 번호 또는 `all`(11장) |
+| GET `/api/diff?kind=&mapping=&direction=` | 종류 하나 비교. `mapping`은 매핑 번호 또는 `all`(11장). `kind=jenkins·nexus`면 `mapping`은 연결 쌍 번호(12장) |
 | POST `/api/sync` `{kind, mapping, direction, keys?}` | 동기화 실행. keys 없으면 동기화 가능한 전체. `mapping: "all"`이면 keys는 `<최상위 그룹>\|<항목 키>` 형식 |
 | GET `/api/history` | 최근 이력 200건 |
+| PUT `/api/tools` `{tool, pairs}` | Jenkins·Nexus 연결 쌍 목록 저장(12장) |
+| POST `/api/tools/test` `{tool}` | 도구의 모든 연결 쌍 양쪽 접속·인증 확인 |
 
 ## 7. 화면
 | 경로 | 내용 |
@@ -95,6 +100,8 @@ type DiffItem = {
 | `/` | 연결 상태 카드, 종류별 차이 요약, 전체 비교 |
 | `/repos` | 소스 싱크(브랜치·태그) |
 | `/metadata` | 탭: 하위그룹·사용자·멤버·라벨·마일스톤·이슈·MR·변수 |
+| `/jenkins` | Jenkins job·폴더 config.xml 비교·동기화(연결 쌍 선택) |
+| `/nexus` | Nexus hosted 저장소 파일 비교·동기화(연결 쌍 선택) |
 | `/history` | 동기화 이력 |
 | `/settings` | 연결·그룹 매핑·옵션, 연결 테스트 |
 상단 바에 그룹 매핑 선택과 방향 전환(비교 기준)을 둔다. 역방향은 주황색으로 강조하고, 스위치가 켜져 있으면 헤더 아래에 상태 줄(대기 중·실행 중·다음 자동 실행·최근 자동 실행 결과)을 3초마다 갱신해 보여준다. 그 옆에 동기화 켬/끔 스위치와 실행 주기 입력(분, 0은 수동)을 둔다. 방향·켬/끔·주기는 바꾸는 즉시 서버 설정에 저장한다.
@@ -149,3 +156,37 @@ type DiffItem = {
 - 상태: `running.group`에 `전체 i/n · <그룹>`(사용자는 `전체 그룹`)을 넣는다.
 - 화면: 선택 상자 맨 위에 "전체 그룹(최상위 자동)"(값 `all`, 브라우저 저장값 `dx.mapping`). 매핑이 0개면 기본값이 된다.
 - 범위 밖: 사용자 개인 네임스페이스 프로젝트. 대상에만 있는 최상위 그룹은 groups 종류 외에는 표시하지 않는다.
+
+## 12. Jenkins·Nexus 증분 동기화 (`lib/tools/*`)
+백업·복원으로 1차 일괄 전환한 뒤 cutover 전까지 온프레미스(source)의 변경분을 AWS(target)에 계속 맞춘다. cutover 때 온프레미스를 막고 DNS만 바꾼다는 전제다.
+
+- 단위: 그룹 매핑 대신 도구별 연결 쌍(`ToolPair`: 이름, source·target의 URL·계정·토큰). Jenkins는 환경별(dev·stg·prod)로 여러 쌍, Nexus는 보통 1쌍. 저장은 `PUT /api/tools`, 토큰 규칙은 GitLab 연결과 같다(빈 값 유지, URL·계정을 바꾸면 다시 입력).
+- 실행기(`lib/tools/index.ts`): GitLab 종류와 같은 직렬화 잠금(`serialized`)·`syncEnabled` 검사를 쓴다. 기준선 키는 `도구|쌍 이름|항목 키`, 파일은 도구별 `data/baseline-<도구>.json`(GitLab은 `baseline.json`). 기준선 캐시는 `globalThis`에 두어 스케줄러와 route handler가 같은 값을 본다.
+- 기준선·충돌 규칙(도구)
+  - "동일"이면 기준선을 지금 값으로 갱신한다(GitLab 종류도 같음). 옛 기준선이 남아 한쪽만 바뀐 것을 "양쪽에서 수정됨"으로 보는 일을 막는다.
+  - 기준선 쌍 규칙: 양쪽 값이 마지막 기준선과 그대로면 글자가 달라도 "동일"(비고 "형식 차이만")로 본다. 2.580은 받은 config.xml을 다시 직렬화해 원본과 글자가 같아질 수 없으므로, 쓴 뒤 확인(verify)에서 다시 읽은 쌍을 그대로 기준선으로 남긴다.
+  - 기준선이 없는 "다름"은 어느 쪽이 바뀐 것인지 알 수 없어 충돌(`기준선 없음: …`)로 두고 전체·자동 동기화에서 뺀다. 화면의 "기준선 없음 N건 선택"으로 확인 후 골라 쓰거나, 이관 직후 형식 차이뿐이면 "현재 상태를 기준선으로"(`POST /api/tools/baseline`, 원격에 쓰지 않음)로 잡는다.
+  - 기준선에 대상 값이 있는데 대상에 없으면 "대상에서 삭제됨" 충돌로 두어 다시 만들지 않는다.
+- 역방향(target → source)은 온프레미스 읽기 전용 원칙에 따라 `keys`로 고른 항목만 쓴다(전체 역방향은 400). 동기화·기준선 요청은 연결 이름(`pair`)도 받아 번호가 가리키는 연결과 다르면 400으로 거부한다.
+- 동기화하지 않는 것: 사용자·API 토큰·자격증명 저장소(Jenkins 폴더·멀티브랜치·조직 폴더의 `FolderCredentialsProperty`), 사용자·역할·토큰·저장소 설정(Nexus). job 설정 안의 암호화 값·원격 트리거 토큰 같은 job 설정 일부는 옮긴다. 대상에만 있는 job·파일은 건드리지 않는다.
+- Jenkins(`jenkins.ts`, `jenkins-xml.ts`)
+  - 목록: `/api/json?tree=jobs[name]`(대괄호는 인코딩, Tomcat이 400을 냄)를 폴더(`com.cloudbees.hudson.plugins.folder.Folder`)만 따라 내려간다. 멀티브랜치·조직 폴더는 설정만 맞춘다(하위 job은 스캔으로 생김).
+  - 비교: `config.xml`을 정규화해 비교한다. XML 선언, 태그 안의 `plugin="이름@버전"` 속성, 태그 줄의 들여쓰기·한 줄 저장, 빈 요소(`<a></a>`↔`<a/>`), 속성 따옴표, 2.580 재직렬화 문자 참조(`&apos;` `&quot;` `&#13;`↔`&#xd;`) 차이를 없앤다. 글(스크립트 본문)의 들여쓰기·빈 줄은 남긴다. 자격증명 저장소는 비교에서 빼고, 원본 자격증명 ID 중 대상에 없는 것을 비고에 보여준다. 차이는 처음 다른 줄을 보여주며, 비밀값 줄(`{AQAAAB…}`, `<authToken>` 등)은 가린다.
+  - 2.580 실측 복원 직후 형식 차이: `blockBuildWhen*Building`·`configuredLocalRules`·`<actions/>` 등 기본 필드 추가. 정규화로 없애지 않고 기준선("현재 상태를 기준선으로")으로 처리한다.
+  - 쓰기: 없으면 `POST {상위}/createItem?name=`(상위 폴더가 없으면 원본 폴더 설정으로 먼저 만듦), 있으면 `POST {job}/config.xml`. 유형과 상관없이 실행 직전 대상 설정을 다시 읽어 대상의 자격증명 저장소를 원본 설정에 옮겨 심고 원본 것은 보내지 않는다(심을 곳을 못 찾으면 그 항목 실패). job 유형(`_class`)이 다르거나 대상의 상위 항목 유형이 다르면 쓸 수 없음. 한 항목의 config.xml을 못 읽으면 그 항목만 쓸 수 없음으로 표시한다. `.`·`..` 이름은 거부한다.
+  - job 설정 안의 암호화 값(`{AQAAAB…}`)은 원본 키로 암호화돼 있다. 홈 복원으로 `secrets/`가 같을 때만 대상에서 풀린다.
+  - 인증: 계정 + API 토큰(Basic). API 토큰 요청은 CSRF crumb 없이 쓸 수 있다.
+- Nexus(`nexus.ts`)
+  - 대상: 이름이 같은 hosted 저장소(설정의 `repositories`로 좁힘, 비우면 전체). 대상에 저장소가 없거나 형식·유형이 다르면 쓸 수 없음으로 표시한다(저장소는 만들지 않음). 설정에 적은 저장소가 원본에 없거나 hosted가 아니면 비교 전체를 멈추지 않고 `repo:<이름>` 안내 항목으로 보여준다(역방향 비교가 막히지 않게).
+  - 목록: `GET /service/rest/v1/assets?repository=`를 `continuationToken`으로 끝까지 읽는다(저장소 3개 동시). 페이지 크기 실측 3.18=10건, 3.98=100건. 3.98은 경로 앞에 `/`가 붙어 지운다. maven2의 체크섬 파일(.md5·.sha1·.sha256·.sha512)은 Nexus가 만들어 주므로 뺀다(raw는 올린 파일이라 비교).
+  - 비교: 경로가 같은 파일의 SHA-1(양쪽에 없으면 MD5). 같은 종류의 체크섬이 양쪽에 없으면 "비교 불가"로 쓸 수 없음.
+  - 쓰기: 원본 `/repository/<저장소>/<경로>`를 받아 대상 같은 경로에 스트림으로 PUT(maven2·raw만). Content-Type은 항상 `application/octet-stream`(form 형식이면 서버가 본문을 폼으로 읽어 빈 파일이 됨). `maven-metadata.xml`은 마지막에 올리고, 대상에 없던 내용 파일을 올리지 못한 디렉터리(와 상위)의 메타데이터는 올리지 않는다. 릴리스 저장소가 재배포를 막으면 대상이 409(3.98)·400을 내고 결과에 쓰기 정책 안내를 붙인다.
+  - 응답 크기: 동일 항목이 3000건을 넘으면 `items`에서 빼고 `sameOmitted: true`(건수는 `summary.same`).
+  - 3.77+ CE 대상은 EULA 동의 전에는 `/repository` 읽기·쓰기가 403이다(복원 스크립트 `accept_eula`가 처리). 연결 테스트가 미동의를 경고한다.
+- HTTP(`lib/tools/http.ts`): 경로는 항상 설정한 기본 URL에 붙인다(원격에서 받은 주소로 인증값을 보내지 않음). 리다이렉트는 따라가지 않는다. 오류 본문의 `Basic`·`Bearer` 값은 가린다. http 주소면 연결 테스트가 평문 전송을 경고한다. 설정 조회는 도구 토큰의 끝자리도 돌려주지 않는다.
+- 자동 동기화: `options.autoTools`(기본 `[]`)에 고른 도구만, GitLab 회차가 끝난 뒤 연결 쌍마다 source → target 으로 돈다. 충돌 항목은 건너뛰고, 쓴 항목이 있거나 실패한 실행만 이력에 남긴다. `autoTools`가 있으면 `autoKinds`는 비워도 된다(도구만 자동). 개요 화면은 GitLab 종류가 끝났을 때만 다시 비교한다.
+- 화면: `/jenkins`·`/nexus`는 기존 비교 표(`DiffView kind=도구 pair=번호`)를 그대로 쓰고, 상단의 그룹 선택은 숨긴다. 범위 링크는 Jenkins 폴더 URL(`job/a/job/b`), Nexus 저장소 탐색(`#browse/browse:<저장소>`).
+- 한계
+  - Nexus는 비교·쓴 뒤 확인 때마다 해당 저장소 asset 목록을 양쪽 모두 끝까지 읽는다(3100건 약 10초, 3.18 기준). 그동안 서버 잠금을 잡고 있어 GitLab 동기화가 기다린다. 대형 저장소는 `repositories`로 좁힌다.
+  - npm·docker·nuget 등은 비교만 하고 수동 이관한다. Jenkins 뷰(최상위)·노드·전역 설정·자격증명은 대상이 아니다.
+  - 연결 이름을 바꾸면 기준선 키가 달라져 기준선을 다시 잡아야 한다.

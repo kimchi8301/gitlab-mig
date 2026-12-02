@@ -5,6 +5,7 @@ import { appendHistory } from "./history";
 import { execute } from "./kinds";
 import { topLevelMappings } from "./kinds/all";
 import { armSchedule, restartSchedule, syncStatus } from "./status";
+import { executeTool, makeToolCtx } from "./tools";
 import { SYNC_ORDER, type Direction, type GroupMapping } from "./types";
 
 const TICK_MS = 30_000;
@@ -84,6 +85,37 @@ async function runAll() {
   return total;
 }
 
+/** GitLab 다음에 Jenkins·Nexus 연결 쌍을 차례로 돈다. 고른 도구(autoTools)만, source → target 으로만 */
+async function runTools() {
+  const total = { ok: 0, failed: 0 };
+  for (const tool of loadConfig().options.autoTools) {
+    for (let i = 0; i < loadConfig()[tool].length; i++) {
+      const cfg = loadConfig();
+      if (!cfg.options.syncEnabled || !cfg.options.intervalMinutes || !cfg.options.autoTools.includes(tool)) return total;
+      const pair = cfg[tool][i];
+      try {
+        const entry = await executeTool(makeToolCtx(cfg, tool, i, AUTO_DIRECTION), undefined, "auto");
+        total.ok += entry.ok;
+        total.failed += entry.failed;
+        if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
+      } catch (e) {
+        total.failed += 1;
+        appendHistory({
+          direction: AUTO_DIRECTION,
+          mapping: { source: pair.name, target: pair.name },
+          kind: tool,
+          trigger: "auto",
+          total: 1,
+          ok: 0,
+          failed: 1,
+          results: [{ key: "auto", title: "자동 동기화", ok: false, action: "실행 실패", message: (e as Error).message }],
+        });
+      }
+    }
+  }
+  return total;
+}
+
 async function tick() {
   if (running) return;
   const { syncEnabled, intervalMinutes } = loadConfig().options;
@@ -91,8 +123,9 @@ async function tick() {
   if (!syncEnabled || !intervalMinutes || Date.now() - since < intervalMinutes * 60_000) return;
   running = true;
   try {
-    const total = await runAll();
-    syncStatus.lastAuto = { at: new Date().toISOString(), ...total };
+    const gitlab = await runAll();
+    const tools = await runTools();
+    syncStatus.lastAuto = { at: new Date().toISOString(), ok: gitlab.ok + tools.ok, failed: gitlab.failed + tools.failed };
   } finally {
     running = false;
     restartSchedule();

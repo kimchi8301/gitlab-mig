@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import { toast } from "sonner";
 import { api, useApi } from "@/lib/client";
 import type { SyncStatus } from "@/lib/status";
-import type { Direction, Kind, Options, PublicConfig } from "@/lib/types";
+import { KINDS, type AnyKind, type Direction, type Options, type PublicConfig } from "@/lib/types";
 
 export type MappingChoice = number | "all";
 
@@ -131,7 +131,7 @@ export function useAppState() {
  * 서버에서 동기화 실행이 끝날 때마다 fn을 부른다 (다른 탭·자동 실행 포함).
  * kind를 주면 그 종류가 끝났을 때만, whenIdle이면 남은 실행이 모두 끝난 뒤에 한 번만 부른다.
  */
-export function useOnSyncDone(fn: () => void, opts: { kind?: Kind; whenIdle?: boolean } = {}) {
+export function useOnSyncDone(fn: () => void, opts: { kind?: AnyKind; whenIdle?: boolean } = {}) {
   const { status } = useAppState();
   const latest = useRef(fn);
   useEffect(() => {
@@ -141,7 +141,8 @@ export function useOnSyncDone(fn: () => void, opts: { kind?: Kind; whenIdle?: bo
     ? undefined
     : opts.kind
       ? (status.done[opts.kind] ?? 0)
-      : Object.values(status.done).reduce((a, b) => a + b, 0);
+      : // GitLab 화면(개요)은 GitLab 종류가 끝났을 때만 다시 비교한다. Jenkins·Nexus 실행으로 GitLab 전체를 다시 읽지 않게
+        KINDS.reduce((a, k) => a + (status.done[k] ?? 0), 0);
   const waiting = !!opts.whenIdle && !!status && (!!status.running || status.queued > 0);
   const seen = useRef<number | undefined>(undefined);
   useEffect(() => {

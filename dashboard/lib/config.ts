@@ -1,6 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
-import { AUTO_SCOPES, KINDS, MAX_INTERVAL_MINUTES, type GroupMapping, type Options, type PublicConfig, type Side } from "./types";
+import {
+  AUTO_SCOPES,
+  KINDS,
+  MAX_INTERVAL_MINUTES,
+  TOOLS,
+  type GroupMapping,
+  type Options,
+  type PublicConfig,
+  type Side,
+  type Tool,
+  type ToolEndpoint,
+  type ToolPair,
+} from "./types";
 
 export const DATA_DIR = process.env.DX_DATA_DIR ?? path.join(/* turbopackIgnore: true */ process.cwd(), "data");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
@@ -10,13 +22,17 @@ export type Config = {
   target: { url: string; token: string };
   groupMappings: GroupMapping[];
   options: Options;
+  jenkins: ToolPair[];
+  nexus: ToolPair[];
 };
 
 const DEFAULTS: Config = {
   source: { url: "", token: "" },
   target: { url: "", token: "" },
   groupMappings: [],
-  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true, autoKinds: [...KINDS], autoScope: "mappings" },
+  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true, autoKinds: [...KINDS], autoScope: "mappings", autoTools: [] },
+  jenkins: [],
+  nexus: [],
 };
 
 const ENV: Record<Side, { url: string; token: string }> = {
@@ -32,6 +48,8 @@ function readFile(): Config {
     target: { ...DEFAULTS.target, ...raw.target },
     groupMappings: raw.groupMappings ?? [],
     options: { ...DEFAULTS.options, ...raw.options },
+    jenkins: raw.jenkins ?? [],
+    nexus: raw.nexus ?? [],
   };
 }
 
@@ -71,7 +89,12 @@ function checkOptions(o: Options): Options {
     throw new Error(`autoKinds는 ${KINDS.join(", ")} 중에서 고른 배열이어야 합니다.`);
   }
   if (!AUTO_SCOPES.includes(o.autoScope)) throw new Error(`autoScope는 ${AUTO_SCOPES.join(" 또는 ")} 여야 합니다.`);
-  if (!o.autoKinds.length) throw new Error("자동 동기화할 종류를 하나 이상 고르세요. 자동 실행을 멈추려면 주기를 0으로 두세요.");
+  if (!Array.isArray(o.autoTools) || o.autoTools.some((t) => !TOOLS.includes(t))) {
+    throw new Error(`autoTools는 ${TOOLS.join(", ")} 중에서 고른 배열이어야 합니다.`);
+  }
+  if (!o.autoKinds.length && !o.autoTools.length) {
+    throw new Error("자동 동기화할 종류나 도구를 하나 이상 고르세요. 자동 실행을 멈추려면 주기를 0으로 두세요.");
+  }
   return {
     syncEnabled: o.syncEnabled,
     direction: o.direction,
@@ -80,6 +103,7 @@ function checkOptions(o: Options): Options {
     preserveAuthor: o.preserveAuthor,
     autoKinds: KINDS.filter((k) => o.autoKinds.includes(k)),
     autoScope: o.autoScope,
+    autoTools: TOOLS.filter((t) => o.autoTools.includes(t)),
   };
 }
 
@@ -115,6 +139,8 @@ export function saveConfig(input: ConfigInput): Config {
       .map((m) => ({ source: cleanPath(m.source), target: cleanPath(m.target) }))
       .filter((m) => m.source && m.target),
     options: input.options ? checkOptions(input.options) : prev.options,
+    jenkins: prev.jenkins,
+    nexus: prev.nexus,
   };
   write(next);
   return loadConfig();
@@ -124,6 +150,50 @@ export function saveConfig(input: ConfigInput): Config {
 export function patchOptions(patch: Partial<Options>): Config {
   const prev = readFile();
   write({ ...prev, options: checkOptions({ ...prev.options, ...patch }) });
+  return loadConfig();
+}
+
+export type ToolPairInput = {
+  name: string;
+  source: { url: string; user: string; token?: string };
+  target: { url: string; user: string; token?: string };
+  repositories?: string[];
+};
+
+/**
+ * 도구 연결 쌍 목록을 통째로 바꾼다. 같은 이름의 기존 쌍이 있으면 비운 토큰은 그 값을 유지하되,
+ * URL·계정을 바꿀 때는 토큰을 다시 받아야 한다(GitLab 연결과 같은 규칙).
+ */
+export function saveToolPairs(tool: Tool, input: ToolPairInput[]): Config {
+  if (!TOOLS.includes(tool)) throw new Error(`알 수 없는 도구: ${tool}`);
+  if (!Array.isArray(input)) throw new Error("연결 목록은 배열이어야 합니다.");
+  const prev = readFile();
+  const names = new Set<string>();
+  const pairs = input.map((p, i): ToolPair => {
+    const name = String(p?.name ?? "").trim();
+    if (!name) throw new Error(`${i + 1}번째 연결의 이름을 입력하세요.`);
+    if (name.includes("|")) throw new Error(`연결 이름에 | 를 쓸 수 없습니다: ${name}`);
+    if (names.has(name)) throw new Error(`연결 이름이 겹칩니다: ${name}`);
+    names.add(name);
+    const old = prev[tool].find((o) => o.name === name);
+    const side = (s: Side): ToolEndpoint => {
+      const url = String(p[s]?.url ?? "").trim().replace(/\/+$/, "");
+      const user = String(p[s]?.user ?? "").trim();
+      const token = String(p[s]?.token ?? "").trim();
+      if (!/^https?:\/\//.test(url)) throw new Error(`${name} ${s} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
+      if (!user) throw new Error(`${name} ${s} 계정을 입력하세요.`);
+      const prevSide = old?.[s];
+      if (token) return { url, user, token };
+      if (!prevSide?.token) throw new Error(`${name} ${s} 토큰(비밀번호)을 입력하세요.`);
+      if (prevSide.url !== url || prevSide.user !== user) {
+        throw new Error(`${name} ${s} URL·계정을 바꾸려면 토큰(비밀번호)을 다시 입력해야 합니다.`);
+      }
+      return { url, user, token: prevSide.token };
+    };
+    const repositories = tool === "nexus" ? [...new Set((p.repositories ?? []).map((r) => String(r).trim()).filter(Boolean))] : [];
+    return { name, source: side("source"), target: side("target"), repositories };
+  });
+  write({ ...prev, [tool]: pairs });
   return loadConfig();
 }
 
@@ -139,5 +209,17 @@ export function publicConfig(cfg: Config): PublicConfig {
     target: side("target"),
     groupMappings: cfg.groupMappings,
     options: cfg.options,
+    jenkins: cfg.jenkins.map(publicPair),
+    nexus: cfg.nexus.map(publicPair),
   };
 }
+
+// 도구 토큰은 사람이 정한 비밀번호일 수 있어 끝자리도 내려주지 않는다
+const publicEndpoint = (e: ToolEndpoint) => ({ url: e.url, user: e.user, tokenSet: !!e.token, tokenHint: "" });
+
+const publicPair = (p: ToolPair) => ({
+  name: p.name,
+  source: publicEndpoint(p.source),
+  target: publicEndpoint(p.target),
+  repositories: p.repositories,
+});

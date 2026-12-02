@@ -148,3 +148,44 @@
   - 소스 싱크: 범위 `mig-coexist/app` → `http://localhost:8081/mig-coexist/app`, 대상에만 `dx-demo/m2tgt-mwe4k0vj/m2app` → target 링크
 - 확인하지 못한 것: 자동 동기화의 `autoScope=all` 실제 주기 실행(코드·검증 규칙만 확인), 최상위 그룹 21개 규모의 소요 시간, e2e(`npm run e2e`)는 돌리지 않음
 - 참고: 첫 개발 서버에서 브라우저가 페이지를 연 뒤 "Compiled in 1ms → GET /"가 반복되며 약 1.5초마다 다시 로드됨(파일 변경 없음). 서버를 내리고 `.next`를 지운 뒤 다시 띄우자 재현되지 않음. 앞서 적은 현상과 같으며 원인은 확인하지 못함
+
+## Jenkins·Nexus 증분 비교·동기화 (2026-12-02)
+백업·복원 일괄 전환 뒤 변경분 싱크용으로 `kind=jenkins·nexus`를 추가하고 로컬 컨테이너 쌍으로 확인함. 대시보드는 `DX_DATA_DIR`을 임시 폴더로 돌려 실제 `data/`는 건드리지 않음.
+
+- 환경: Jenkins 2.346.3(Tomcat, `mig-jenkins-src` 이미지) 2대(`mig-jenkins-dsrc`·`dtgt`, 같은 시드 = 복원 직후 상태), Nexus 3.18.1(`mig-nexus-dsrc`) ↔ 3.98.1(`mig-nexus-dtgt`, EULA 동의). 대상 Jenkins 2.580.2는 플러그인 준비가 필요해 같은 2.346.3으로 대신함
+- 정적 검사·단위 테스트: lint·typecheck 통과, `npm test` 6파일 60건 통과(새 `tests/tools.test.ts` 8건: config.xml 정규화, 폴더 자격증명 제외·유지, 첫 차이 줄, job URL·Nexus 경로 인코딩, 메타데이터 판정)
+- 연결 테스트(`POST /api/tools/test`): Jenkins 양쪽 2.346.3·admin, Nexus 3.18.1-01·3.98.1-01, nuget-hosted 업로드 미지원 경고
+- Jenkins
+  - 첫 비교에서 Tomcat이 `tree=jobs[name]`의 대괄호를 400으로 거부 → 인코딩해 해결
+  - 원본 변경(설명 수정 1, 폴더 안 새 job 1, 자격증명 있는 새 폴더 + job 1) → 다름 1·대상에 없음 3. createItem 직후 한 줄 저장된 대상 설정과 들여쓰기 차이는 정규화로 무시됨
+  - 전체 동기화 → 성공 4(설정 갱신 1, 폴더 생성 후 하위 job 생성). 대상 team-b에 원본 폴더 자격증명(`folder-secret`) 없음
+  - 기준선 생성 후 대상만 수정(maven-app) → "대상에서 수정됨", 양쪽 수정(pipeline-hello) → "양쪽에서 수정됨", 원본만 수정(freestyle-hello) → 충돌 없음. 전체 동기화는 freestyle-hello 1건만 씀
+  - 대상 team-b에 자격증명 추가 → 비교는 동일 유지. 원본 폴더 설명 변경 후 동기화 → 대상 자격증명(`tgt-own`) 유지, 원본 자격증명 미전송, 설명 반영
+- Nexus(maven-releases·maven-snapshots)
+  - 대상에 없음 5·다름 2(스냅샷 1, 대상에서 바꾼 릴리스 pom 1 = 3.98 `lastModified`로 "대상에서 수정됨")·대상에만 1
+  - 전체 동기화 → 업로드 5·덮어씀 1(스냅샷 내용 `snap-v2-changed` 확인), 충돌 pom 제외
+  - 충돌 pom 직접 선택 → 대상 409 "redeploy is not allowed" 실패와 쓰기 정책 안내
+- 역방향 비교: Jenkins·Nexus 모두 target → source 기준으로 나옴. 없는 연결 번호 → 400
+- 자동 동기화: `intervalMinutes 1`, `autoTools [jenkins, nexus]` → 1분 뒤 원본 새 파일 1건 업로드, 이력 `trigger: auto` 1건. Jenkins 충돌 2건은 건너뜀(이력 없음)
+- 화면(Aside 브라우저, 접근성 트리·DOM): 메뉴 2개 추가, /jenkins·/nexus에서 그룹 선택 숨김·연결 선택·연결 테스트 결과·충돌 배지·범위 링크(Jenkins `…/job/team-a`, Nexus `#browse/browse:maven-releases`), 설정의 연결 카드·자동 동기화 도구, 이력의 새 종류 표시. 콘솔 오류 0
+- 확인하지 못한 것: 대상 Jenkins 2.580.2·멀티브랜치 job, 파일 수만 건 규모의 Nexus 비교 시간, raw 저장소, e2e(`npm run e2e`)
+
+## Jenkins·Nexus 전수 테스트와 반대 검증 (2026-12-02)
+`scripts/tools-e2e`(Docker 4대 + 격리된 dev 서버) 전수 테스트와 관점별 반대 검증 4건(Jenkins 정확성·Nexus 정확성·보안·GitLab 회귀)을 병렬로 돌리고, 나온 결함을 고친 뒤 깨끗한 환경에서 다시 돌림.
+
+- 환경: Jenkins 2.346.3(Tomcat) ↔ **2.580.2 LTS(Java 21, 플러그인 최신)**, 대상은 원본 `jobs/`를 옮겨 reload(복원과 같은 조건). Nexus 3.18.1 ↔ 3.98.1
+- 1차 결과: PASS 19 · WARN 1 · FAIL 6. 고친 결함
+  - 기준선 캐시가 모듈마다 따로 있어 스케줄러가 새 기준선을 모르고 충돌 항목을 덮어씀(GitLab도 해당) → `globalThis` 캐시
+  - "동일"이 돼도 옛 기준선을 남겨 한쪽만 바뀐 것을 "양쪽에서 수정됨"으로 봄(GitLab도 해당) → 동일이면 갱신
+  - 2.580 재직렬화(`&apos;`·기본 필드)로 동기화 뒤에도 "다름"이 남아 매 회차 다시 씀 → 표기 정규화 확대 + 기준선 쌍 규칙
+  - 기준선 없는 "다름"이 충돌이 아니어서 대상 수정을 덮어씀 → 충돌로 표시, "현재 상태를 기준선으로"·"기준선 없음 N건 선택" 추가
+  - 자격증명만 있던 폴더가 계속 "다름", 멀티브랜치 자격증명 저장소를 원본 것으로 덮어씀, `<properties>` 없는 설정에서 대상 자격증명 삭제 → 유형 무관 유지·위치 없으면 실패
+  - 상위 유형이 다른 하위 job이 쓸 수 있음으로 표시, 한 항목 읽기 오류로 비교 전체 실패 → 항목 단위 처리
+  - Nexus 역방향 비교가 원본에 없는 저장소 하나로 전체 502 → 저장소 안내 항목. raw 체크섬 파일 제외, 체크섬 없음 = same, 실패한 내용 파일의 메타데이터 업로드, form Content-Type 전달, EULA 미동의 미경고
+  - 보안·운영: 역방향 전체 동기화(온프레미스 쓰기) 차단, 연결 번호와 이름 대조, `..` 경로 거부, 원격 URL 분기 제거, 오류 본문의 Basic 값 가림, 도구 토큰 끝자리 미노출, http 평문 경고, 비밀값 줄 화면 가림
+  - 대상에서 지운 항목을 다시 만듦 → "대상에서 삭제됨" 충돌. 개요가 도구 실행마다 GitLab 전체를 다시 비교 → GitLab 종류만
+- 2차(깨끗한 환경 재생성 후) 결과: **PASS 26 · WARN 1 · FAIL 0**(약 8분). 새 시나리오 7e: 복원 직후 "다름" 4건이 모두 기준선 없음 충돌 → 기준선 7건 기록 뒤 모두 동일, 연결 이름 불일치 400
+  - WARN 7a(현실성 데이터): 복원 직후 시드 7건 중 4건 "다름". 2.580이 `blockBuildWhen*Building`·`configuredLocalRules`·`incrementalBuild`·`<actions/>`를 더함
+  - 측정: assets 페이지 3.18=10건·3.98=100건, 3100건 비교 10.3초(응답 303B), 20MB 포함 raw 10건 동기화 1.1초
+- 정적 검사·단위 테스트: lint·typecheck 통과, `npm test` 6파일 67건 통과
+- 확인하지 못한 것: GitLab `npm run e2e`(기준선 캐시·동일 시 갱신 변경의 GitLab 쪽은 단위 테스트와 코드로만 확인), 조직 폴더, 실제 스캔으로 생긴 멀티브랜치 하위 job, 운영 규모(수십만 asset)의 잠금 시간

@@ -1,4 +1,4 @@
-import type { Direction, Kind } from "./types";
+import type { AnyKind, Direction } from "./types";
 
 /** compare: 쓸 항목을 고르는 중, write: 대상에 쓰는 중, verify: 쓴 뒤 양쪽을 다시 읽어 기준선을 남기는 중 */
 export type SyncPhase = "compare" | "write" | "verify";
@@ -6,7 +6,7 @@ export type SyncPhase = "compare" | "write" | "verify";
 /** 지금 무엇이 돌고 있는지, 자동 실행이 언제 도는지. 상단 표시용이며 서버 메모리에만 둔다. */
 export type SyncStatus = {
   running: null | {
-    kind: Kind;
+    kind: AnyKind;
     group: string;
     direction: Direction;
     trigger: "manual" | "auto";
@@ -18,7 +18,7 @@ export type SyncStatus = {
   /** 앞선 실행이 끝나기를 기다리는 요청 수 */
   queued: number;
   /** 종류별로 끝난 실행 횟수. 화면은 이 값이 바뀌면 다시 비교한다 */
-  done: Partial<Record<Kind, number>>;
+  done: Partial<Record<AnyKind, number>>;
   /** 자동 실행이 꺼져 있으면 null */
   nextAutoAt: string | null;
   lastAuto: null | { at: string; ok: number; failed: number };

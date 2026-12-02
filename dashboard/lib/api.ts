@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ALL } from "./all-groups";
+import { loadConfig } from "./config";
 import { makeCtx, readyConfig, UserError } from "./context";
 import { GitLabError } from "./gitlab";
+import { isTool, makeToolCtx } from "./tools";
+import { ToolError } from "./tools/http";
 import { KINDS, type Direction, type Kind } from "./types";
 
 const ALLOWED_HOSTS = new Set(
@@ -37,20 +40,28 @@ export function handle(fn: (req: NextRequest) => Promise<unknown>) {
     try {
       return NextResponse.json(await fn(req));
     } catch (e) {
-      const status = e instanceof UserError ? 400 : e instanceof GitLabError ? 502 : 500;
+      const status = e instanceof UserError ? 400 : e instanceof GitLabError || e instanceof ToolError ? 502 : 500;
       return NextResponse.json({ error: (e as Error).message }, { status });
     }
   };
 }
 
-/** mapping이 "all"이면 ctx 대신 설정을 돌려준다(전체 그룹 모드, kinds/all.ts) */
-export function parseTarget(input: { kind?: unknown; mapping?: unknown; direction?: unknown }) {
-  const kind = input.kind as Kind;
-  if (!KINDS.includes(kind)) throw new UserError(`알 수 없는 종류: ${String(input.kind)}`);
+/**
+ * mapping이 "all"이면 ctx 대신 설정을 돌려준다(전체 그룹 모드, kinds/all.ts).
+ * kind가 jenkins·nexus면 mapping은 도구 연결 쌍 번호이고 tool에 ToolCtx를 담는다(GitLab 연결은 없어도 된다).
+ */
+export function parseTarget(input: { kind?: unknown; mapping?: unknown; direction?: unknown; pair?: unknown }) {
   const direction = input.direction as Direction;
   if (direction !== "forward" && direction !== "reverse") throw new UserError("direction은 forward 또는 reverse");
-  if (input.mapping === ALL) return { kind, direction, all: readyConfig(), ctx: undefined } as const;
+  if (isTool(input.kind)) {
+    const pair = Number(input.mapping ?? 0);
+    if (!Number.isInteger(pair) || pair < 0) throw new UserError("mapping은 0 이상의 정수(연결 번호)");
+    return { kind: input.kind, direction, tool: makeToolCtx(loadConfig(), input.kind, pair, direction, typeof input.pair === "string" ? input.pair : undefined), all: undefined, ctx: undefined } as const;
+  }
+  const kind = input.kind as Kind;
+  if (!KINDS.includes(kind)) throw new UserError(`알 수 없는 종류: ${String(input.kind)}`);
+  if (input.mapping === ALL) return { kind, direction, tool: undefined, all: readyConfig(), ctx: undefined } as const;
   const mapping = Number(input.mapping ?? 0);
   if (!Number.isInteger(mapping) || mapping < 0) throw new UserError(`mapping은 0 이상의 정수 또는 "${ALL}"`);
-  return { kind, direction, all: undefined, ctx: makeCtx(mapping, direction) } as const;
+  return { kind, direction, tool: undefined, all: undefined, ctx: makeCtx(mapping, direction) } as const;
 }

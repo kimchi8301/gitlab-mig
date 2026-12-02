@@ -1,11 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { DiffItem, Direction, Kind, Side, Summary } from "./types";
+import type { AnyKind, DiffItem, Direction, Side, Summary } from "./types";
 
 export type DiffResponse = {
-  kind: Kind;
+  kind: AnyKind;
   direction: Direction;
+  /** Jenkins·Nexus 응답: 연결 쌍 이름 */
+  pair?: string;
+  /** 동일 항목이 많아 items에서 뺐으면 true (건수는 summary.same) */
+  sameOmitted?: boolean;
   /** 전체 그룹 모드면 root는 빈 문자열이고 항목의 scopeRel에 루트 포함 경로가 들어 있다 */
   origin: { side: Side; url: string; root: string };
   dest: { side: Side; url: string; root: string };

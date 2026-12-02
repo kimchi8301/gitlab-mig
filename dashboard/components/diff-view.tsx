@@ -23,8 +23,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, useApi, type DiffResponse } from "@/lib/client";
 import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
-import { KIND_LABELS, STATUS_LABELS, type DiffItem, type HistoryEntry, type Kind, type Status } from "@/lib/types";
+import { KIND_LABELS, STATUS_LABELS, TOOLS, type AnyKind, type DiffItem, type HistoryEntry, type Status, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+/** lib/tools/index.ts 의 NO_BASELINE 과 같은 값(서버 모듈을 클라이언트에 불러오지 않으려고 따로 둔다) */
+const NO_BASELINE = "기준선 없음";
 
 export const STATUS_STYLE: Record<Status, string> = {
   same: "border-transparent bg-muted text-muted-foreground",
@@ -65,15 +68,23 @@ function ScopeLinks({ item, data }: { item: DiffItem; data: DiffResponse }) {
   );
 }
 
-/** 그룹이나 방향을 바꾸면 선택과 최근 실행 결과를 비운다 (같은 키가 다른 방향에 체크된 채 남지 않게) */
-export function DiffView({ kind }: { kind: Kind }) {
+const isTool = (k: AnyKind): k is Tool => TOOLS.includes(k as Tool);
+
+/**
+ * 그룹이나 방향을 바꾸면 선택과 최근 실행 결과를 비운다 (같은 키가 다른 방향에 체크된 채 남지 않게).
+ * Jenkins·Nexus는 상단 그룹 대신 pair(연결 쌍 번호)를 쓴다.
+ */
+export function DiffView({ kind, pair = 0 }: { kind: AnyKind; pair?: number }) {
   const { mappingIndex, direction } = useAppState();
-  return <DiffTable key={`${mappingIndex}:${direction}`} kind={kind} />;
+  const scope = isTool(kind) ? pair : mappingIndex;
+  return <DiffTable key={`${scope}:${direction}`} kind={kind} pair={pair} />;
 }
 
-function DiffTable({ kind }: { kind: Kind }) {
-  const { config, configError, mappingIndex, direction, status, refreshStatus } = useAppState();
-  const ready = !!config && (mappingIndex === "all" || config.groupMappings.length > 0);
+function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
+  const { config, configError, mappingIndex: groupChoice, direction, status, refreshStatus } = useAppState();
+  const tool = isTool(kind);
+  const mappingIndex = tool ? pair : groupChoice;
+  const ready = !!config && (tool ? pair < config[kind].length : mappingIndex === "all" || config.groupMappings.length > 0);
   const url = ready ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
   const { data, error, loading, reload } = useApi<DiffResponse>(url);
 
@@ -90,6 +101,14 @@ function DiffTable({ kind }: { kind: Kind }) {
 
   if (configError) return null; // 사유는 상단에 표시된다
   if (config && !ready) {
+    if (tool) {
+      return (
+        <Alert>
+          <AlertTitle>{KIND_LABELS[kind]} 연결이 없습니다</AlertTitle>
+          <AlertDescription>설정 화면의 {kind === "jenkins" ? "Jenkins" : "Nexus"} 연결에서 source·target 주소와 계정을 등록하세요.</AlertDescription>
+        </Alert>
+      );
+    }
     return (
       <Alert>
         <AlertTitle>그룹 매핑이 없습니다</AlertTitle>
@@ -104,6 +123,7 @@ function DiffTable({ kind }: { kind: Kind }) {
   // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
   const selectableKeys = new Set(items.filter(isSelectable).map((i) => i.key));
   const conflictKeys = new Set(items.filter((i) => i.conflict).map((i) => i.key));
+  const noBaseline = items.filter((i) => isSelectable(i) && i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key);
   const picked = [...selected].filter((k) => selectableKeys.has(k));
   const visible = showSame ? items : items.filter((i) => i.status !== "same");
   const allPicked = actionable.length > 0 && actionable.every((i) => selected.has(i.key));
@@ -144,7 +164,8 @@ function DiffTable({ kind }: { kind: Kind }) {
     try {
       const result = await api<HistoryEntry>("/api/sync", {
         method: "POST",
-        body: { kind, mapping: mappingIndex, direction, keys },
+        // 도구는 연결 이름도 보내, 그 사이 연결 순서가 바뀌었으면 서버가 거부하게 한다
+        body: { kind, mapping: mappingIndex, direction, keys, pair: tool ? config?.[kind][pair]?.name : undefined },
       });
       setLastRun(result);
       setSelected(new Set());
@@ -173,10 +194,10 @@ function DiffTable({ kind }: { kind: Kind }) {
         {data && (
           <div className="flex items-center gap-2 text-sm">
             <Badge variant="outline">{data.origin.side}</Badge>
-            <span className="text-muted-foreground font-mono text-xs">{data.all ? allLabel(data) : data.origin.root}</span>
+            <span className="text-muted-foreground font-mono text-xs">{data.pair ?? (data.all ? allLabel(data) : data.origin.root)}</span>
             <ArrowRight className="size-4" />
             <Badge variant="outline">{data.dest.side}</Badge>
-            <span className="text-muted-foreground font-mono text-xs">{data.all ? "같은 경로" : data.dest.root}</span>
+            <span className="text-muted-foreground font-mono text-xs">{data.pair || data.all ? "같은 경로" : data.dest.root}</span>
           </div>
         )}
         {data &&
@@ -196,6 +217,16 @@ function DiffTable({ kind }: { kind: Kind }) {
           <Button variant="outline" size="sm" onClick={reload} disabled={loading || running}>
             <RefreshCw className={cn(loading && "animate-spin")} /> {loading && data ? "다시 비교 중…" : "다시 비교"}
           </Button>
+          {tool && noBaseline.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              title="기준선이 없어 충돌로 둔 항목을 모두 체크합니다. 내용을 확인한 뒤 선택 동기화하세요."
+              onClick={() => setSelected(new Set([...selected, ...noBaseline]))}
+            >
+              기준선 없음 {noBaseline.length}건 선택
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -216,6 +247,9 @@ function DiffTable({ kind }: { kind: Kind }) {
       </div>
 
       {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+      {showSame && data?.sameOmitted && (
+        <p className="text-muted-foreground text-xs">동일 항목이 {data.summary.same}건이라 목록에서 뺐습니다. 차이 항목만 보여줍니다.</p>
+      )}
 
       {running && (
         <Alert>
@@ -354,8 +388,8 @@ function DiffTable({ kind }: { kind: Kind }) {
               )}
               {confirm?.keys.some((k) => conflictKeys.has(k)) && (
                 <span className="mt-2 block font-medium text-red-700 dark:text-red-300">
-                  충돌 항목 {confirm.keys.filter((k) => conflictKeys.has(k)).length}건이 포함되어 있습니다. 대상에서 수정한 내용(분기된
-                  브랜치는 대상에만 있는 커밋)이 사라집니다.
+                  충돌 항목 {confirm.keys.filter((k) => conflictKeys.has(k)).length}건이 포함되어 있습니다. 대상에서 수정한 내용
+                  {tool ? "(대상에서 지운 항목은 다시 생성)" : "(분기된 브랜치는 대상에만 있는 커밋)"}이 사라집니다.
                 </span>
               )}
             </DialogDescription>

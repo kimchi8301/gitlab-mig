@@ -17,8 +17,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GitLab DX Sync",
-  description: "source ↔ target GitLab 비교·동기화 대시보드",
+  title: "DX Sync",
+  description: "온프레미스 ↔ AWS GitLab·Jenkins·Nexus 비교·동기화 대시보드",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

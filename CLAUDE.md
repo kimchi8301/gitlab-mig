@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 GitLab·Jenkins·Nexus를 온프레미스에서 AWS로 이관하는 프로젝트의 git 저장소. 이관 작업에 쓰는 코드와 문서가 이 저장소 하나에 모여 있음.
 
-- `dashboard/`: GitLab 싱크 대시보드(Next.js). Direct Transfer 뒤에 source → target 증분 동기화와 target → source 롤백 동기화를 담당함
+- `dashboard/`: 싱크 대시보드(Next.js). GitLab 그룹(전체 최상위 그룹 포함)·Jenkins job·Nexus 파일의 source → target 증분 동기화와 target → source 롤백 동기화를 담당함. Jenkins·Nexus는 `lib/tools/`, 통합 테스트는 `scripts/tools-e2e/`
 - `specs/`: 대시보드 명세. 01 요구사항(F·N·G 번호), 02 설계, 03 작업, 04 테스트 결과
 - 루트 `*.sh`, `docker-compose.yml`, `source-rocky/`: 로컬 GitLab 쌍(source CE 17.1.2 on Rocky 9.5 :8081, target EE 19.5.4 :8082)과 검증 스크립트
 - `docs/`: 이관 결정·작업가이드·ASIS 확인항목, `docs/migration-scripts/`(GitLab·Nexus 백업·복원·업그레이드 `*/backup-restore/`, Jenkins·Nexus 이관 셸 스크립트, 온프렘 정보 수집, 통합 테스트)

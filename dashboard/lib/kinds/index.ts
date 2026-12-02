@@ -30,7 +30,7 @@ function snapshot(ctx: Ctx, entry: Entry<unknown>): Baseline | undefined {
   return { [origin]: hashSnap(entry.snap.origin), [dest]: hashSnap(entry.snap.dest) };
 }
 
-/** 비교 결과에 충돌 표시를 붙인다. 처음 "동일"로 확인된 항목은 그 상태를 기준선으로 남긴다. */
+/** 비교 결과에 충돌 표시를 붙인다. "동일"로 확인된 항목은 그 상태를 기준선으로 남긴다. */
 async function plan(ctx: Ctx, kind: Kind): Promise<Entry<unknown>[]> {
   const entries = await MODULES[kind].plan(ctx);
   const { origin, dest } = sides(ctx);
@@ -41,7 +41,8 @@ async function plan(ctx: Ctx, kind: Kind): Promise<Entry<unknown>[]> {
     const key = baselineKey(ctx, kind, e.item.key);
     const base = getBaseline(key);
     if (e.item.status === "same") {
-      if (!base) fresh.push([key, snap]);
+      // 양쪽이 같아졌으면 기준선을 지금 값으로 맞춘다(옛 기준선이 남으면 이후 한쪽만 바뀌어도 "양쪽에서 수정됨"이 된다)
+      fresh.push([key, snap]);
     } else if (e.item.status === "different") {
       const reason = conflictReason(snap[origin]!, snap[dest]!, base?.[origin], base?.[dest], e.stamps);
       if (reason) e.item.conflict = reason;
@@ -59,7 +60,7 @@ export async function runDiff(ctx: Ctx, kind: Kind): Promise<DiffItem[]> {
 // 개발 서버에서 모듈이 다시 로드되어도 유지되도록 globalThis에 둔다.
 const lock = globalThis as typeof globalThis & { __dxSyncLock?: Promise<unknown> };
 
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
+export function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const run = (lock.__dxSyncLock ?? Promise.resolve()).then(fn, fn);
   lock.__dxSyncLock = run.catch(() => undefined);
   return run;

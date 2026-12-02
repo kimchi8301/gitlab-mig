@@ -1,7 +1,11 @@
-# GitLab DX Sync 대시보드
+# DX Sync 대시보드
 
-source GitLab(이관 원본)과 target GitLab(이관 대상) 사이의 차이를 그룹 단위로 비교하고 맞추는 대시보드입니다.
-direct transfer 이후의 증분 동기화(source → target)와 롤백용 역방향 동기화(target → source)를 지원합니다.
+온프레미스(source)와 AWS(target)의 GitLab·Jenkins·Nexus 차이를 비교하고 맞추는 대시보드입니다.
+백업·복원으로 1차 일괄 전환한 뒤 cutover 전까지의 증분 동기화(source → target)와 롤백용 역방향 동기화(target → source)를 지원합니다.
+
+- GitLab: 그룹 단위(또는 전체 최상위 그룹) 비교·동기화
+- Jenkins: job·폴더 설정(config.xml) 비교·동기화 ([Jenkins·Nexus](#jenkinsnexus))
+- Nexus: hosted 저장소 파일 비교·동기화
 
 요구사항·설계·테스트 결과는 [`../specs`](../specs) 에 있습니다.
 
@@ -43,6 +47,34 @@ DX_SOURCE_URL  DX_SOURCE_TOKEN  DX_TARGET_URL  DX_TARGET_TOKEN
 - 기준선은 그룹별 모드와 같은 키(`종류|원본그룹|대상그룹|항목`)를 써서 공유합니다. 사용자만 전체 모드용 키(`users|*|*|…`)를 따로 씁니다.
 - 범위 밖: 사용자 개인 네임스페이스(개인 프로젝트)는 그룹 밖이라 비교·동기화하지 않습니다.
 - 최상위 그룹이 많으면(예: 21개) 비교가 그룹 수에 비례해 오래 걸립니다. 속도 제한 모듈은 그대로 적용됩니다.
+
+## Jenkins·Nexus
+
+설정 화면 아래쪽 **Jenkins 연결**·**Nexus 연결**에서 source(온프레미스)·target(AWS) 쌍을 등록하고, 왼쪽 메뉴의 **Jenkins job**·**Nexus 파일** 화면에서 비교·동기화합니다. GitLab 연결 없이도 쓸 수 있습니다.
+
+| 항목 | Jenkins | Nexus |
+|------|---------|-------|
+| 연결 쌍 | 환경별(dev·stg·prod)로 여러 개 | 보통 1개 |
+| 계정 | 관리자 계정 + API 토큰 | 원본 읽기·대상 쓰기 권한 계정 + 비밀번호(사용자 토큰) |
+| 비교 단위 | job·폴더의 config.xml (폴더는 하위까지) | 같은 이름 hosted 저장소의 파일 SHA-1 |
+| 동기화 | 없으면 생성(상위 폴더 포함), 다르면 config.xml 갱신 | 원본 파일을 대상 같은 경로에 PUT (maven2·raw) |
+| 옮기지 않음 | 사용자·API 토큰·자격증명, 노드·전역 설정·최상위 뷰 | 사용자·역할·토큰·저장소 설정, npm·docker 등 PUT 미지원 형식 |
+
+- 대상에만 있는 job·파일은 지우지 않습니다. 동기화 스위치·한 번에 하나 실행·충돌 제외는 GitLab과 같습니다(기준선 파일 `data/baseline-jenkins.json`·`baseline-nexus.json`).
+- **기준선이 없는 "다름"은 충돌**로 둡니다. 어느 쪽이 바뀐 것인지 알 수 없어서입니다. 확인한 뒤 "기준선 없음 N건 선택"으로 골라 쓰거나, 아래 절차로 기준선을 잡습니다.
+- **복원 직후 절차**: Jenkins 2.580은 복원한 설정에 기본 필드(`blockBuildWhen*Building`, `configuredLocalRules`, `<actions/>` 등)를 더해 다시 저장하므로, 처음 비교하면 많은 job이 "다름"으로 나옵니다(로컬 실측 7건 중 4건).
+  1. 원본(온프레미스)의 job 변경을 잠시 멈춘 상태에서 비교하고, 차이가 이런 형식 차이뿐인지 확인합니다.
+  2. **현재 상태를 기준선으로**를 누릅니다(원격에는 쓰지 않음). 이후 양쪽이 그 상태 그대로면 "동일(형식 차이만)", 원본이 바뀌면 "다름", 대상이 바뀌면 "충돌"로 봅니다.
+  - 주의: 복원과 기준선 잡기 사이에 원본에서 바뀐 job도 맞춘 것으로 기록되므로 1번 확인을 건너뛰지 마세요.
+- 대상에서 지운 job·파일은 "대상에서 삭제됨" 충돌로 두어 다시 만들지 않습니다.
+- Jenkins 비교는 플러그인 버전, XML 선언, 들여쓰기, 빈 요소·따옴표·문자 참조 표기 차이를 무시합니다. 폴더·멀티브랜치의 자격증명 저장소는 비교에서 빼고, 쓸 때는 대상의 자격증명을 그대로 둡니다. 원본에만 있는 자격증명 ID는 비고에 나오니 대상에 직접 등록하세요.
+- Jenkins job 설정 안의 암호화 값·원격 트리거 토큰은 job 설정의 일부라 옮깁니다. 홈 복원으로 `secrets/`가 같아야 대상에서 풀립니다. 화면에서는 이런 줄을 가립니다.
+- Nexus는 대상에 같은 이름의 hosted 저장소가 있어야 합니다(만들지 않음). 릴리스 저장소처럼 재배포를 막은 저장소는 내용이 다른 파일을 덮어쓰지 못하고 실패로 표시됩니다(409). maven2의 체크섬 파일(.md5·.sha1 등)은 Nexus가 만들어 비교하지 않습니다(raw는 비교). 대상에 없던 내용 파일을 올리지 못한 디렉터리의 `maven-metadata.xml`은 올리지 않습니다.
+- Nexus 비교는 매번 양쪽 파일 목록을 끝까지 읽습니다(3.18은 페이지당 10건, 3100건에 약 10초). 그동안 다른 동기화는 기다립니다. 큰 인스턴스는 연결 설정의 저장소 목록으로 범위를 좁히세요. 동일 파일이 3000건을 넘으면 표에는 차이 항목만 나옵니다.
+- **역방향(온프레미스에 쓰기)**은 항목을 골라 선택 동기화로만 실행합니다. 전체 역방향은 서버가 거부합니다.
+- 자동 동기화에 넣으려면 설정의 **자동 동기화 도구**에서 고릅니다(기본은 꺼짐). GitLab 회차가 끝난 뒤 연결 쌍마다 source → target 으로 돕니다. 도구만 자동으로 돌리려면 자동 동기화 종류(GitLab)를 모두 끄면 됩니다.
+- 통합 테스트: `scripts/tools-e2e/README.md`(Jenkins 2.346.3 ↔ 2.580.2, Nexus 3.18.1 ↔ 3.98.1 컨테이너, 약 8분).
+- cutover: 온프레미스 쓰기를 막은 뒤 마지막으로 비교·동기화해 차이(충돌 포함)가 없는지 확인하고 DNS를 바꿉니다.
 
 ## 권장 동기화 순서
 
@@ -106,6 +138,7 @@ app/            화면과 API route handler
 components/     화면 컴포넌트 (ui/ 는 shadcn/ui)
 lib/            설정, GitLab REST 클라이언트, 비교 코어, git 실행
 lib/kinds/      종류별 비교·동기화 (repos, groups, users, members, labels, milestones, issues, mrs, variables)
+lib/tools/      Jenkins job·Nexus 파일 비교·동기화
 scripts/e2e.mjs 통합 테스트
 scripts/push-relay.mjs source 시스템 훅(push) → 소스 동기화 중계 (docs/GitLab-마이그레이션-작업가이드.html 7장)
 data/           설정·이력·git 캐시 (git 제외)

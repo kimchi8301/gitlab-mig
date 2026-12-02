@@ -42,7 +42,13 @@ export type Kind = (typeof KINDS)[number];
 /** 앞 단계가 끝나야 뒤 단계가 되는 순서 (README의 권장 동기화 순서와 같다). 자동 동기화가 이 순서로 돈다 */
 export const SYNC_ORDER: Kind[] = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables"];
 
-export const KIND_LABELS: Record<Kind, string> = {
+/** GitLab 밖의 이관 도구. 그룹 매핑 대신 도구별 연결 쌍(ToolPair) 단위로 비교·동기화한다(lib/tools) */
+export const TOOLS = ["jenkins", "nexus"] as const;
+export type Tool = (typeof TOOLS)[number];
+/** 이력·실행 상태에 남는 종류 (GitLab 종류 + 도구) */
+export type AnyKind = Kind | Tool;
+
+export const KIND_LABELS: Record<AnyKind, string> = {
   repos: "소스(브랜치·태그)",
   groups: "그룹",
   users: "사용자",
@@ -52,6 +58,8 @@ export const KIND_LABELS: Record<Kind, string> = {
   issues: "이슈",
   mrs: "MR",
   variables: "CI/CD 변수",
+  jenkins: "Jenkins job",
+  nexus: "Nexus 파일",
 };
 
 export const STATUS_LABELS: Record<Status, string> = {
@@ -82,6 +90,28 @@ export type Options = {
   autoKinds: Kind[];
   /** 자동 동기화 범위. mappings: 설정한 그룹 매핑, all: 원본(source)의 최상위 그룹 전체(같은 경로끼리) */
   autoScope: AutoScope;
+  /** 자동 동기화에 넣을 도구(Jenkins·Nexus). 기본은 비어 있음(수동만) */
+  autoTools: Tool[];
+};
+
+/** 도구 한쪽 연결. token은 Jenkins API 토큰 또는 Nexus 비밀번호(사용자 토큰) */
+export type ToolEndpoint = { url: string; user: string; token: string };
+
+/** 도구 연결 쌍. Jenkins는 환경별(dev·stg·prod)로 여러 개를 둘 수 있다 */
+export type ToolPair = {
+  name: string;
+  source: ToolEndpoint;
+  target: ToolEndpoint;
+  /** Nexus 전용: 비교할 hosted 저장소 이름. 비어 있으면 hosted 저장소 전체 */
+  repositories: string[];
+};
+
+export type ToolEndpointPublic = { url: string; user: string; tokenSet: boolean; tokenHint: string };
+export type ToolPairPublic = {
+  name: string;
+  source: ToolEndpointPublic;
+  target: ToolEndpointPublic;
+  repositories: string[];
 };
 
 export const AUTO_SCOPES = ["mappings", "all"] as const;
@@ -92,14 +122,17 @@ export type PublicConfig = {
   target: SidePublic;
   groupMappings: GroupMapping[];
   options: Options;
+  jenkins: ToolPairPublic[];
+  nexus: ToolPairPublic[];
 };
 
 export type HistoryEntry = {
   id: string;
   at: string;
   direction: Direction;
+  /** 도구 종류는 { source: 쌍 이름, target: 쌍 이름 } */
   mapping: GroupMapping;
-  kind: Kind;
+  kind: AnyKind;
   /** 주기 실행이 남긴 기록에만 붙는다 */
   trigger?: "auto";
   total: number;
@@ -155,3 +188,6 @@ export type ConnectionTest = {
   warnings: string[];
   error?: string;
 };
+
+/** Jenkins·Nexus 연결 테스트 결과 (연결 쌍 이름이 붙는다) */
+export type ToolConnectionTest = ConnectionTest & { pair: string };

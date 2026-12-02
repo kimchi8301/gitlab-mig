@@ -5,6 +5,7 @@ import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAppState } from "@/components/app-state";
 import { ConnectionCards } from "@/components/connection-cards";
+import { ToolSettings } from "@/components/tool-settings";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +18,7 @@ import { api } from "@/lib/client";
 import {
   KIND_LABELS,
   SYNC_ORDER,
+  TOOLS,
   type ConnectionTest,
   type GroupMapping,
   type Options,
@@ -65,6 +67,7 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
       body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush,
         autoKinds: options.autoKinds,
         autoScope: options.autoScope,
+        autoTools: options.autoTools,
       },
     });
     setTokens({ source: "", target: "" });
@@ -248,6 +251,31 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
               ))}
             </div>
           </div>
+          <div>
+            <Label>자동 동기화 도구</Label>
+            <p className="text-muted-foreground mt-1 text-xs">
+              켜면 주기 동기화가 GitLab 다음에 등록한 Jenkins·Nexus 연결 쌍을 source → target 으로 맞춥니다. 기본은 꺼짐(버튼으로만 실행)입니다.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+              {TOOLS.map((t) => (
+                <div key={t} className="flex items-center gap-1.5">
+                  <Checkbox
+                    id={`auto-${t}`}
+                    checked={options.autoTools.includes(t)}
+                    onCheckedChange={(v) =>
+                      setOptions({
+                        ...options,
+                        autoTools: v ? [...options.autoTools, t] : options.autoTools.filter((x) => x !== t),
+                      })
+                    }
+                  />
+                  <Label htmlFor={`auto-${t}`} className="text-sm font-normal">
+                    {KIND_LABELS[t]}
+                  </Label>
+                </div>
+              ))}
+            </div>
+          </div>
         </CardContent>
       </Card>
 
@@ -274,7 +302,16 @@ export default function SettingsPage() {
         description="토큰은 서버의 data/config.json에만 저장하며 화면에는 끝 4자리만 보여줍니다."
       />
       {configError && <p className="text-destructive text-sm">{configError}</p>}
-      {config ? <SettingsForm config={config} onSaved={reloadConfig} /> : !configError && <Skeleton className="h-64 max-w-4xl" />}
+      {config ? (
+        <div className="flex max-w-4xl flex-col gap-6">
+          <SettingsForm config={config} onSaved={reloadConfig} />
+          {TOOLS.map((t) => (
+            <ToolSettings key={t} tool={t} pairs={config[t]} onSaved={reloadConfig} />
+          ))}
+        </div>
+      ) : (
+        !configError && <Skeleton className="h-64 max-w-4xl" />
+      )}
     </>
   );
 }

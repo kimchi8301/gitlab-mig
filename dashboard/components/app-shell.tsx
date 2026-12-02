@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft, ArrowRight, GitBranch, History, KeyRound, LayoutDashboard, ListChecks, Loader2, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, GitBranch, History, KeyRound, LayoutDashboard, ListChecks, Loader2, Package, Settings, Workflow } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAppState } from "@/components/app-state";
@@ -20,6 +20,8 @@ const NAV = [
   { href: "/", label: "개요", icon: LayoutDashboard },
   { href: "/repos", label: "소스 싱크", icon: GitBranch },
   { href: "/metadata", label: "메타데이터", icon: ListChecks },
+  { href: "/jenkins", label: "Jenkins job", icon: Workflow },
+  { href: "/nexus", label: "Nexus 파일", icon: Package },
   { href: "/tokens", label: "토큰 현황", icon: KeyRound },
   { href: "/history", label: "이력", icon: History },
   { href: "/settings", label: "설정", icon: Settings },
@@ -120,6 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { config, updateOptions, mappingIndex, setMappingIndex, direction, setDirection, status, statusError, configError } = useAppState();
   const reverse = direction === "reverse";
+  const toolPage = pathname.startsWith("/jenkins") || pathname.startsWith("/nexus");
   const mappings = config?.groupMappings ?? [];
   const syncEnabled = !!config?.options.syncEnabled;
 
@@ -129,8 +132,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen">
       <aside className="bg-sidebar text-sidebar-foreground sticky top-0 flex h-screen w-52 shrink-0 flex-col border-r">
         <div className="px-4 py-4">
-          <div className="text-sm font-semibold">GitLab DX Sync</div>
-          <div className="text-muted-foreground text-xs">source ↔ target 동기화</div>
+          <div className="text-sm font-semibold">DX Sync</div>
+          <div className="text-muted-foreground text-xs">GitLab·Jenkins·Nexus 동기화</div>
         </div>
         <nav className="flex flex-col gap-1 px-2">
           {NAV.map(({ href, label, icon: Icon }) => {
@@ -154,7 +157,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="bg-background/95 sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b px-6 py-3 backdrop-blur">
-          <div className="flex items-center gap-2">
+          {/* Jenkins·Nexus 화면은 그룹 대신 화면 안의 연결 선택을 쓴다 */}
+          <div className={cn("flex items-center gap-2", toolPage && "hidden")}>
             <span className="text-muted-foreground text-xs">그룹</span>
             {/* 전체 그룹은 매핑이 없어도 연결 URL·토큰만 있으면 쓸 수 있다 */}
             <Select
