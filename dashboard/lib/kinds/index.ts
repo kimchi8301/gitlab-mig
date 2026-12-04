@@ -1,9 +1,10 @@
 import { getBaseline, setBaselines, type Baseline } from "../baseline";
 import { conflictReason, hashSnap } from "../conflict";
-import { Ctx, UserError, type Entry, type KindModule } from "../context";
+import { Ctx, STOPPED, UserError, type Entry, type KindModule } from "../context";
 import { appendHistory } from "../history";
 import { loadConfig } from "../config";
-import { syncStatus, type SyncPhase } from "../status";
+import { runInLane, setPhase } from "../lanes";
+import type { RunInfo } from "../status";
 import { type DiffItem, type HistoryEntry, type Kind, type Side } from "../types";
 import { groups } from "./groups";
 import { issues } from "./issues";
@@ -32,6 +33,7 @@ function snapshot(ctx: Ctx, entry: Entry<unknown>): Baseline | undefined {
 
 /** 비교 결과에 충돌 표시를 붙인다. "동일"로 확인된 항목은 그 상태를 기준선으로 남긴다. */
 async function plan(ctx: Ctx, kind: Kind): Promise<Entry<unknown>[]> {
+  const observedAt = Date.now();
   const entries = await MODULES[kind].plan(ctx);
   const { origin, dest } = sides(ctx);
   const fresh: [string, Baseline][] = [];
@@ -48,22 +50,12 @@ async function plan(ctx: Ctx, kind: Kind): Promise<Entry<unknown>[]> {
       if (reason) e.item.conflict = reason;
     }
   }
-  setBaselines(fresh);
+  setBaselines(fresh, "gitlab", observedAt);
   return entries;
 }
 
 export async function runDiff(ctx: Ctx, kind: Kind): Promise<DiffItem[]> {
   return (await plan(ctx, kind)).map((e) => e.item);
-}
-
-// 수동 실행과 자동 실행이 같은 항목을 동시에 쓰지 않도록 한 번에 하나만 돌린다.
-// 개발 서버에서 모듈이 다시 로드되어도 유지되도록 globalThis에 둔다.
-const lock = globalThis as typeof globalThis & { __dxSyncLock?: Promise<unknown> };
-
-export function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = (lock.__dxSyncLock ?? Promise.resolve()).then(fn, fn);
-  lock.__dxSyncLock = run.catch(() => undefined);
-  return run;
 }
 
 const writable = (i: DiffItem) => i.syncable && (i.status === "missing" || i.status === "different");
@@ -76,37 +68,22 @@ export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual"
   if (!ctx.cfg.options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
-  syncStatus.queued++;
-  return serialized(async () => {
-    syncStatus.queued--;
-    // 차례를 기다리는 동안 스위치를 껐으면 쓰지 않는다
-    if (!loadConfig().options.syncEnabled) {
-      throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
-    }
-    syncStatus.running = {
-      kind,
-      // 전체 그룹 모드는 "전체 3/21 · 그룹"처럼 진행 위치를 넘긴다
-      group: group ?? ctx.mapping.source,
-      direction: ctx.direction,
-      trigger,
-      startedAt: new Date().toISOString(),
-      phase: "compare",
-      items: 0,
-    };
-    try {
-      return await run(ctx, kind, keys);
-    } finally {
-      syncStatus.running = null;
-      syncStatus.done[kind] = (syncStatus.done[kind] ?? 0) + 1;
-    }
-  });
+  // GitLab 구역은 한 번에 하나(git 캐시·그룹 생성 순서를 공유). Jenkins·Nexus 실행과는 서로 기다리지 않는다
+  return runInLane(
+    "gitlab",
+    "gitlab",
+    // 전체 그룹 모드는 "전체 3/21 · 그룹"처럼 진행 위치를 넘긴다
+    { kind, group: group ?? ctx.mapping.source, direction: ctx.direction, trigger },
+    (r) => run(ctx, kind, r, keys),
+    () => {
+      // 차례를 기다리는 동안 스위치를 껐으면 쓰지 않는다
+      if (!loadConfig().options.syncEnabled) throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
+    },
+  );
 }
 
-const step = (phase: SyncPhase, items: number) => {
-  if (syncStatus.running) Object.assign(syncStatus.running, { phase, items });
-};
-
-async function run(ctx: Ctx, kind: Kind, keys?: string[]) {
+async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[]) {
+  const step = (phase: RunInfo["phase"], items: number) => setPhase(r, phase, items);
   const mod = MODULES[kind];
   const wanted = keys ? new Set(keys) : null;
   const chosen = (await plan(ctx, kind)).filter(
@@ -118,22 +95,25 @@ async function run(ctx: Ctx, kind: Kind, keys?: string[]) {
   if (done.size) {
     step("verify", chosen.length);
     // 쓴 뒤 양쪽을 다시 읽어 실제로 맞춰진 상태를 기준선으로 남긴다
+    const verifiedAt = Date.now();
     const after = new Ctx(ctx.cfg, ctx.direction, ctx.mapping);
     const updates: [string, Baseline][] = [];
     for (const e of await mod.plan(after)) {
       const snap = done.has(e.item.key) ? snapshot(after, e) : undefined;
       if (snap) updates.push([baselineKey(after, kind, e.item.key), snap]);
     }
-    setBaselines(updates);
+    setBaselines(updates, "gitlab", verifiedAt);
   }
   const ok = done.size;
+  const stopped = results.filter((x) => x.action === STOPPED).length;
   return {
     direction: ctx.direction,
     mapping: ctx.mapping,
     kind,
     total: results.length,
     ok,
-    failed: results.length - ok,
+    failed: results.length - ok - stopped,
+    stopped: stopped || undefined,
     // 고른 뒤 다시 비교해 보니 이미 맞춰졌거나 쓸 수 없게 된 항목 수
     skipped: keys ? Math.max(0, wanted!.size - chosen.length) : 0,
     results,

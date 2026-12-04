@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./config";
+import { hostGate } from "./host-limit";
 
 type Auth = Record<string, string>;
 export type PushResult = { ref: string; ok: boolean; summary: string };
@@ -27,7 +28,8 @@ export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string };
  * 방금 올라간 커밋이 안 보일 수 있으므로 git 프로토콜로 직접 읽는다.
  */
 export async function lsRemote(url: string, auth: Auth): Promise<RemoteRef[]> {
-  const res = await git(["ls-remote", "--heads", "--tags", url], auth);
+  // 비교 때 프로젝트마다 양쪽으로 뜨는 프로세스라 호스트당 동시 개수를 묶는다(fetch·push는 GitLab 구역이 한 번에 하나라 따로 묶지 않음)
+  const res = await hostGate(url, () => git(["ls-remote", "--heads", "--tags", url], auth), "git");
   if (res.code !== 0) throw new Error(`git ls-remote 실패: ${res.stderr.trim()}`);
   return parseLsRemote(res.stdout);
 }

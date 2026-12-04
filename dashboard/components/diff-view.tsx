@@ -24,6 +24,7 @@ import { api, useApi, type DiffResponse } from "@/lib/client";
 import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, TOOLS, type AnyKind, type DiffItem, type HistoryEntry, type Status, type Tool } from "@/lib/types";
+import { laneOf } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** lib/tools/index.ts 의 NO_BASELINE 과 같은 값(서버 모듈을 클라이언트에 불러오지 않으려고 따로 둔다) */
@@ -97,7 +98,8 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
 
   // 자동 실행이나 다른 화면·탭의 동기화가 끝나면 표가 옛 상태로 남지 않게 다시 비교한다.
   // 이 화면에서 실행한 직후에는 이미 다시 비교하고 있으므로 겹쳐 보내지 않는다.
-  useOnSyncDone(() => !loading && reload(), { kind });
+  // 같은 구역의 실행이 모두 끝난 뒤 한 번만 다시 비교한다(전체 그룹 자동 실행처럼 짧은 실행이 이어질 때 비교를 거듭 보내지 않게)
+  useOnSyncDone(() => !loading && reload(), { kind, whenIdle: true, group: tool ? config?.[kind]?.[pair]?.name : undefined });
 
   if (configError) return null; // 사유는 상단에 표시된다
   if (config && !ready) {
@@ -123,13 +125,18 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
   const selectableKeys = new Set(items.filter(isSelectable).map((i) => i.key));
   const conflictKeys = new Set(items.filter((i) => i.conflict).map((i) => i.key));
+  // 표가 잘려 있으면(도구) 전체 동기화 건수는 서버 요약의 값을 쓴다
+  const fullCount = tool && data?.truncated ? (data.summary.syncable ?? actionable.length) : actionable.length;
   const noBaseline = items.filter((i) => isSelectable(i) && i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key);
   const picked = [...selected].filter((k) => selectableKeys.has(k));
   const visible = showSame ? items : items.filter((i) => i.status !== "same");
   const allPicked = actionable.length > 0 && actionable.every((i) => selected.has(i.key));
   const blocked = !config?.options.syncEnabled;
-  // 서버는 한 번에 하나만 실행한다. 새로고침했거나 다른 탭·자동 실행이 돌고 있어도 여기서 알 수 있게 한다
-  const serverRun = status?.running ?? null;
+  // 서버는 구역(GitLab·Jenkins·Nexus)마다 따로 실행한다. 이 표와 같은 구역(도구는 같은 연결)의 실행만 이 화면을 잠근다.
+  // 새로고침했거나 다른 탭·자동 실행이 돌고 있어도 여기서 알 수 있게 한다
+  const pairName = tool ? config?.[kind]?.[pair]?.name : undefined;
+  const serverRun =
+    status?.runs.find((r) => r.lane === laneOf(kind) && (!tool || r.group === pairName)) ?? null;
   const mine =
     running &&
     !!serverRun &&
@@ -155,7 +162,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     setSelected(next);
   };
 
-  const run = async (keys: string[]) => {
+  const run = async (keys: string[] | undefined) => {
     setConfirm(null);
     setRunning(true);
     setRequestedAt(Date.now());
@@ -169,7 +176,8 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       });
       setLastRun(result);
       setSelected(new Set());
-      const skipped = result.skipped ? ` · 건너뜀 ${result.skipped}건` : "";
+      const skipped =
+        (result.skipped ? ` · 건너뜀 ${result.skipped}건` : "") + (result.remaining ? ` · 다음 실행으로 넘김 ${result.remaining}건` : "");
       if (result.failed) toast.error(`동기화 완료: 성공 ${result.ok}건, 실패 ${result.failed}건${skipped}`);
       else if (!result.total) toast.info(`쓴 항목이 없습니다${skipped} (이미 맞춰졌거나 대상이 아님)`);
       else toast.success(`동기화 완료: 성공 ${result.ok}건${skipped}`);
@@ -237,16 +245,24 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
           </Button>
           <Button
             size="sm"
-            disabled={!actionable.length || locked || blocked}
+            // 도구의 역방향(온프레미스에 쓰기)은 서버가 고른 항목만 받는다
+            disabled={!fullCount || locked || blocked || (tool && direction === "reverse")}
+            title={tool && direction === "reverse" ? "역방향은 항목을 골라 선택 동기화로만 실행합니다" : undefined}
             onClick={() => setConfirm({ keys: actionable.map((i) => i.key), all: true })}
           >
             {running && <Loader2 className="animate-spin" />}
-            {running ? "동기화 중…" : `전체 동기화 (${actionable.length})`}
+            {running ? "동기화 중…" : `전체 동기화 (${fullCount})`}
           </Button>
         </div>
       </div>
 
       {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+      {!!data?.truncated && (
+        <p className="text-muted-foreground text-xs">
+          차이 항목이 많아 앞 {items.length}건만 보여줍니다(나머지 {data.truncated}건). 전체 동기화는 서버가 다시 비교해 전체를 대상으로 하며, 실행 한 번에
+          정해진 건수까지만 쓰고 나머지는 다음 실행에서 이어 씁니다.
+        </p>
+      )}
       {showSame && data?.sameOmitted && (
         <p className="text-muted-foreground text-xs">동일 항목이 {data.summary.same}건이라 목록에서 뺐습니다. 차이 항목만 보여줍니다.</p>
       )}
@@ -264,7 +280,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                 : serverRun.phase === "compare"
                   ? "쓸 항목을 다시 확인하고 있습니다."
                   : serverRun.phase === "write"
-                    ? `${KIND_LABELS[kind]} ${serverRun.items}건을 대상에 쓰고 있습니다.`
+                    ? `${KIND_LABELS[kind]} ${serverRun.items}건을 대상에 쓰고 있습니다(${serverRun.progress}건 처리).`
                     : `쓰기는 끝났습니다(${serverRun.items}건). 양쪽을 다시 읽어 결과를 확인하고 있으며, 끝나면 결과가 여기에 표시됩니다.`}
           </AlertDescription>
         </Alert>
@@ -400,7 +416,8 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             </Button>
             <Button
               className={cn(direction === "reverse" && "bg-orange-600 hover:bg-orange-600/90")}
-              onClick={() => confirm && run(confirm.keys)}
+              // 도구의 전체 동기화는 키를 보내지 않는다. 서버가 다시 비교해 충돌 아닌 항목을 고르고 실행당 상한만큼 쓴다(표가 잘려 있어도 전체가 대상)
+              onClick={() => confirm && run(tool && confirm.all ? undefined : confirm.keys)}
             >
               {data?.dest.side}에 쓰기
             </Button>

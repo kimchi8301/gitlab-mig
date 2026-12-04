@@ -108,13 +108,13 @@ type DiffItem = {
 
 ## 8. 안전장치
 - `syncEnabled`가 켜져 있을 때만 서버가 동기화를 실행한다(화면 우회 방지). 기본값은 꺼짐이며 이때는 비교만 한다. 수동 실행의 방향은 요청이 지정한다.
-- 자동 동기화: 서버 기동 때(`instrumentation.ts`) 스케줄러(`lib/scheduler.ts`)를 시작한다. 30초마다 설정을 읽어, 켜져 있고 주기가 지났으면 모든 그룹 매핑을 권장 순서로 동기화한다.
+- 자동 동기화: 서버 기동 때(`instrumentation.ts`) 스케줄러(`lib/scheduler.ts`)를 시작한다. 30초마다 설정을 읽어, 켜져 있고 주기가 지난 자동 실행 단위를 기다리지 않고 시작한다. 단위는 GitLab 구역 하나(모든 그룹 매핑을 권장 순서로), Jenkins·Nexus 연결 쌍 하나씩이며 단위마다 주기를 따로 센다(회차가 끝난 시각부터).
   - 방향은 source → target 고정이다. 화면의 방향 버튼을 눌렀다는 이유로 source 에 쓰지 않는다.
   - 강제 push와 충돌 항목은 실행하지 않는다.
   - 켜거나 주기를 바꾼 시점부터 한 주기를 센다(켜자마자 전체 동기화가 돌지 않는다).
   - 범위(`autoScope`): `mappings`(기본)는 설정한 그룹 매핑, `all`은 source 최상위 그룹 전체를 같은 경로로 돈다(사용자는 첫 그룹에서 한 번만). 최상위 그룹 조회가 실패하면 그 회차를 실패 1건으로 이력에 남긴다.
   - 한 종류가 통째로 실패하면 그 매핑의 나머지 종류는 건너뛴다. 바뀐 항목이 있거나 실패한 실행만 이력에 `trigger: "auto"`로 남긴다.
-- 수동·자동 실행은 프로세스 안에서 한 번에 하나만 돈다(`lib/kinds/index.ts`의 직렬화). 같은 항목을 두 번 쓰거나 git 캐시를 동시에 건드리지 않는다.
+- 실행 구역(`lib/lanes.ts`, 13장): GitLab 구역은 한 번에 하나(같은 항목을 두 번 쓰거나 git 캐시를 동시에 건드리지 않음). Jenkins·Nexus는 대상 서버 URL마다 차례로, 구역 한도까지 함께 돈다. 구역끼리는 서로 기다리지 않는다.
 - 강제 push는 `allowForcePush`가 켜져 있어야 하고, 비교할 때 본 커밋이 대상에 그대로 있을 때만 통과한다(`--force-with-lease=<ref>:<sha>`).
 - 브랜치 관계 판정에서 "커밋 없음"으로 읽는 응답은 404와 400 `Could not find ref` 뿐이다. 401·403·429 등은 오류로 올려, 분기로 오판해 강제 push 대상이 되지 않게 한다.
 - 대상에 없는 담당자·마일스톤은 지우지 않고 그 필드를 보내지 않는다.
@@ -151,9 +151,9 @@ type DiffItem = {
 - 비교: 매핑마다 기존 `Ctx`로 `plan`을 돌린다(동시 2개, `lib/rate-limit.ts` 그대로). 충돌 판정·기준선 키는 매핑별 `Ctx` 기준이라 그룹별 모드와 공유된다. 한 그룹이 실패하면 메시지 앞에 `[그룹]`을 붙여 전체 비교를 실패로 돌려준다.
 - 인스턴스 종류(`INSTANCE_KINDS` = users)는 매핑과 무관해 `ALL_MAPPING`(`*`/`*`)으로 한 번만 돈다. 기준선 키도 `users|*|*|…`로 그룹별 모드와 따로다.
 - 항목 변환(`scopeItem`): `key` → `<루트>|<key>`(그룹 경로에 `|`가 없어 첫 `|`로 나눈다), `scope`·`scopeRel` → 루트 포함 경로(범위 없는 그룹 종류는 루트). 응답의 `origin.root`·`dest.root`는 빈 문자열이고 `all: true`, `groups`(비교한 최상위 그룹)를 더한다. 화면의 `scopeUrl`은 빈 root를 건너뛰고 경로를 잇는다.
-- 동기화: keys가 있으면 접두사로 매핑별로 나누고(`splitKeys`, 접두사 없는 키는 400), 없으면 원본 최상위 그룹 전체를 돈다. 매핑마다 기존 `execute`를 불러 직렬화·`syncEnabled`·충돌 제외·기준선 기록을 그대로 따른다. 시작 전에 스위치를 확인해 꺼져 있으면 400, 도중에 꺼지면 남은 그룹을 멈춘다. 그룹 하나가 실패하면 결과에 "실행 실패" 1건을 넣고 다음 그룹으로 간다.
+- 동기화: keys가 있으면 접두사로 매핑별로 나누고(`splitKeys`, 접두사 없는 키는 400), 없으면 원본 최상위 그룹 전체를 돈다. 매핑마다 기존 `execute`를 불러 GitLab 구역 차례·`syncEnabled`·충돌 제외·기준선 기록을 그대로 따른다. 시작 전에 스위치를 확인해 꺼져 있으면 400, 도중에 꺼지면 남은 그룹을 멈춘다. 그룹 하나가 실패하면 결과에 "실행 실패" 1건을 넣고 다음 그룹으로 간다.
 - 이력은 매핑별로 남긴다(쓸 항목이 없던 그룹은 남기지 않는다). 응답은 합친 `HistoryEntry` 모양(`mapping: ALL_MAPPING`, 결과 키·제목에 그룹 경로)이며 이력 파일에는 따로 쓰지 않는다.
-- 상태: `running.group`에 `전체 i/n · <그룹>`(사용자는 `전체 그룹`)을 넣는다.
+- 상태: 실행(`runs[]`)의 `group`에 `전체 i/n · <그룹>`(사용자는 `전체 그룹`)을 넣는다.
 - 화면: 선택 상자 맨 위에 "전체 그룹(최상위 자동)"(값 `all`, 브라우저 저장값 `dx.mapping`). 매핑이 0개면 기본값이 된다.
 - 범위 밖: 사용자 개인 네임스페이스 프로젝트. 대상에만 있는 최상위 그룹은 groups 종류 외에는 표시하지 않는다.
 
@@ -161,10 +161,10 @@ type DiffItem = {
 백업·복원으로 1차 일괄 전환한 뒤 cutover 전까지 온프레미스(source)의 변경분을 AWS(target)에 계속 맞춘다. cutover 때 온프레미스를 막고 DNS만 바꾼다는 전제다.
 
 - 단위: 그룹 매핑 대신 도구별 연결 쌍(`ToolPair`: 이름, source·target의 URL·계정·토큰). Jenkins는 환경별(dev·stg·prod)로 여러 쌍, Nexus는 보통 1쌍. 저장은 `PUT /api/tools`, 토큰 규칙은 GitLab 연결과 같다(빈 값 유지, URL·계정을 바꾸면 다시 입력).
-- 실행기(`lib/tools/index.ts`): GitLab 종류와 같은 직렬화 잠금(`serialized`)·`syncEnabled` 검사를 쓴다. 기준선 키는 `도구|쌍 이름|항목 키`, 파일은 도구별 `data/baseline-<도구>.json`(GitLab은 `baseline.json`). 기준선 캐시는 `globalThis`에 두어 스케줄러와 route handler가 같은 값을 본다.
+- 실행기(`lib/tools/index.ts`): 도구 구역(13장)에서 대상 서버 URL 차례로 돌고 `syncEnabled`를 검사한다. 기준선 키는 `도구|쌍 이름|항목 키`, 파일은 도구별 `data/baseline-<도구>.json`(GitLab은 `baseline.json`). 기준선 캐시는 `globalThis`에 두어 스케줄러와 route handler가 같은 값을 본다.
 - 기준선·충돌 규칙(도구)
   - "동일"이면 기준선을 지금 값으로 갱신한다(GitLab 종류도 같음). 옛 기준선이 남아 한쪽만 바뀐 것을 "양쪽에서 수정됨"으로 보는 일을 막는다.
-  - 기준선 쌍 규칙: 양쪽 값이 마지막 기준선과 그대로면 글자가 달라도 "동일"(비고 "형식 차이만")로 본다. 2.580은 받은 config.xml을 다시 직렬화해 원본과 글자가 같아질 수 없으므로, 쓴 뒤 확인(verify)에서 다시 읽은 쌍을 그대로 기준선으로 남긴다.
+  - 기준선 쌍 규칙: 양쪽 값이 마지막 기준선과 그대로면 글자가 달라도 "동일"(비고 "형식 차이만")로 본다. 2.580은 받은 config.xml을 다시 직렬화해 원본과 글자가 같아질 수 없으므로, 쓴 직후 항목별로 다시 읽은 쌍(`Entry.after`)을 그대로 기준선으로 남긴다(목록 전체를 다시 읽지 않음).
   - 기준선이 없는 "다름"은 어느 쪽이 바뀐 것인지 알 수 없어 충돌(`기준선 없음: …`)로 두고 전체·자동 동기화에서 뺀다. 화면의 "기준선 없음 N건 선택"으로 확인 후 골라 쓰거나, 이관 직후 형식 차이뿐이면 "현재 상태를 기준선으로"(`POST /api/tools/baseline`, 원격에 쓰지 않음)로 잡는다.
   - 기준선에 대상 값이 있는데 대상에 없으면 "대상에서 삭제됨" 충돌로 두어 다시 만들지 않는다.
 - 역방향(target → source)은 온프레미스 읽기 전용 원칙에 따라 `keys`로 고른 항목만 쓴다(전체 역방향은 400). 동기화·기준선 요청은 연결 이름(`pair`)도 받아 번호가 가리키는 연결과 다르면 400으로 거부한다.
@@ -190,3 +190,20 @@ type DiffItem = {
   - Nexus는 비교·쓴 뒤 확인 때마다 해당 저장소 asset 목록을 양쪽 모두 끝까지 읽는다(3100건 약 10초, 3.18 기준). 그동안 서버 잠금을 잡고 있어 GitLab 동기화가 기다린다. 대형 저장소는 `repositories`로 좁힌다.
   - npm·docker·nuget 등은 비교만 하고 수동 이관한다. Jenkins 뷰(최상위)·노드·전역 설정·자격증명은 대상이 아니다.
   - 연결 이름을 바꾸면 기준선 키가 달라져 기준선을 다시 잡아야 한다.
+
+## 13. 실행 구역과 부하 제한 (`lib/lanes.ts`, `lib/host-limit.ts`)
+하나의 대시보드에서 GitLab·Jenkins(환경별 여러 쌍)·Nexus를 함께 돌리되, 한쪽의 긴 작업이 다른 쪽을 기다리게 하지 않고 원격 운영 서버와 대시보드 VM에 부하를 몰지 않는다.
+
+- 구역(`Lane` = gitlab·jenkins·nexus): `runInLane(lane, key, …)`가 같은 key는 차례로, 구역마다 동시 실행 한도(GitLab 1, Jenkins `DX_JENKINS_PARALLEL` 기본 2, Nexus `DX_NEXUS_PARALLEL` 기본 1)까지 돌린다. key는 GitLab `gitlab`, 도구 `도구|대상 URL`(역방향이면 source URL). 자리는 기다리는 쪽에 그대로 넘겨 한도를 넘지 않는다.
+- 상태(`/api/status`): `{ runs: RunInfo[], lanes: { gitlab|jenkins|nexus: { queued, nextAutoAt, lastAuto, autoRunning } }, done }`. `RunInfo`에 `lane·kind·group·direction·trigger·phase·items·progress`. 화면 잠금·다시 비교는 같은 구역(도구는 같은 연결)의 실행만 본다.
+- 중단·예산: 실행 문맥(AsyncLocalStorage)에 시작 시점의 중단 세대와 시간 예산을 둔다. 스위치를 끄면(`PATCH syncEnabled=false` → `requestStop`) `eachEntry`·repos 반복이 남은 항목을 `중단`(실패로 세지 않음, `stopped`)으로 남긴다. 예산(`DX_JENKINS_MAX_MINUTES` 20, `DX_NEXUS_MAX_MINUTES` 30)·건수 상한(`DX_JENKINS_MAX_ITEMS` 300, `DX_NEXUS_MAX_ITEMS` 20000)에 닿으면 남은 항목은 `remaining`으로 다음 실행에 넘긴다(고른 항목 실행은 건수 상한 없음).
+- 호스트 문(`hostGate`): 원격 호스트마다 동시 요청 `DX_HOST_CONCURRENCY`(6), 시작 간격 `DX_HOST_MIN_GAP_MS`(20ms). Jenkins·Nexus 요청이 지난다. GitLab REST는 따로 `DX_GITLAB_HOST_CONCURRENCY`(6)·`DX_GITLAB_HOST_MIN_GAP_MS`(20ms), git `ls-remote`는 `DX_GIT_CONCURRENCY`(2). 문 종류마다 자리가 따로다. 자리는 응답 헤더까지 잡는다. 도구 GET은 연결 실패·5xx·429에 1초·2초 뒤 두 번 다시 보낸다.
+- 비교: `GET /api/diff`는 (종류·범위·양쪽 URL·방향·그 종류의 완료 횟수) 키로 같은 비교를 한 번만 돌려 나눠 쓴다(결과를 보관하지는 않음). 도구 응답은 차이 2000건까지(`truncated`), 동일 3000건 초과 시 생략(`sameOmitted`). 클라이언트 비교 자리는 구역별(GitLab 2, Jenkins 1, Nexus 1). 도구 전체 동기화는 키 없이 보내 서버가 다시 비교해 고른다.
+- 정확성
+  - Jenkins: 쓰기 직전 원본·대상 config를 다시 읽어 비교 때(`planned`)와 다르면 쓰지 않는다(상태도 확인: missing인데 생김, different인데 사라짐). 쓴 직후 대상을 다시 읽어 `after`로 기준선.
+  - Nexus: 내려받는 스트림에서 SHA-1·MD5를 계산해 `after`(양쪽=쓴 내용)로 기준선, 목록 재조회 없음. `maven-metadata.xml`은 쓰기 직전 대상이 비교 때와 같은지, 쓴 직후 대상 값을 다시 읽는다. 기준선 값은 체크섬 원문(다시 해시하지 않음).
+  - 기준선 `at`(관측 시작 시각): 더 늦게 시작한 관측이 남긴 기준선은 옛 관측이 덮지 않는다. 동일이면 매번 지금 값으로 갱신한다. 값 비교는 키 순서와 무관.
+  - 기준선 파일: 1초 모아 비동기로 임시 파일→rename. 실패하면 다시 예약, 종료 신호(`beforeExit`·`SIGINT`·`SIGTERM`) 때 남은 것을 동기로 쓴다. 깨진 파일은 `.broken-<시각>`으로 옮기고 빈 기준선으로 시작한다(기준선 없는 다름은 충돌로 남아 안전).
+- 대시보드 부하: Nexus 비교 결과 처리 루프는 2000건마다 이벤트 루프에 양보한다. 이력은 한 줄에 성공 200·실패 1000건까지(`omittedResults`), 읽기는 파일 끝 4MB.
+- 한계: 세 구역은 한 Node 프로세스(이벤트 루프·힙)를 함께 쓴다. Nexus 수십만 건은 메모리 1GB 안팎과 큰 JSON 직렬화 시간이 남는다. Nexus는 실행마다 목록 전체를 다시 읽는다(3.18 페이지당 10건). 진짜 격리가 필요하면 Nexus를 별도 프로세스로 떼는 것이 다음 단계다.
+

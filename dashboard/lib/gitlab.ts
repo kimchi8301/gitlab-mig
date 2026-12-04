@@ -1,3 +1,4 @@
+import { hostGate } from "./host-limit";
 import { throttle } from "./rate-limit";
 import type { Side } from "./types";
 
@@ -49,13 +50,17 @@ export class GitLab {
     await throttle(this.side, method, path);
     let res: Response;
     try {
-      res = await fetch(u, {
-        method,
-        headers,
-        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-        signal: AbortSignal.timeout(60_000),
-        cache: "no-store",
-      });
+      // 서버(호스트)별 동시 요청 상한·간격(lib/host-limit.ts). 여러 매핑·탭의 비교가 겹쳐도 운영 GitLab에 몰리지 않게 한다
+      res = await hostGate(this.url, () =>
+        fetch(u, {
+          method,
+          headers,
+          body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+          signal: AbortSignal.timeout(60_000),
+          cache: "no-store",
+        }),
+        "gitlab",
+      );
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
       throw new GitLabError(this.side, 0, `${this.side} 연결 실패 (${this.url}): ${cause}`);

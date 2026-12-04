@@ -1,3 +1,4 @@
+import { hostGate } from "../host-limit";
 import type { Side, ToolEndpoint } from "../types";
 
 /** Jenkins·Nexus 요청 실패. route에서 502로 바꾼다 */
@@ -32,9 +33,26 @@ export class ToolHttp {
     this.auth = `Basic ${Buffer.from(`${ep.user}:${ep.token}`).toString("base64")}`;
   }
 
-  /** path는 항상 설정한 기본 URL에 붙인다(원격에서 받은 주소로 인증값을 보내지 않게) */
+  /**
+   * path는 항상 설정한 기본 URL에 붙인다(원격에서 받은 주소로 인증값을 보내지 않게).
+   * 서버(호스트)마다 동시 요청 수와 요청 간격을 제한하고(lib/host-limit.ts), 읽기(GET)는 일시 오류에 두 번까지 다시 보낸다.
+   */
   async request(method: string, path: string, opts: ReqOpts = {}): Promise<Response | null> {
     if (!path.startsWith("/")) throw new Error(`잘못된 요청 경로: ${path}`);
+    const retries = method === "GET" ? 2 : 0;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await hostGate(this.url, () => this.once(method, path, opts));
+      } catch (e) {
+        // 연결 실패·5xx·429만 다시 보낸다. 15분짜리 목록 조회가 페이지 하나의 일시 오류로 통째로 버려지지 않게
+        const transient = e instanceof ToolError && (e.status === 0 || e.status === 429 || e.status >= 500);
+        if (!transient || attempt >= retries) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+      }
+    }
+  }
+
+  private async once(method: string, path: string, opts: ReqOpts): Promise<Response | null> {
     const url = `${this.url}${path}`;
     const init: RequestInit & { duplex?: "half" } = {
       method,

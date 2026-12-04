@@ -1,56 +1,88 @@
 import type { AnyKind, Direction } from "./types";
 
+/**
+ * 실행 구역(lane). GitLab·Jenkins·Nexus는 서로 다른 구역에서 돌아 한쪽의 긴 작업이 다른 쪽을 막지 않는다.
+ * 같은 구역 안에서도 쓰는 대상(연결 쌍의 대상 서버)이 다르면 구역 한도까지 동시에 돈다(lib/lanes.ts).
+ */
+export const LANES = ["gitlab", "jenkins", "nexus"] as const;
+export type Lane = (typeof LANES)[number];
+
+export const laneOf = (kind: AnyKind): Lane => (kind === "jenkins" || kind === "nexus" ? kind : "gitlab");
+
 /** compare: 쓸 항목을 고르는 중, write: 대상에 쓰는 중, verify: 쓴 뒤 양쪽을 다시 읽어 기준선을 남기는 중 */
 export type SyncPhase = "compare" | "write" | "verify";
 
-/** 지금 무엇이 돌고 있는지, 자동 실행이 언제 도는지. 상단 표시용이며 서버 메모리에만 둔다. */
-export type SyncStatus = {
-  running: null | {
-    kind: AnyKind;
-    group: string;
-    direction: Direction;
-    trigger: "manual" | "auto";
-    startedAt: string;
-    phase: SyncPhase;
-    /** 이번 실행에서 쓰는 항목 수 (compare 단계에서는 0) */
-    items: number;
-  };
+export type RunInfo = {
+  id: string;
+  lane: Lane;
+  kind: AnyKind;
+  /** GitLab은 그룹(전체 모드는 "전체 3/21 · 그룹"), 도구는 연결 이름 */
+  group: string;
+  direction: Direction;
+  trigger: "manual" | "auto";
+  startedAt: string;
+  phase: SyncPhase;
+  /** 이번 실행에서 쓰는 항목 수 (compare 단계에서는 0) */
+  items: number;
+  /** write 단계에서 처리한 항목 수 */
+  progress: number;
+};
+
+export type LaneStatus = {
   /** 앞선 실행이 끝나기를 기다리는 요청 수 */
   queued: number;
+  /** 자동 실행이 꺼져 있거나 이 구역이 자동 대상이 아니면 null */
+  nextAutoAt: string | null;
+  /** 가장 최근에 끝난 자동 회차(도구는 그 연결 쌍 이름) */
+  lastAuto: null | { at: string; ok: number; failed: number; secs: number; pair?: string };
+  /** 자동 실행이 돌고 있으면 true(다음 회차는 끝난 뒤부터 센다) */
+  autoRunning: boolean;
+};
+
+/** 지금 무엇이 돌고 있는지, 자동 실행이 언제 도는지. 상단 표시용이며 서버 메모리에만 둔다. */
+export type SyncStatus = {
+  runs: RunInfo[];
+  lanes: Record<Lane, LaneStatus>;
   /** 종류별로 끝난 실행 횟수. 화면은 이 값이 바뀌면 다시 비교한다 */
   done: Partial<Record<AnyKind, number>>;
-  /** 자동 실행이 꺼져 있으면 null */
-  nextAutoAt: string | null;
-  lastAuto: null | { at: string; ok: number; failed: number };
 };
 
-// 스케줄러(instrumentation)와 route handler가 서로 다른 모듈 인스턴스로 로드되어도 같은 값을 보도록 globalThis에 둔다
+/** 구역에 실행 중이거나 기다리는 작업이 있는지 (화면용 순수 함수) */
+export const laneBusy = (s: SyncStatus, lane: Lane) => s.runs.some((r) => r.lane === lane) || s.lanes[lane].queued > 0;
+
+const emptyLane = (): LaneStatus => ({ queued: 0, nextAutoAt: null, lastAuto: null, autoRunning: false });
+
+// 스케줄러(instrumentation)와 route handler가 서로 다른 모듈 인스턴스로 로드되어도 같은 값을 보도록 globalThis에 둔다.
+// 이름을 바꿔(v2) 개발 서버가 옛 모양의 값을 이어 쓰지 않게 한다
 const store = globalThis as typeof globalThis & {
-  __dxStatus?: SyncStatus;
-  __dxSchedule?: { armed: string; since: number };
+  __dxStatus2?: SyncStatus;
+  __dxSchedule3?: Record<string, { armed: string; since: number }>;
 };
 
-export const syncStatus = (store.__dxStatus ??= { running: null, queued: 0, done: {}, nextAutoAt: null, lastAuto: null });
+export const syncStatus = (store.__dxStatus2 ??= {
+  runs: [],
+  lanes: { gitlab: emptyLane(), jenkins: emptyLane(), nexus: emptyLane() },
+  done: {},
+});
 
-const schedule = (store.__dxSchedule ??= { armed: "", since: 0 });
+const schedules = (store.__dxSchedule3 ??= {});
 
 /**
- * 자동 실행 주기를 세기 시작한 시각을 돌려주고, 다음 실행 예정 시각을 맞춘다.
+ * 자동 실행 단위(GitLab 구역, Jenkins·Nexus 연결 쌍)의 주기를 세기 시작한 시각과 다음 실행 예정 시각.
  * 켜거나 주기를 바꾼 시점부터 한 주기를 센다 (켜자마자 전체 동기화가 도는 것을 막는다).
- * 설정을 저장하는 route와 스케줄러가 같은 값을 쓰도록 여기서 관리한다.
+ * active가 false면(자동 대상이 아님) 예정 시각은 null.
  */
-export function armSchedule(o: { syncEnabled: boolean; intervalMinutes: number }): number {
-  const state = `${o.syncEnabled}:${o.intervalMinutes}`;
-  if (state !== schedule.armed) {
-    schedule.armed = state;
-    schedule.since = Date.now();
+export function armSchedule(key: string, o: { syncEnabled: boolean; intervalMinutes: number }, active: boolean): { since: number; nextAt: number | null } {
+  const s = (schedules[key] ??= { armed: "", since: 0 });
+  const state = `${o.syncEnabled}:${o.intervalMinutes}:${active}`;
+  if (state !== s.armed) {
+    s.armed = state;
+    s.since = Date.now();
   }
-  syncStatus.nextAutoAt =
-    o.syncEnabled && o.intervalMinutes > 0 ? new Date(schedule.since + o.intervalMinutes * 60_000).toISOString() : null;
-  return schedule.since;
+  return { since: s.since, nextAt: o.syncEnabled && o.intervalMinutes > 0 && active ? s.since + o.intervalMinutes * 60_000 : null };
 }
 
-/** 자동 실행이 끝난 시각부터 다음 주기를 센다 */
-export function restartSchedule() {
-  schedule.since = Date.now();
+/** 자동 실행이 끝난 시각부터 다음 주기를 센다(실행이 주기보다 길어도 쉬는 시간이 생기게) */
+export function restartSchedule(key: string) {
+  (schedules[key] ??= { armed: "", since: 0 }).since = Date.now();
 }

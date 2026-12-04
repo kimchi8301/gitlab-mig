@@ -1,12 +1,12 @@
 import { ALL_MAPPING, INSTANCE_KINDS } from "./all-groups";
-import { loadConfig } from "./config";
+import { loadConfig, type Config } from "./config";
 import { Ctx, readyConfig } from "./context";
 import { appendHistory } from "./history";
 import { execute } from "./kinds";
 import { topLevelMappings } from "./kinds/all";
-import { armSchedule, restartSchedule, syncStatus } from "./status";
+import { armSchedule, LANES, restartSchedule, syncStatus, type Lane } from "./status";
 import { executeTool, makeToolCtx } from "./tools";
-import { SYNC_ORDER, type Direction, type GroupMapping } from "./types";
+import { SYNC_ORDER, type Direction, type GroupMapping, type Tool } from "./types";
 
 const TICK_MS = 30_000;
 
@@ -16,7 +16,9 @@ const TICK_MS = 30_000;
  */
 const AUTO_DIRECTION: Direction = "forward";
 
-let running = false;
+// 구역마다 따로 돈다: 긴 Jenkins·Nexus 회차가 GitLab 회차를 미루지 않는다(서로의 다음 실행 시각도 따로 센다)
+const g = globalThis as typeof globalThis & { __dxAutoRunning2?: Record<string, boolean> };
+const running = (g.__dxAutoRunning2 ??= {});
 
 /** 자동 동기화 범위에 따라 돌 매핑 목록. 전체 그룹이면 source 최상위 그룹을 같은 경로끼리 짝짓는다 */
 async function autoMappings(): Promise<{ mappings: GroupMapping[]; all: boolean }> {
@@ -25,7 +27,7 @@ async function autoMappings(): Promise<{ mappings: GroupMapping[]; all: boolean 
   return { mappings: (await topLevelMappings(readyConfig(), AUTO_DIRECTION, false)).mappings, all: true };
 }
 
-async function runAll() {
+async function runGitLab() {
   const total = { ok: 0, failed: 0 };
   let plan: Awaited<ReturnType<typeof autoMappings>>;
   try {
@@ -85,58 +87,109 @@ async function runAll() {
   return total;
 }
 
-/** GitLab 다음에 Jenkins·Nexus 연결 쌍을 차례로 돈다. 고른 도구(autoTools)만, source → target 으로만 */
-async function runTools() {
+/** 연결 쌍 하나를 자동으로 돈다(source → target) */
+async function runToolPair(tool: Tool, pairName: string) {
   const total = { ok: 0, failed: 0 };
-  for (const tool of loadConfig().options.autoTools) {
-    for (let i = 0; i < loadConfig()[tool].length; i++) {
-      const cfg = loadConfig();
-      if (!cfg.options.syncEnabled || !cfg.options.intervalMinutes || !cfg.options.autoTools.includes(tool)) return total;
-      const pair = cfg[tool][i];
-      try {
-        const entry = await executeTool(makeToolCtx(cfg, tool, i, AUTO_DIRECTION), undefined, "auto");
-        total.ok += entry.ok;
-        total.failed += entry.failed;
-        if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
-      } catch (e) {
-        total.failed += 1;
-        appendHistory({
-          direction: AUTO_DIRECTION,
-          mapping: { source: pair.name, target: pair.name },
-          kind: tool,
-          trigger: "auto",
-          total: 1,
-          ok: 0,
-          failed: 1,
-          results: [{ key: "auto", title: "자동 동기화", ok: false, action: "실행 실패", message: (e as Error).message }],
-        });
-      }
-    }
+  const cfg = loadConfig();
+  const i = cfg[tool].findIndex((p) => p.name === pairName);
+  if (i < 0) return total;
+  try {
+    const entry = await executeTool(makeToolCtx(cfg, tool, i, AUTO_DIRECTION, pairName), undefined, "auto");
+    total.ok += entry.ok;
+    total.failed += entry.failed;
+    if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
+  } catch (e) {
+    // 회차 도중 스위치를 껐으면 실패로 세지 않는다
+    if (!loadConfig().options.syncEnabled) return total;
+    total.failed += 1;
+    appendHistory({
+      direction: AUTO_DIRECTION,
+      mapping: { source: pairName, target: pairName },
+      kind: tool,
+      trigger: "auto",
+      total: 1,
+      ok: 0,
+      failed: 1,
+      results: [{ key: "auto", title: "자동 동기화", ok: false, action: "실행 실패", message: (e as Error).message }],
+    });
   }
   return total;
 }
 
-async function tick() {
-  if (running) return;
-  const { syncEnabled, intervalMinutes } = loadConfig().options;
-  const since = armSchedule({ syncEnabled, intervalMinutes });
-  if (!syncEnabled || !intervalMinutes || Date.now() - since < intervalMinutes * 60_000) return;
-  running = true;
+/** 이 구역을 자동으로 돌릴지 */
+function laneActive(lane: Lane, cfg: Config) {
+  const o = cfg.options;
+  if (lane === "gitlab") return o.autoKinds.length > 0 && (o.autoScope === "all" || cfg.groupMappings.length > 0);
+  return o.autoTools.includes(lane) && cfg[lane].length > 0;
+}
+
+/**
+ * 자동 실행 단위. GitLab은 구역 하나, Jenkins·Nexus는 연결 쌍 하나씩이다.
+ * 쌍마다 따로 세므로 오래 걸리는 prod 쌍이 dev·stg 쌍의 다음 회차를 미루지 않는다.
+ */
+function unitsOf(lane: Lane, cfg: Config): { key: string; pair?: string }[] {
+  if (lane === "gitlab") return [{ key: "gitlab" }];
+  return cfg[lane].map((p) => ({ key: `${lane}|${p.name}`, pair: p.name }));
+}
+
+/** 구역의 화면 표시(다음 자동 실행 = 쌍들 중 가장 이른 시각, 실행 중 여부)를 맞춘다 */
+function refreshLaneStatus(lane: Lane, cfg: Config) {
+  const active = laneActive(lane, cfg);
+  const times = unitsOf(lane, cfg)
+    .filter((u) => !running[u.key])
+    .map((u) => armSchedule(u.key, cfg.options, active).nextAt)
+    .filter((t): t is number => t !== null);
+  syncStatus.lanes[lane].nextAutoAt = times.length ? new Date(Math.min(...times)).toISOString() : null;
+  syncStatus.lanes[lane].autoRunning = unitsOf(lane, cfg).some((u) => running[u.key]);
+}
+
+async function runUnit(lane: Lane, unit: { key: string; pair?: string }) {
+  running[unit.key] = true;
+  refreshLaneStatus(lane, loadConfig());
+  const started = Date.now();
   try {
-    const gitlab = await runAll();
-    const tools = await runTools();
-    syncStatus.lastAuto = { at: new Date().toISOString(), ok: gitlab.ok + tools.ok, failed: gitlab.failed + tools.failed };
+    const total = lane === "gitlab" ? await runGitLab() : await runToolPair(lane, unit.pair!);
+    syncStatus.lanes[lane].lastAuto = { at: new Date().toISOString(), ...total, secs: Math.round((Date.now() - started) / 1000), pair: unit.pair };
   } finally {
-    running = false;
-    restartSchedule();
-    armSchedule(loadConfig().options);
+    running[unit.key] = false;
+    // 회차가 끝난 시각부터 다음 주기를 센다(회차가 주기보다 길어도 원격 서버가 쉬는 시간을 갖게)
+    restartSchedule(unit.key);
+    refreshLaneStatus(lane, loadConfig());
+  }
+}
+
+function tickLane(lane: Lane) {
+  const cfg = loadConfig();
+  const { syncEnabled, intervalMinutes } = cfg.options;
+  const active = laneActive(lane, cfg);
+  for (const unit of unitsOf(lane, cfg)) {
+    if (running[unit.key]) continue;
+    const { since } = armSchedule(unit.key, cfg.options, active);
+    if (!syncEnabled || !intervalMinutes || !active || Date.now() - since < intervalMinutes * 60_000) continue;
+    // 기다리지 않는다: 같은 구역의 다른 쌍·다른 구역이 다음 확인에서 바로 시작할 수 있게
+    runUnit(lane, unit).catch((e) => console.error(`[자동 동기화:${unit.key}] 실패:`, (e as Error).message));
+  }
+  refreshLaneStatus(lane, cfg);
+}
+
+/** 설정을 바꾼 직후 화면의 다음 실행 시각을 맞춘다(스케줄러는 30초마다 확인) */
+export function rearmSchedules() {
+  const cfg = loadConfig();
+  for (const lane of LANES) refreshLaneStatus(lane, cfg);
+}
+
+function tick() {
+  for (const lane of LANES) {
+    try {
+      tickLane(lane);
+    } catch (e) {
+      // 설정 파일을 읽지 못하는 등의 오류로 타이머가 조용히 죽지 않게 한다
+      console.error(`[자동 동기화:${lane}] 확인 실패:`, (e as Error).message);
+    }
   }
 }
 
 /** 서버 기동 때 한 번 호출한다. 설정은 매 확인마다 다시 읽으므로 주기를 바꿔도 재시작이 필요 없다. */
 export function startScheduler() {
-  setInterval(() => {
-    // 설정 파일을 읽지 못하는 등의 오류로 타이머가 조용히 죽지 않게 한다
-    tick().catch((e) => console.error("[자동 동기화] 확인 실패:", (e as Error).message));
-  }, TICK_MS);
+  setInterval(tick, TICK_MS);
 }

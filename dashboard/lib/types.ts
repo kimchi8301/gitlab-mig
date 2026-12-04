@@ -140,6 +140,12 @@ export type HistoryEntry = {
   failed: number;
   /** 요청했지만 실행 시점에 대상이 아니어서 쓰지 않은 항목 수 */
   skipped?: number;
+  /** 실행당 건수·시간 상한이나 스위치 끄기로 다음 실행으로 넘긴 항목 수(Jenkins·Nexus) */
+  remaining?: number;
+  /** 스위치를 꺼 쓰지 않은 항목 수(실패로 세지 않음) */
+  stopped?: number;
+  /** 이력 파일 크기를 줄이려고 results에서 뺀 성공 항목 수 */
+  omittedResults?: number;
   results: SyncResult[];
 };
 

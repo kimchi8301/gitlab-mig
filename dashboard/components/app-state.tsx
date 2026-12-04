@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, useApi } from "@/lib/client";
-import type { SyncStatus } from "@/lib/status";
+import { laneBusy, LANES, laneOf, type SyncStatus } from "@/lib/status";
 import { KINDS, type AnyKind, type Direction, type Options, type PublicConfig } from "@/lib/types";
 
 export type MappingChoice = number | "all";
@@ -59,7 +59,7 @@ const STATUS_POLL_BUSY_MS = 1000;
 function useSyncStatus() {
   const [state, setState] = useState<{ status: SyncStatus | null; error: boolean }>({ status: null, error: false });
   const [nudge, setNudge] = useState(0);
-  const busy = !!state.status && (!!state.status.running || state.status.queued > 0);
+  const busy = !!state.status && LANES.some((l) => laneBusy(state.status!, l));
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -131,7 +131,7 @@ export function useAppState() {
  * 서버에서 동기화 실행이 끝날 때마다 fn을 부른다 (다른 탭·자동 실행 포함).
  * kind를 주면 그 종류가 끝났을 때만, whenIdle이면 남은 실행이 모두 끝난 뒤에 한 번만 부른다.
  */
-export function useOnSyncDone(fn: () => void, opts: { kind?: AnyKind; whenIdle?: boolean } = {}) {
+export function useOnSyncDone(fn: () => void, opts: { kind?: AnyKind; whenIdle?: boolean; group?: string } = {}) {
   const { status } = useAppState();
   const latest = useRef(fn);
   useEffect(() => {
@@ -143,7 +143,14 @@ export function useOnSyncDone(fn: () => void, opts: { kind?: AnyKind; whenIdle?:
       ? (status.done[opts.kind] ?? 0)
       : // GitLab 화면(개요)은 GitLab 종류가 끝났을 때만 다시 비교한다. Jenkins·Nexus 실행으로 GitLab 전체를 다시 읽지 않게
         KINDS.reduce((a, k) => a + (status.done[k] ?? 0), 0);
-  const waiting = !!opts.whenIdle && !!status && (!!status.running || status.queued > 0);
+  // 기다리는 범위는 그 종류의 구역뿐이다(Jenkins 실행 중이라고 GitLab 개요 갱신을 미루지 않는다). 종류가 없으면 GitLab
+  // group(도구의 연결 이름)을 주면 그 연결의 실행만 기다린다(prod 쌍이 오래 돌아도 dev 표는 바로 갱신)
+  const waiting =
+    !!opts.whenIdle &&
+    !!status &&
+    (opts.group !== undefined
+      ? status.runs.some((r) => r.lane === laneOf(opts.kind!) && r.group === opts.group)
+      : laneBusy(status, laneOf(opts.kind ?? "repos")));
   const seen = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (count === undefined || waiting) return;

@@ -14,7 +14,8 @@ import { credentialIds, FOLDER_CLASS, firstDiff, jobPrefix, keepDestCredentials,
  */
 
 type Item = { path: string; cls: string };
-type Payload = { path: string; cls: string; originXml: string };
+/** planned: 비교 때 본 정규화 설정. 쓰기 직전에 다시 읽어 그 사이 바뀌었으면 쓰지 않는다 */
+type Payload = { path: string; cls: string; originXml: string; planned?: { o: string; d?: string } };
 
 const PARALLEL = 6;
 // Tomcat 은 질의 문자열의 대괄호를 그대로 받지 않는다(400) → 인코딩해서 보낸다
@@ -76,6 +77,7 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
     payload.originXml = originXml;
     const o = normalizeConfig(originXml);
     const d = destXml === null ? undefined : normalizeConfig(destXml);
+    payload.planned = { o, d };
     const changes: Change[] = [];
     const notes = [shortClass(cls)];
     let syncable = true;
@@ -131,10 +133,23 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   // 폴더를 먼저 만들도록 얕은 경로부터 쓴다
   const sorted = [...entries].sort((a, b) => a.payload.path.split("/").length - b.payload.path.split("/").length);
   const known = new Set<string>();
-  return eachEntry(sorted, async ({ item, payload: p }) => {
-    // 실행 직전 대상 설정을 다시 읽어 그 사이 생긴 자격증명도 유지한다. 원본 자격증명 저장소는 보내지 않는다
-    const current = await ctx.dest.text(`${jobPrefix(p.path)}/config.xml`, true);
+  return eachEntry(
+    sorted,
+    async (entry) => {
+    const { item, payload: p } = entry;
+    // 비교와 쓰기 사이(차례 대기·앞 항목 처리 시간)에 바뀐 항목은 쓰지 않는다. 다음 비교에서 다시 판단한다
+    const [originNow, current] = await Promise.all([
+      ctx.origin.text(`${jobPrefix(p.path)}/config.xml`, true),
+      ctx.dest.text(`${jobPrefix(p.path)}/config.xml`, true),
+    ]);
+    if (originNow === null || normalizeConfig(originNow) !== p.planned?.o) throw new Error("비교 이후 원본이 바뀌어 쓰지 않음(다시 비교 후 실행)");
+    if (item.status === "missing" && current !== null) throw new Error("비교 이후 대상에 생겨 쓰지 않음(다시 비교 후 실행)");
+    if (item.status === "different" && (current === null || normalizeConfig(current) !== p.planned?.d)) {
+      throw new Error("비교 이후 대상이 바뀌었거나 사라져 쓰지 않음(다시 비교 후 실행)");
+    }
+    // 대상의 자격증명 저장소는 유지하고 원본 자격증명 저장소는 보내지 않는다
     const body = keepDestCredentials(p.originXml, current ?? undefined);
+    let action: string;
     if (current === null) {
       await ensureFolder(ctx, parentOf(p.path), known);
       await ctx.dest.request("POST", `${jobPrefix(parentOf(p.path))}/createItem?name=${encodeURIComponent(nameOf(p.path))}`, {
@@ -142,11 +157,18 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
         headers: XML,
       });
       known.add(p.path);
-      return item.status === "missing" ? "생성" : "다시 생성";
+      action = "생성";
+    } else {
+      await ctx.dest.request("POST", `${jobPrefix(p.path)}/config.xml`, { body, headers: XML });
+      action = "설정 갱신";
     }
-    await ctx.dest.request("POST", `${jobPrefix(p.path)}/config.xml`, { body, headers: XML });
-    return "설정 갱신";
-  });
+    // 쓴 직후 대상을 다시 읽어 기준선으로 남길 값을 만든다(2.580은 받은 설정을 다시 직렬화하므로 쓴 글자와 다르다)
+    const written = await ctx.dest.text(`${jobPrefix(p.path)}/config.xml`, true);
+    if (written !== null) entry.after = { origin: { config: p.planned.o }, dest: { config: normalizeConfig(written) } };
+    return action;
+    },
+    () => ctx.run && ctx.run.progress++,
+  );
 }
 
 export const jenkins: ToolModule<Payload> = { plan, apply };

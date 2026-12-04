@@ -927,36 +927,78 @@ async function main() {
   }
 
   // ===================== 공통 =====================
-  await scenario(18, "실행 상태 표시와 Jenkins·Nexus 동시 요청 직렬화", async () => {
+  await scenario(18, "구역 격리: Nexus 대용량 쓰기 중 Jenkins 가 기다리지 않고, 같은 대상은 차례로", async () => {
     await setOpts({ syncEnabled: true });
     const base = `e2e/${RID}/conc`;
-    await mapLimit([...Array(4).keys()], 4, (i) => nxPut("s", "raw-e2e", `${base}/big${i}.bin`, crypto.randomBytes(8 * 1024 * 1024)));
+    // Jenkins 실행(수 초)보다 확실히 길게: 16MB × 8
+    await mapLimit([...Array(8).keys()], 4, (i) => nxPut("s", "raw-e2e", `${base}/big${i}.bin`, crypto.randomBytes(16 * 1024 * 1024)));
     for (let i = 0; i < 5; i++) await jCreate("s", `${P}-conc${i}`, freestyle(`conc ${i}`));
     const seen = [];
     let polling = true;
     const poller = (async () => {
       while (polling) {
         const s = (await api("GET", "/api/status")).json;
-        seen.push({ kind: s.running?.kind ?? null, phase: s.running?.phase, queued: s.queued });
+        seen.push({ lanes: (s.runs ?? []).map((r) => r.lane), nexusQueued: s.lanes?.nexus?.queued ?? 0, phases: (s.runs ?? []).map((r) => r.phase) });
         await sleep(100);
       }
     })();
-    const [a, b] = await Promise.all([sync("nexus"), sync("jenkins")]);
+    const t0 = Date.now();
+    const done = {};
+    // 같은 Nexus 대상에 두 번(두 번째는 차례 대기), Jenkins 한 번을 한꺼번에 보낸다
+    const [a, a2, b] = await Promise.all([
+      sync("nexus").then((r) => ((done.nexus = Date.now() - t0), r)),
+      sync("nexus").then((r) => ((done.nexus2 = Date.now() - t0), r)),
+      sync("jenkins").then((r) => ((done.jenkins = Date.now() - t0), r)),
+    ]);
     polling = false;
     await poller;
-    const kinds = new Set(seen.map((s) => s.kind).filter(Boolean));
-    const maxQueued = Math.max(...seen.map((s) => s.queued));
-    ok(kinds.has("nexus") && kinds.has("jenkins"), `running.kind 관측: ${[...kinds].join(",")}`);
-    ok(maxQueued >= 1, `대기(queued) 관측 안 됨: ${maxQueued}`);
-    // 11번의 릴리스 재배포 차단 항목은 매번 실패로 남으므로 이번에 만든 항목만 본다
+    const both = seen.some((s) => s.lanes.includes("nexus") && s.lanes.includes("jenkins"));
+    const nexusAtOnce = Math.max(...seen.map((s) => s.lanes.filter((l) => l === "nexus").length));
+    const maxQueued = Math.max(...seen.map((s) => s.nexusQueued));
+    ok(both, `Jenkins·Nexus 가 동시에 관측되지 않음(구역 격리 실패): ${JSON.stringify(seen.slice(0, 5))}`);
+    ok(nexusAtOnce === 1 && maxQueued >= 1, `같은 Nexus 대상은 차례로여야 함: 동시 ${nexusAtOnce}, 대기 최대 ${maxQueued}`);
+    ok(done.jenkins < done.nexus2, `Jenkins 가 Nexus 뒤에 끝남(기다림 의심): ${JSON.stringify(done)}`);
     const mine = (x) => x.key.includes(`${RID}/conc`) || x.key.includes(`${P}-conc`);
-    ok(a.results.filter(mine).length === 4 && b.results.filter(mine).length === 5, `동시 실행 결과 건수: nexus ${a.results.filter(mine).length}, jenkins ${b.results.filter(mine).length}`);
-    ok([...a.results, ...b.results].filter(mine).every((x) => x.ok), `동시 실행 실패: ${JSON.stringify([...a.results, ...b.results].filter((x) => mine(x) && !x.ok))}`);
-    // 두 실행이 겹치지 않았는지: 관측 순서에서 kind 가 바뀐 횟수
-    const seq = seen.map((s) => s.kind).filter(Boolean).filter((k, i, arr) => i === 0 || arr[i - 1] !== k);
-    ok(seq.length === 2, `실행이 번갈아 관측됨(겹침 의심): ${seq.join("→")}`);
-    const phases = [...new Set(seen.map((s) => s.phase).filter(Boolean))];
-    return { evidence: `관측 순서 ${seq.join("→")}, queued 최대 ${maxQueued}, 단계 ${phases.join("/")}, 둘 다 실패 0 (nexus ok=${a.ok}, jenkins ok=${b.ok})` };
+    ok(a.results.filter(mine).length === 8 && b.results.filter(mine).length === 5, `결과 건수: nexus ${a.results.filter(mine).length}, jenkins ${b.results.filter(mine).length}`);
+    ok([...a.results, ...b.results].filter(mine).every((x) => x.ok), `실패: ${JSON.stringify([...a.results, ...b.results].filter((x) => mine(x) && !x.ok))}`);
+    ok(a2.results.filter(mine).length === 0, `두 번째 Nexus 실행이 이미 쓴 파일을 다시 씀: ${a2.results.filter(mine).length}`);
+    metrics.isolation = done;
+    const phases = [...new Set(seen.flatMap((s) => s.phases))];
+    return { evidence: `완료(ms) jenkins=${done.jenkins} nexus=${done.nexus} nexus2=${done.nexus2}, 동시 관측 O, 같은 대상 동시 ${nexusAtOnce}·대기 최대 ${maxQueued}, 단계 ${phases.join("/")}` };
+  });
+
+  await scenario(22, "실행당 상한·도중 중단: 상한만큼 쓰고 나머지는 다음 실행, 비교·쓰기 도중 스위치를 끄면 남은 항목 중단", async () => {
+    const cap = Number(process.env.EXPECT_NEXUS_MAX ?? 300);
+    const n = cap * 2 + 60;
+    const base = `e2e/${RID}/cap`;
+    await mapLimit([...Array(n).keys()], 8, (i) => nxPut("s", "raw-e2e", `${base}/f${i}.txt`, Buffer.from(`cap ${i}`)));
+    await setOpts({ syncEnabled: true });
+    const mine = (x) => x.key.includes(`${RID}/cap/`);
+    const r1 = await sync("nexus");
+    const w1 = r1.results.filter((x) => mine(x) && x.ok).length;
+    ok(w1 <= cap && r1.remaining > 0, `상한 적용 안 됨: 쓴 ${w1}, remaining ${r1.remaining}`);
+    // 다음 실행을 시작하고 1초 뒤 끈다(쓰기 단계 도중)
+    const p2 = sync("nexus");
+    await sleep(1000);
+    await setOpts({ syncEnabled: false });
+    const r2 = await p2;
+    const stopped = r2.results.filter((x) => mine(x) && x.action === "중단").length;
+    const w2 = r2.results.filter((x) => mine(x) && x.ok).length;
+    ok(stopped > 0 && (r2.stopped ?? 0) === stopped && r2.failed === r2.results.filter((x) => !x.ok && x.action !== "중단").length, `스위치를 꺼도 멈추지 않음: 쓴 ${w2}, 중단 ${stopped}, stopped=${r2.stopped}, failed=${r2.failed}`);
+    await setOpts({ syncEnabled: true });
+    // 남은 것을 이어 쓴다(실행당 상한 때문에 여러 번)
+    let runs = 0;
+    let wRest = 0;
+    for (; runs < 5; runs++) {
+      const r = await sync("nexus");
+      wRest += r.results.filter((x) => mine(x) && x.ok).length;
+      if (!r.remaining) break;
+    }
+    const d = await diff("nexus");
+    const left = d.items.filter((i) => i.key.includes(`${RID}/cap/`) && i.status !== "same");
+    ok(!left.length, `이어 쓴 뒤에도 남은 차이: ${left.length}`);
+    ok(w1 + w2 + wRest === n, `쓴 건수 합계 ${w1}+${w2}+${wRest} ≠ ${n}`);
+    return { evidence: `1차 ${w1}건(남음 ${r1.remaining}), 2차 1초 뒤 끔 → 쓴 ${w2}·중단 ${stopped}, 이어서 ${runs + 1}회 ${wRest}건 → 차이 0` };
   });
 
   await scenario(17, "자동 동기화(1분) Jenkins·Nexus, 충돌 제외(스케줄러 첫 실행 뒤 생긴 기준선 포함), 끄면 멈춤", async () => {

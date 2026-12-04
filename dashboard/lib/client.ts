@@ -10,6 +10,8 @@ export type DiffResponse = {
   pair?: string;
   /** 동일 항목이 많아 items에서 뺐으면 true (건수는 summary.same) */
   sameOmitted?: boolean;
+  /** 차이 항목이 많아 items에서 잘라낸 건수(도구) */
+  truncated?: number;
   /** 전체 그룹 모드면 root는 빈 문자열이고 항목의 scopeRel에 루트 포함 경로가 들어 있다 */
   origin: { side: Side; url: string; root: string };
   dest: { side: Side; url: string; root: string };
@@ -21,20 +23,31 @@ export type DiffResponse = {
   items: DiffItem[];
 };
 
-// 비교 요청은 수 초~수십 초가 걸린다. 개요 화면처럼 여러 개를 한꺼번에 보내면 브라우저의 호스트당 연결 수(6개)를
+// 비교 요청은 수 초~수십 분이 걸린다. 개요 화면처럼 여러 개를 한꺼번에 보내면 브라우저의 호스트당 연결 수(6개)를
 // 다 써서 스위치·동기화 버튼의 요청이 뒤로 밀리므로, 비교는 동시에 두 개까지만 보낸다.
-const MAX_PARALLEL_DIFFS = 2;
-let activeDiffs = 0;
-const waitingDiffs: (() => void)[] = [];
+// 자리는 구역(GitLab·Jenkins·Nexus)마다 따로 둬, 오래 걸리는 Nexus 비교가 GitLab 비교를 줄 세우지 않게 한다(합계 최대 4개).
+const MAX_PARALLEL_DIFFS = { gitlab: 2, jenkins: 1, nexus: 1 } as const;
+type SlotLane = keyof typeof MAX_PARALLEL_DIFFS;
+const slots: Record<SlotLane, { active: number; waiting: (() => void)[] }> = {
+  gitlab: { active: 0, waiting: [] },
+  jenkins: { active: 0, waiting: [] },
+  nexus: { active: 0, waiting: [] },
+};
 
-async function diffSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (activeDiffs >= MAX_PARALLEL_DIFFS) await new Promise<void>((resolve) => waitingDiffs.push(resolve));
-  activeDiffs++;
+const laneOfUrl = (url: string): SlotLane => {
+  const kind = new URLSearchParams(url.split("?")[1] ?? "").get("kind");
+  return kind === "jenkins" || kind === "nexus" ? kind : "gitlab";
+};
+
+async function diffSlot<T>(lane: SlotLane, fn: () => Promise<T>): Promise<T> {
+  const s = slots[lane];
+  if (s.active >= MAX_PARALLEL_DIFFS[lane]) await new Promise<void>((resolve) => s.waiting.push(() => resolve()));
+  s.active++;
   try {
     return await fn();
   } finally {
-    activeDiffs--;
-    waitingDiffs.shift()?.();
+    s.active--;
+    s.waiting.shift()?.();
   }
 }
 
@@ -42,7 +55,7 @@ type Init = { method: string; body?: unknown; signal?: AbortSignal };
 
 export function api<T>(url: string, init?: Init): Promise<T> {
   if (!url.startsWith("/api/diff")) return request<T>(url, init);
-  return diffSlot(() => {
+  return diffSlot(laneOfUrl(url), () => {
     // 차례를 기다리는 동안 화면이 바뀌어 필요 없어진 요청은 보내지 않는다
     init?.signal?.throwIfAborted();
     return request<T>(url, init);

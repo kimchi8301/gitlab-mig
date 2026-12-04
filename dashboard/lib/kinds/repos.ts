@@ -1,4 +1,5 @@
-import { joinPath, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
+import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
+import { isStopped } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
 import { fetchOrigin, lsRemote, pushRefs } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
@@ -132,6 +133,11 @@ export const repos: KindModule<Payload> = {
     }
     const results: SyncResult[] = [];
     for (const [rel, group] of byProject) {
+      // 스위치를 끄면 남은 프로젝트는 쓰지 않는다
+      if (isStopped()) {
+        for (const e of group) results.push({ key: e.item.key, title: `${rel} · ${e.item.title}`, ok: false, action: STOPPED, message: "동기화 스위치를 꺼 쓰지 않음" });
+        continue;
+      }
       const pair = group[0].payload.pair;
       const origin = pair.origin!;
       if (!Number.isInteger(origin.id)) throw new Error(`프로젝트 id가 숫자가 아닙니다: ${String(origin.id)}`);

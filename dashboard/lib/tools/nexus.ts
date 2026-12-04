@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { eachEntry, type Entry } from "../context";
 import { pairByKey, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
@@ -15,7 +16,8 @@ import { ToolError, type ToolHttp } from "./http";
 
 type Repo = { name: string; format: string; type: string };
 type Asset = { path: string; sha1?: string; md5?: string; size?: number };
-type Payload = { repo: string; path: string };
+/** plannedDest: 비교 때 본 대상 체크섬(없으면 null). 메타데이터는 쓰기 직전에 다시 확인한다 */
+type Payload = { repo: string; path: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean } };
 
 /** 경로에 PUT 해서 올릴 수 있는 형식 */
 export const PUT_FORMATS = new Set(["maven2", "raw"]);
@@ -138,7 +140,12 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
             syncable: !!p.origin && !blocked && comparable,
             note,
           },
-          payload: { repo: repo.name, path: p.key },
+          payload: {
+            repo: repo.name,
+            path: p.key,
+            plannedDest: p.dest ?? null,
+            has: { sha1: !!p.origin?.sha1, md5: !!p.origin?.md5 },
+          },
           snap: p.origin && comparable ? { origin: sum(p.origin), dest: p.dest ? sum(p.dest) : undefined } : undefined,
         };
       });
@@ -146,41 +153,87 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
   return [...notes, ...perRepo.flat()];
 }
 
+/** 내려받는 내용을 그대로 흘려보내며 SHA-1·MD5를 계산한다. 쓴 내용의 체크섬으로 확인 단계의 목록 재조회를 대신한다 */
+function hashing(body: ReadableStream<Uint8Array> | null) {
+  const sha1 = createHash("sha1");
+  const md5 = createHash("md5");
+  const stream = (body ?? new Blob([]).stream()).pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) {
+        sha1.update(chunk);
+        md5.update(chunk);
+        c.enqueue(chunk);
+      },
+    }),
+  );
+  return { stream, digest: () => ({ sha1: sha1.digest("hex"), md5: md5.digest("hex") }) };
+}
+
+async function checksumOf(ctx: ToolCtx, url: string): Promise<Asset | null> {
+  const res = await ctx.dest.request("GET", url, { allow404: true, timeoutMs: FILE_TIMEOUT_MS });
+  if (!res) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { path: url, sha1: createHash("sha1").update(buf).digest("hex"), md5: createHash("md5").update(buf).digest("hex") };
+}
+
 async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const sorted = [...entries].sort((a, b) => Number(isMetadata(a.payload.path)) - Number(isMetadata(b.payload.path)));
   // 대상에 없던 내용 파일을 올리지 못한 디렉터리(과 그 상위)의 메타데이터는 올리지 않는다. 없는 버전을 가리키게 되기 때문이다.
   // 이미 있던 파일의 덮어쓰기 실패(재배포 금지 등)는 그 버전이 대상에 있으므로 메타데이터를 막지 않는다
   const failedDirs: string[] = [];
-  return eachEntry(sorted, async ({ item, payload: p }) => {
-    if (isMetadata(p.path)) {
-      const dir = dirOf(p.path);
-      if (failedDirs.some((d) => d === dir || d.startsWith(`${dir}/`))) {
-        throw new Error("같은 디렉터리의 내용 파일이 실패해 메타데이터를 올리지 않음");
-      }
-    }
-    try {
+  return eachEntry(
+    sorted,
+    async (entry) => {
+      const { item, payload: p } = entry;
       const url = assetUrl(p.repo, p.path);
-      const src = (await ctx.origin.request("GET", url, { timeoutMs: FILE_TIMEOUT_MS }))!;
-      try {
-        // 원본 Content-Type 을 그대로 보내면 form 형식일 때 서버가 본문을 폼으로 읽어 버린다
-        await ctx.dest.request("PUT", url, {
-          body: src.body ?? "",
-          headers: { "Content-Type": "application/octet-stream" },
-          timeoutMs: FILE_TIMEOUT_MS,
-        });
-      } catch (e) {
-        await src.body?.cancel().catch(() => undefined);
-        if (e instanceof ToolError && (e.status === 400 || e.status === 409) && item.status === "different") {
-          e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
+      if (isMetadata(p.path)) {
+        const dir = dirOf(p.path);
+        if (failedDirs.some((d) => d === dir || d.startsWith(`${dir}/`))) {
+          throw new Error("같은 디렉터리의 내용 파일이 실패해 메타데이터를 올리지 않음");
         }
+        // 메타데이터는 대상 CI가 배포하며 바꿀 수 있다. 비교 이후 대상이 바뀌었으면 덮어써 대상 버전을 지우지 않게 쓰지 않는다(작은 파일이라 비용이 적다)
+        const now = await checksumOf(ctx, url);
+        const planned = p.plannedDest;
+        const changed = planned ? !now || checksumDiff(planned, now) !== null : now !== null;
+        if (changed) throw new Error("비교 이후 대상 메타데이터가 바뀌어 쓰지 않음(다시 비교 후 실행)");
+      }
+      let sums: { sha1: string; md5: string };
+      try {
+        const src = (await ctx.origin.request("GET", url, { timeoutMs: FILE_TIMEOUT_MS }))!;
+        const h = hashing(src.body);
+        try {
+          // 원본 Content-Type 을 그대로 보내면 form 형식일 때 서버가 본문을 폼으로 읽어 버린다
+          await ctx.dest.request("PUT", url, {
+            body: h.stream,
+            headers: { "Content-Type": "application/octet-stream" },
+            timeoutMs: FILE_TIMEOUT_MS,
+          });
+        } catch (e) {
+          await src.body?.cancel().catch(() => undefined);
+          if (e instanceof ToolError && (e.status === 400 || e.status === 409) && item.status === "different") {
+            e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
+          }
+          throw e;
+        }
+        sums = h.digest();
+      } catch (e) {
+        if (!isMetadata(p.path) && item.status === "missing") failedDirs.push(dirOf(p.path));
         throw e;
       }
-    } catch (e) {
-      if (!isMetadata(p.path) && item.status === "missing") failedDirs.push(dirOf(p.path));
-      throw e;
-    }
-    return item.status === "missing" ? "업로드" : "덮어씀";
-  });
+      // 확인: 쓴 내용의 체크섬을 양쪽 값으로 남긴다(원본에서 그 순간 받은 내용 = 대상에 쓴 내용).
+      // 목록에 없던 종류의 체크섬은 비교 값과 모양을 맞추려고 비운다
+      const snap = { sha1: p.has?.sha1 ? sums.sha1 : "", md5: p.has?.md5 ? sums.md5 : "" };
+      // 메타데이터는 대상이 받은 뒤 다시 만들 수 있어, 작은 파일이니 대상 값을 다시 읽어 남긴다
+      let destSnap = snap;
+      if (isMetadata(p.path)) {
+        const now = await checksumOf(ctx, url);
+        if (now) destSnap = { sha1: p.has?.sha1 ? now.sha1! : "", md5: p.has?.md5 ? now.md5! : "" };
+      }
+      entry.after = { origin: snap, dest: destSnap };
+      return item.status === "missing" ? "업로드" : "덮어씀";
+    },
+    () => ctx.run && ctx.run.progress++,
+  );
 }
 
 export const nexus: ToolModule<Payload> = { plan, apply };

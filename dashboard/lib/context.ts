@@ -1,4 +1,5 @@
 import { loadConfig, type Config } from "./config";
+import { isStopped, overBudget, stopGeneration } from "./lanes";
 import type { Stamps } from "./conflict";
 import { enc, GitLab } from "./gitlab";
 import type { Direction, DiffItem, GroupMapping, SyncResult } from "./types";
@@ -42,6 +43,8 @@ export type Entry<P> = {
   /** 비교한 필드 값. 양쪽에 다 있는 항목에만 dest가 있고, 충돌 판정과 기준선 기록에 쓴다 */
   snap?: { origin: Record<string, unknown>; dest?: Record<string, unknown> };
   stamps?: Stamps;
+  /** 쓴 직후 다시 읽은(또는 쓴 내용으로 계산한) 양쪽 값. 도구 실행기가 이 값으로 기준선을 남긴다 */
+  after?: { origin: Record<string, unknown>; dest: Record<string, unknown> };
 };
 
 export type KindModule<P> = {
@@ -184,19 +187,32 @@ export function makeCtx(mappingIndex: number, direction: Direction): Ctx {
   return new Ctx(cfg, direction, mapping);
 }
 
+/** 스위치를 꺼 쓰지 않은 항목의 action. 실패로 세지 않는다 */
+export const STOPPED = "중단";
+
 /** 항목별로 순서대로 실행하고 실패를 결과로 모은다 */
 export async function eachEntry<P>(
   entries: Entry<P>[],
   fn: (entry: Entry<P>) => Promise<string>,
+  onEach?: () => void,
 ): Promise<SyncResult[]> {
   const out: SyncResult[] = [];
+  // 실행 도중(비교 단계 포함) 동기화 스위치를 끄면 남은 항목은 쓰지 않는다(이미 쓰는 중인 항목 하나는 끝낸다).
+  // 시간 예산을 넘기면 남은 항목은 결과 없이 두고 다음 실행에서 이어 쓴다
+  const gen = stopGeneration();
   for (const entry of entries) {
     const base = { key: entry.item.key, title: `${entry.item.scope ? entry.item.scope + " · " : ""}${entry.item.title}` };
+    if (isStopped(gen)) {
+      out.push({ ...base, ok: false, action: STOPPED, message: "동기화 스위치를 꺼 쓰지 않음" });
+      continue;
+    }
+    if (overBudget()) break;
     try {
       out.push({ ...base, ok: true, action: await fn(entry) });
     } catch (e) {
       out.push({ ...base, ok: false, action: "실패", message: (e as Error).message });
     }
+    onEach?.();
   }
   return out;
 }

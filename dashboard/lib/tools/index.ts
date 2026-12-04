@@ -1,10 +1,9 @@
 import { getBaseline, setBaselines, type Baseline } from "../baseline";
 import { conflictReason, hashSnap, type Snap } from "../conflict";
 import { loadConfig, type Config } from "../config";
-import { UserError, type Entry } from "../context";
+import { STOPPED, UserError, type Entry } from "../context";
 import { appendHistory } from "../history";
-import { serialized } from "../kinds";
-import { syncStatus, type SyncPhase } from "../status";
+import { runInLane, setBudget, setPhase } from "../lanes";
 import { TOOLS, type DiffItem, type Direction, type HistoryEntry, type Tool } from "../types";
 import { ToolCtx, type ToolModule } from "./context";
 import { jenkins } from "./jenkins";
@@ -38,21 +37,39 @@ export function makeToolCtx(cfg: Config, tool: Tool, pairIndex: number, directio
 
 const baselineKey = (ctx: ToolCtx, key: string) => `${ctx.tool}|${ctx.pair.name}|${key}`;
 
+/**
+ * 기준선에 남길 값. Jenkins 설정은 해시로 줄이고, Nexus 체크섬은 이미 해시라 그대로 둔다
+ * (수십만 건을 다시 해시하는 동안 이벤트 루프가 수 초씩 멈춰 다른 구역 요청이 밀리지 않게)
+ */
+const toSnap = (tool: Tool, fields: Record<string, unknown>): Snap =>
+  tool === "nexus" ? Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v ?? "")])) : hashSnap(fields);
+
 function snapshot(ctx: ToolCtx, e: Entry<unknown>): Baseline | undefined {
   if (!e.snap?.dest) return undefined;
   const { origin, dest } = ctx.sides();
-  return { [origin]: hashSnap(e.snap.origin), [dest]: hashSnap(e.snap.dest) };
+  return { [origin]: toSnap(ctx.tool, e.snap.origin), [dest]: toSnap(ctx.tool, e.snap.dest) };
 }
 
-const sameSnap = (a: Snap | undefined, b: Snap | undefined) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+const sameSnap = (a: Snap | undefined, b: Snap | undefined) => {
+  if (!a || !b) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+};
+
+/** 큰 목록을 처리하는 동안 다른 요청(다른 구역·상태 폴링)이 끼어들 틈을 준다 */
+const YIELD_EVERY = 2000;
+const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 
 export const NO_BASELINE = "기준선 없음";
 
 async function plan(ctx: ToolCtx, only?: ReadonlySet<string>) {
+  const observedAt = Date.now();
   const entries = await MODULES[ctx.tool].plan(ctx, only);
   const { origin, dest } = ctx.sides();
   const fresh: [string, Baseline][] = [];
+  let n = 0;
   for (const e of entries) {
+    if (++n % YIELD_EVERY === 0) await yieldLoop();
     const key = baselineKey(ctx, e.item.key);
     const base = getBaseline(key, ctx.tool);
     if (e.item.status === "missing") {
@@ -75,24 +92,30 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>) {
       }
     }
   }
-  setBaselines(fresh, ctx.tool);
+  setBaselines(fresh, ctx.tool, observedAt);
   return entries;
 }
+
+const laneKey = (ctx: ToolCtx) => `${ctx.tool}|${ctx.dest.url}`;
 
 /**
  * 양쪽에 다 있는 항목의 지금 상태를 "맞춰진 상태"로 기준선에 남긴다(원격에는 쓰지 않는다).
  * 백업·복원 직후, 차이가 형식(플러그인 직렬화 등)뿐일 때 쓴다. 그 사이 원본에서 바뀐 내용이 있으면 그것도 맞춘 것으로 보게 되므로 차이를 먼저 확인한다.
+ * 같은 대상에 쓰는 동기화와 겹치지 않게 같은 차례(구역 키) 안에서 돈다.
  */
-export async function adoptBaseline(ctx: ToolCtx, keys?: string[]): Promise<{ adopted: number }> {
-  const wanted = keys ? new Set(keys) : undefined;
-  const updates: [string, Baseline][] = [];
-  for (const e of await MODULES[ctx.tool].plan(ctx, wanted)) {
-    if (wanted && !wanted.has(e.item.key)) continue;
-    const snap = snapshot(ctx, e);
-    if (snap) updates.push([baselineKey(ctx, e.item.key), snap]);
-  }
-  setBaselines(updates, ctx.tool);
-  return { adopted: updates.length };
+export function adoptBaseline(ctx: ToolCtx, keys?: string[]): Promise<{ adopted: number }> {
+  return runInLane(ctx.tool, laneKey(ctx), { kind: ctx.tool, group: ctx.pair.name, direction: ctx.direction, trigger: "manual" }, async () => {
+    const observedAt = Date.now();
+    const wanted = keys ? new Set(keys) : undefined;
+    const updates: [string, Baseline][] = [];
+    for (const e of await MODULES[ctx.tool].plan(ctx, wanted)) {
+      if (wanted && !wanted.has(e.item.key)) continue;
+      const snap = snapshot(ctx, e);
+      if (snap) updates.push([baselineKey(ctx, e.item.key), snap]);
+    }
+    setBaselines(updates, ctx.tool, observedAt);
+    return { adopted: updates.length };
+  });
 }
 
 export async function runToolDiff(ctx: ToolCtx): Promise<DiffItem[]> {
@@ -101,8 +124,23 @@ export async function runToolDiff(ctx: ToolCtx): Promise<DiffItem[]> {
 
 const writable = (i: DiffItem) => i.syncable && (i.status === "missing" || i.status === "different");
 
-const step = (phase: SyncPhase, items: number) => {
-  if (syncStatus.running) Object.assign(syncStatus.running, { phase, items });
+const envInt = (name: string, fallback: number) => {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+};
+
+/**
+ * 실행 한 번의 쓰기 상한(전체·자동 동기화). 건수와 시간 중 먼저 닿는 쪽에서 멈추고, 나머지는 다음 실행(자동이면 다음 주기)에 이어서 한다.
+ * 고른 항목(keys) 실행에는 건수 상한을 적용하지 않는다(시간 예산은 적용).
+ * Nexus는 실행마다 목록 전체를 다시 읽으므로(3.18은 페이지당 10건) 건수를 크게, 시간으로 끊는다.
+ */
+export const MAX_ITEMS_PER_RUN: Record<Tool, number> = {
+  jenkins: envInt("DX_JENKINS_MAX_ITEMS", 300),
+  nexus: envInt("DX_NEXUS_MAX_ITEMS", 20000),
+};
+export const MAX_MINUTES_PER_RUN: Record<Tool, number> = {
+  jenkins: envInt("DX_JENKINS_MAX_MINUTES", 20),
+  nexus: envInt("DX_NEXUS_MAX_MINUTES", 30),
 };
 
 /** 동기화를 실행하고 이력에 남길 내용을 돌려준다(기록은 호출자가 한다) */
@@ -114,53 +152,51 @@ export function executeTool(ctx: ToolCtx, keys?: string[], trigger: "manual" | "
   if (ctx.direction === "reverse" && !keys?.length) {
     throw new UserError("역방향(온프레미스에 쓰기)은 항목을 직접 골라 선택 동기화로만 실행합니다.");
   }
-  syncStatus.queued++;
-  return serialized(async () => {
-    syncStatus.queued--;
-    if (!loadConfig().options.syncEnabled) throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
-    syncStatus.running = {
-      kind: ctx.tool,
-      group: ctx.pair.name,
-      direction: ctx.direction,
-      trigger,
-      startedAt: new Date().toISOString(),
-      phase: "compare",
-      items: 0,
-    };
-    try {
+  // 같은 대상 서버에 쓰는 실행만 차례로 돈다. 다른 구역(GitLab·다른 도구)과 다른 대상 서버의 연결 쌍은 기다리지 않는다
+  return runInLane(
+    ctx.tool,
+    laneKey(ctx),
+    { kind: ctx.tool, group: ctx.pair.name, direction: ctx.direction, trigger },
+    async (run) => {
+      ctx.run = run;
       const mod = MODULES[ctx.tool];
       const wanted = keys ? new Set(keys) : undefined;
-      const chosen = (await plan(ctx, wanted)).filter((e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict));
-      step("write", chosen.length);
+      const all = (await plan(ctx, wanted)).filter((e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict));
+      const limit = wanted ? all.length : MAX_ITEMS_PER_RUN[ctx.tool];
+      const chosen = all.slice(0, limit);
+      setPhase(run, "write", chosen.length);
+      setBudget(MAX_MINUTES_PER_RUN[ctx.tool]);
       const results = await mod.apply(ctx, chosen);
-      const done = new Set(results.filter((r) => r.ok).map((r) => r.key));
-      if (done.size) {
-        step("verify", chosen.length);
-        // 쓴 항목을 다시 읽어 그 상태를 기준선으로 남긴다. 대상이 다시 직렬화해 글자가 달라도
-        // 이 쌍이 그대로인 동안은 맞춰진 상태로 본다(같은 항목을 매 회차 다시 쓰지 않게)
-        const after = new ToolCtx(ctx.cfg, ctx.tool, ctx.direction, ctx.pair);
-        const updates: [string, Baseline][] = [];
-        for (const e of await mod.plan(after, done)) {
-          const snap = done.has(e.item.key) ? snapshot(after, e) : undefined;
-          if (snap) updates.push([baselineKey(after, e.item.key), snap]);
-        }
-        setBaselines(updates, ctx.tool);
+      const ok = new Set(results.filter((r) => r.ok).map((r) => r.key));
+      const stopped = results.filter((r) => r.action === STOPPED).length;
+      // 확인: 모듈이 항목마다 쓴 직후 다시 읽은 상태(after)를 기준선으로 남긴다. 목록 전체를 다시 읽지 않는다.
+      // 대상이 다시 직렬화해 글자가 달라도 이 쌍이 그대로인 동안은 맞춰진 상태로 본다(같은 항목을 매 회차 다시 쓰지 않게)
+      setPhase(run, "verify", chosen.length);
+      const updates: [string, Baseline][] = [];
+      const { origin, dest } = ctx.sides();
+      for (const e of chosen) {
+        if (!ok.has(e.item.key) || !e.after) continue;
+        updates.push([baselineKey(ctx, e.item.key), { [origin]: toSnap(ctx.tool, e.after.origin), [dest]: toSnap(ctx.tool, e.after.dest) }]);
       }
+      setBaselines(updates, ctx.tool, run.startedAt ? Date.parse(run.startedAt) : Date.now());
       return {
         direction: ctx.direction,
         mapping: { source: ctx.pair.name, target: ctx.pair.name },
         kind: ctx.tool,
         total: results.length,
-        ok: done.size,
-        failed: results.length - done.size,
+        ok: ok.size,
+        failed: results.filter((r) => !r.ok && r.action !== STOPPED).length,
+        stopped: stopped || undefined,
         skipped: wanted ? Math.max(0, wanted.size - chosen.length) : 0,
+        // 건수 상한·시간 예산·스위치 끄기로 이번에 쓰지 못하고 다음 실행으로 넘긴 항목
+        remaining: all.length - (results.length - stopped),
         results,
       };
-    } finally {
-      syncStatus.running = null;
-      syncStatus.done[ctx.tool] = (syncStatus.done[ctx.tool] ?? 0) + 1;
-    }
-  });
+    },
+    () => {
+      if (!loadConfig().options.syncEnabled) throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
+    },
+  );
 }
 
 export async function runToolSync(ctx: ToolCtx, keys?: string[]): Promise<HistoryEntry> {

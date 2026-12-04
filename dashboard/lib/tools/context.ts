@@ -1,5 +1,6 @@
 import type { Config } from "../config";
 import type { Entry } from "../context";
+import type { RunInfo } from "../status";
 import type { Direction, Side, SyncResult, Tool, ToolPair } from "../types";
 import { ToolHttp } from "./http";
 
@@ -7,6 +8,8 @@ import { ToolHttp } from "./http";
 export class ToolCtx {
   origin: ToolHttp;
   dest: ToolHttp;
+  /** 동기화 실행 중이면 진행 표시(쓴 건수)를 올린다 */
+  run?: RunInfo;
 
   constructor(
     public cfg: Config,

@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ALL, mappingLabel } from "@/lib/all-groups";
-import type { SyncStatus } from "@/lib/status";
+import { LANES, type Lane, type SyncStatus } from "@/lib/status";
 import { KIND_LABELS, MAX_INTERVAL_MINUTES } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +31,44 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString("ko-KR", { hour1
 
 const PHASE_TEXT = { compare: "쓸 항목 확인 중", write: "쓰는 중", verify: "쓰기 완료 · 결과 확인 중" };
 
-/** 지금 무엇을 하고 있는지 보여주는 줄. 동기화가 켜져 있거나, 꺼졌어도 실행이 남아 있으면 나온다. */
+const LANE_LABEL: Record<Lane, string> = { gitlab: "GitLab", jenkins: "Jenkins", nexus: "Nexus" };
+
+/** 구역 하나의 상태: 실행 중인 작업(여러 개일 수 있음), 대기 건수, 다음·최근 자동 실행 */
+function LaneStatusText({ lane, status, enabled, interval }: { lane: Lane; status: SyncStatus; enabled: boolean; interval: number }) {
+  const runs = status.runs.filter((r) => r.lane === lane);
+  const ls = status.lanes[lane];
+  return (
+    <span className="flex flex-wrap items-center gap-x-2" data-lane={lane}>
+      <span className="font-semibold">{LANE_LABEL[lane]}</span>
+      {runs.length ? (
+        runs.map((run) => (
+          <span key={run.id} className="flex items-center gap-1">
+            <Loader2 className="size-3.5 animate-spin" />
+            {KIND_LABELS[run.kind]} · {PHASE_TEXT[run.phase]}
+            {run.phase === "write" ? ` (${run.progress}/${run.items}건)` : run.phase === "verify" ? ` (${run.items}건)` : ""} ·{" "}
+            {run.trigger === "auto" ? "자동" : "수동"} · {run.direction === "forward" ? "→" : "← 역방향"} · {run.group} ·{" "}
+            {clock(run.startedAt)} 시작
+          </span>
+        ))
+      ) : (
+        <span className="text-emerald-800/80 dark:text-emerald-300/80">대기 중</span>
+      )}
+      {!!ls.queued && <span>· 차례 기다림 {ls.queued}건</span>}
+      {enabled && interval > 0 && !ls.autoRunning && ls.nextAutoAt && <span>· 다음 자동 {clock(ls.nextAutoAt)}</span>}
+      {ls.lastAuto && (
+        <span>
+          · 최근 자동{ls.lastAuto.pair ? `(${ls.lastAuto.pair})` : ""} {clock(ls.lastAuto.at)}({ls.lastAuto.secs}초) 성공 {ls.lastAuto.ok}
+          {ls.lastAuto.failed > 0 && <span className="font-semibold text-red-700 dark:text-red-300"> 실패 {ls.lastAuto.failed}(이력 참고)</span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * 지금 무엇을 하고 있는지 보여주는 줄. 동기화가 켜져 있거나, 꺼졌어도 실행이 남아 있으면 나온다.
+ * GitLab·Jenkins·Nexus는 서로 기다리지 않고 따로 돌므로 구역마다 한 덩어리로 보여준다.
+ */
 function SyncStatusBar({
   status,
   error,
@@ -43,12 +80,11 @@ function SyncStatusBar({
   enabled: boolean;
   interval: number;
 }) {
-  const run = status?.running;
   return (
     <div
       role="status"
       aria-live="polite"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-emerald-200 bg-emerald-50 px-6 py-1.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+      className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-emerald-200 bg-emerald-50 px-6 py-1.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
     >
       {error ? (
         <span className="font-medium text-red-700 dark:text-red-300">
@@ -56,33 +92,16 @@ function SyncStatusBar({
         </span>
       ) : !status ? (
         <span className="font-medium">실행 상태 확인 중…</span>
-      ) : run ? (
-        <span className="flex items-center gap-1.5 font-medium">
-          <Loader2 className="size-3.5 animate-spin" />
-          {KIND_LABELS[run.kind]} 동기화 · {PHASE_TEXT[run.phase]}
-          {run.phase !== "compare" && ` (${run.items}건)`} · {run.trigger === "auto" ? "자동" : "수동"} ·{" "}
-          {run.direction === "forward" ? "source → target" : "target → source"} · {run.group} · {clock(run.startedAt)} 시작
-          {!!status.queued && ` · 대기 ${status.queued}건`}
-        </span>
       ) : (
-        <span className="flex items-center gap-1.5 font-medium">
-          <span className="size-2 rounded-full bg-emerald-600" />
-          동기화 켜짐 · 실행 중인 작업 없음
-        </span>
-      )}
-      {!enabled && run && <span>스위치는 꺼졌지만 이미 시작된 실행은 끝까지 처리합니다. 대기 중이던 요청은 실행하지 않습니다.</span>}
-      {error || !status || run || !enabled ? null : interval > 0 ? (
-        <span>
-          {status.nextAutoAt ? `다음 자동 실행 ${clock(status.nextAutoAt)}` : "다음 자동 실행 시각 확인 중"} ({interval}분 주기, source → target)
-        </span>
-      ) : (
-        <span>주기 0(수동): 각 화면의 동기화 버튼을 누를 때만 실행합니다. 자동으로 돌리려면 주기를 1 이상으로 바꾸세요.</span>
-      )}
-      {status?.lastAuto && (
-        <span>
-          최근 자동 실행 {clock(status.lastAuto.at)} 종료 · 성공 {status.lastAuto.ok}건
-          {status.lastAuto.failed > 0 && <span className="font-semibold text-red-700 dark:text-red-300"> · 실패 {status.lastAuto.failed}건 (이력 참고)</span>}
-        </span>
+        <>
+          {LANES.map((lane) => (
+            <LaneStatusText key={lane} lane={lane} status={status} enabled={enabled} interval={interval} />
+          ))}
+          {!enabled && status.runs.length > 0 && (
+            <span>스위치는 꺼졌지만 이미 시작된 실행은 끝까지 처리합니다. 대기 중이던 요청은 실행하지 않습니다.</span>
+          )}
+          {enabled && interval === 0 && <span>주기 0(수동): 각 화면의 동기화 버튼을 누를 때만 실행합니다.</span>}
+        </>
       )}
     </div>
   );
@@ -240,7 +259,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             설정을 읽지 못했습니다: {configError}
           </div>
         )}
-        {(syncEnabled || !!status?.running) && (
+        {(syncEnabled || !!status?.runs.length) && (
           <SyncStatusBar status={status} error={statusError} enabled={syncEnabled} interval={interval} />
         )}
         {reverse && (
