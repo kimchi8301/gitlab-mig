@@ -26,7 +26,7 @@ import { api, useApi, type DiffResponse } from "@/lib/client";
 import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, TOOLS, type AnyKind, type DiffItem, type HistoryEntry, type Status, type Tool } from "@/lib/types";
-import { laneOf } from "@/lib/status";
+import { laneBusy, laneOf } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 /** lib/tools/index.ts 의 NO_BASELINE 과 같은 값(서버 모듈을 클라이언트에 불러오지 않으려고 따로 둔다) */
@@ -120,6 +120,12 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   // 이 화면에서 실행한 직후에는 이미 다시 비교하고 있으므로 겹쳐 보내지 않는다.
   // 같은 구역의 실행이 모두 끝난 뒤 한 번만 다시 비교한다(전체 그룹 자동 실행처럼 짧은 실행이 이어질 때 비교를 거듭 보내지 않게)
   useOnSyncDone(() => !loading && reload(), { kind, whenIdle: true, group: tool ? config?.[kind]?.[pair]?.name : undefined });
+  // 저장해 둔 비교가 마지막 동기화보다 먼저 보낸 것이면 다시 비교한다(실행이 끝날 때 이 화면이 없었거나 서버를 다시 시작한 경우)
+  const lastWrite = status?.lastWrite?.[kind];
+  const staleSaved = !!lastWrite && !!savedAt && savedAt < lastWrite && !(status && laneBusy(status, laneOf(kind))) && !loading && !running;
+  useEffect(() => {
+    if (staleSaved) reload();
+  }, [staleSaved, reload]);
 
   if (configError) return null; // 사유는 상단에 표시된다
   if (config && !ready) {
@@ -290,7 +296,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             onClick={() => setConfirm({ keys: actionable.map((i) => i.key), all: true })}
           >
             {running && <Loader2 className="animate-spin" />}
-            {running ? "동기화 중…" : `전체 동기화 (${fullCount})`}
+            {running ? "동기화 중…" : data ? `전체 동기화 (${fullCount})` : "전체 동기화"}
           </Button>
         </div>
       </div>

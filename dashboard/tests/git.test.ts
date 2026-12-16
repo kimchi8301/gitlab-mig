@@ -69,10 +69,11 @@ describe("진행 표시 출력", () => {
   });
 
   it("마지막 진행 줄을 고른다", () => {
-    expect(lastProgress("Receiving objects:  10% (2/18)\rReceiving objects:  45% (8/18), 270.00 MiB | 7.50 MiB/s\r")).toBe(
-      "Receiving objects: 45% (8/18), 270.00 MiB | 7.50 MiB/s",
-    );
-    expect(lastProgress("remote: Compressing objects: 100% (6/6), done.\n")).toBe("Compressing objects: 100% (6/6), done.");
+    expect(lastProgress("Receiving objects:  10% (2/18)\rReceiving objects:  45% (8/18), 270.00 MiB | 7.50 MiB/s\r")).toEqual({
+      text: "Receiving objects: 45% (8/18), 270.00 MiB | 7.50 MiB/s",
+      remote: false,
+    });
+    expect(lastProgress("remote: Compressing objects: 100% (6/6), done.\n")).toEqual({ text: "Compressing objects: 100% (6/6), done.", remote: true });
     expect(lastProgress("fatal: something\n")).toBeUndefined();
   });
 });

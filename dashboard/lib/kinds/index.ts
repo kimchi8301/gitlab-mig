@@ -86,6 +86,8 @@ async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[]) {
   const step = (phase: RunInfo["phase"], items: number) => setPhase(r, phase, items);
   const mod = MODULES[kind];
   const wanted = keys ? new Set(keys) : null;
+  // 소스 선택 동기화는 고른 항목의 프로젝트만 다시 비교·검증한다(1건을 골라도 전체 프로젝트를 두 번 비교해 오래 걸리지 않게). 키는 "프로젝트::ref"
+  if (wanted && kind === "repos") ctx.focus = new Set(keys!.map((k) => k.slice(0, k.indexOf("::"))));
   const chosen = (await plan(ctx, kind)).filter(
     (e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict),
   );
@@ -97,6 +99,7 @@ async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[]) {
     // 쓴 뒤 양쪽을 다시 읽어 실제로 맞춰진 상태를 기준선으로 남긴다
     const verifiedAt = Date.now();
     const after = new Ctx(ctx.cfg, ctx.direction, ctx.mapping);
+    after.focus = ctx.focus;
     const updates: [string, Baseline][] = [];
     for (const e of await mod.plan(after)) {
       const snap = done.has(e.item.key) ? snapshot(after, e) : undefined;

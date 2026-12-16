@@ -87,6 +87,8 @@ export class Ctx {
   dest: GitLab;
   originRoot: string;
   destRoot: string;
+  /** 정하면 이 프로젝트(상대 경로)만 비교한다. 소스 선택 동기화가 전체 비교를 하지 않게 한다(lib/kinds/repos.ts) */
+  focus?: Set<string>;
   private scopesCache?: Promise<{ groups: GroupPair[]; projects: ProjectPair[] }>;
   private userCache = new Map<string, Promise<{ id: number } | null>>();
 

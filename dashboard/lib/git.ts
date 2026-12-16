@@ -70,9 +70,9 @@ export function stripProgress(out: string): string {
 }
 
 /** 출력 조각에서 마지막 진행 표시 줄(예: "Writing objects: 45% (3/6), 270.00 MiB | 7.50 MiB/s") */
-export function lastProgress(chunk: string): string | undefined {
+export function lastProgress(chunk: string): { text: string; remote: boolean } | undefined {
   const line = chunk.split(/[\r\n]/).map((s) => s.trim()).filter((s) => /\d+% \(\d+\/\d+\)/.test(s)).pop();
-  return line?.replace(/^remote: /, "").replace(/\s+/g, " ").slice(0, 90);
+  return line ? { text: line.replace(/^remote: /, "").replace(/\s+/g, " ").slice(0, 90), remote: line.startsWith("remote:") } : undefined;
 }
 
 /** 기본 10분. 0이면 시간 제한 없음(큰 저장소 fetch·push·LFS 전송) */
@@ -88,14 +88,15 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
   const show = progressReporter();
   let progress: string | undefined;
   let lastOutput = started;
-  // 진행 줄을 내는 명령(push·LFS)은 그 줄을 그대로 보여 준다. 받은 크기는 진행 줄이 없는 HTTP fetch에만 쓴다
+  // 진행 줄을 내는 명령(push·LFS)은 그 줄을 그대로 보여 준다. 받은 크기는 받는 동안 진행 줄이 없는 HTTP fetch에만 쓴다
   let hasLines = false;
   const onOutput = (d: string | Buffer) => {
     lastOutput = Date.now();
     const p = lastProgress(String(d));
     if (p) {
-      hasLines = true;
-      show((progress = p));
+      // 서버 쪽 진행 줄(remote: Counting/Compressing)만 나온 fetch는 받는 동안 줄이 없으므로 받은 크기를 계속 보여 준다
+      if (!p.remote) hasLines = true;
+      show((progress = p.text));
     }
   };
   // HTTP fetch는 받는 동안 진행 줄을 내지 않는다. 받는 팩·LFS 임시 파일이 커지는 것으로 진행을 보여 준다
@@ -106,7 +107,7 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
     if (now !== bytes) {
       bytes = now;
       lastOutput = Date.now();
-      if (now > 0 && !hasLines) show((progress = `받은 크기 ${(now / 1024 / 1024).toFixed(0)} MB`));
+      if (now >= 1024 * 1024 && !hasLines) show((progress = `받은 크기 ${(now / 1024 / 1024).toFixed(0)} MB`));
     }
     const silentMin = Math.floor((Date.now() - lastOutput) / 60_000);
     if (silentMin >= 1) show(`${progress ? `${progress} · ` : ""}${silentMin}분째 진행 없음`);
@@ -190,6 +191,27 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
   );
   if (res.code !== 0) throw new Error(`git fetch 실패: ${res.stderr.trim()}`);
   return dir;
+}
+
+/**
+ * push할 ref(비면 캐시 저장소의 모든 브랜치·태그) 끝 커밋의 .gitattributes 중 하나라도 LFS 필터를 쓰면 true.
+ * GitLab 통계(lfs_objects_size)는 늦게 갱신되어 0일 수 있으므로 저장소 내용으로 판단한다.
+ * 판단할 수 없으면(태그가 커밋이 아닌 객체를 가리키는 등) LFS 전송을 하는 쪽으로 true
+ */
+export async function usesLfs(dir: string, refs: string[]): Promise<boolean> {
+  let tips = refs;
+  if (!tips.length) {
+    const r = await git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"], {}, dir);
+    if (r.code !== 0) return true;
+    tips = r.stdout.split("\n").filter(Boolean);
+  }
+  // 명령줄 길이 한도(Windows 32K) 때문에 나눠서 찾는다
+  for (let i = 0; i < tips.length; i += 200) {
+    const r = await git(["grep", "-q", "-e", "filter=lfs", ...tips.slice(i, i + 200), "--", ":(glob)**/.gitattributes"], {}, dir);
+    // 0: 찾음, 1: 없음, 그 밖: 판단 못 함
+    if (r.code !== 1) return true;
+  }
+  return false;
 }
 
 /**

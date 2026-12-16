@@ -11,8 +11,22 @@ const MAX_FAILED_RESULTS = 1000;
 /** 읽을 때 파일 끝에서 이만큼만 읽는다(파일이 커져도 이력 화면이 전체를 읽지 않게) */
 const TAIL_BYTES = 4 * 1024 * 1024;
 
+/**
+ * 종류별 마지막 동기화 시각(ISO). 화면은 저장해 둔 비교 결과가 이보다 먼저 받은 것이면 다시 비교한다
+ * (실행이 끝날 때 화면이 열려 있지 않았거나 서버를 다시 시작해도 옛 건수가 남지 않게). 처음 부를 때 이력 파일에서 읽는다
+ */
+const g = globalThis as typeof globalThis & { __dxLastWrite?: Record<string, string> };
+export function lastWrites(): Record<string, string> {
+  if (!g.__dxLastWrite) {
+    g.__dxLastWrite = {};
+    for (const h of readHistory(500)) g.__dxLastWrite[h.kind] ??= h.at;
+  }
+  return g.__dxLastWrite;
+}
+
 export function appendHistory(entry: Omit<HistoryEntry, "id" | "at">): HistoryEntry {
   const full: HistoryEntry = { id: crypto.randomUUID(), at: new Date().toISOString(), ...entry };
+  lastWrites()[full.kind] = full.at;
   const okResults = entry.results.filter((r) => r.ok);
   const badResults = entry.results.filter((r) => !r.ok);
   const omitted = Math.max(0, okResults.length - MAX_OK_RESULTS) + Math.max(0, badResults.length - MAX_FAILED_RESULTS);

@@ -51,6 +51,8 @@ export type SyncStatus = {
   done: Partial<Record<AnyKind, number>>;
   /** 진행 중인 비교의 진행률(%). 키는 "종류|매핑|방향"(/api/diff 요청 값). /api/status 응답에만 있다 */
   compares?: Record<string, number>;
+  /** 종류별 마지막 동기화 시각(ISO, 이력 기준). /api/status 응답에만 있다 */
+  lastWrite?: Partial<Record<AnyKind, string>>;
 };
 
 /** 구역에 실행 중이거나 기다리는 작업이 있는지 (화면용 순수 함수) */
