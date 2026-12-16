@@ -205,7 +205,7 @@ nav.toc a.active { color: var(--fg); background: var(--code-bg); font-weight: 70
 <tr><td>이전 안 대비</td><td>P1 활성 없음, dev 활성 P2로, 스냅샷 = 롤백 기준</td><td>-</td></tr>
 <tr><td>버전 격차</td><td>2.555 Java 21 필수 · 플러그인 전·후 갱신 · 2.580 분리 플러그인 9개</td><td><span class="ok">확인</span> 업그레이드 가이드</td></tr>
 <tr><td>Java</td><td>P1부터 Java 21 (2.541.x 지원 범위), P2는 기동 확인만</td><td><span class="ok">확인</span> <a href="https://www.jenkins.io/doc/book/platform-information/support-policy-java/">Java 지원 정책</a></td></tr>
-<tr><td>AS-IS 버전</td><td>v3 2.541.3 vs 기존 가이드 2.346.x → 2장 확인, 대별 같은 버전 복원</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>AS-IS 버전</td><td>v3 2.541.3 vs 기존 가이드 2.346.x → 2장 확인, 대별 같은 버전 복원. Win dev·prd는 2.541.3 (Tomcat 10.1.52 WAR)</td><td>Win dev·prd <span class="ok">확인</span> / Rocky·Win stg <span class="chk">미확인</span></td></tr>
 </tbody></table></div>
 <div class="note"><strong>가장 강한 반론.</strong> 6대 각각 업그레이드 → 설치·플러그인 갱신·검증이 2번씩. stg·prd는 활성 직전 증분이 "2.541.3 홈 → 2.580.2"가 됨 → 10.2 재복원 권장. 대기 중 운영 자격증명 양쪽 존재(14장).</div>
 </section>
@@ -247,25 +247,25 @@ nav.toc a.active { color: var(--fg); background: var(--code-bg); font-weight: 70
 </ul>
 <div class="tbl"><table><thead><tr><th>항목</th><th>쓰는 곳·주의</th></tr></thead><tbody>
 <tr><td><strong>정확한 버전</strong></td><td>P1 설치 버전, 3장 가이드 범위</td></tr>
-<tr><td>설치 형태</td><td><span class="ok">확인</span> Tomcat 9는 2.462.3까지 → 2.541.3이면 Tomcat 아님</td></tr>
+<tr><td>설치 형태</td><td><span class="ok">확인</span> Tomcat 9는 2.462.3까지, 2.475+는 Tomcat 10 이상(Level 2) → 2.541.3도 Tomcat 가능. <strong>Win dev·prd는 Tomcat 10.1.52 + WAR</strong>(서비스 <code>tomcat10</code>, LocalSystem, MSI 아님) → TO-BE MSI는 설치 형태 변경. Rocky·Win stg는 preflight <small>(<a href="https://www.jenkins.io/doc/book/platform-information/support-policy-servlet-containers/">서블릿 컨테이너 정책</a> · <code>oprem-참고/build-deps_{dev,prd}_*/09-jenkins-runtime.txt</code>)</small></td></tr>
 <tr><td>JENKINS_HOME</td><td>5장 백업 경로</td></tr>
-<tr><td>컨트롤러 Java</td><td><span class="ok">확인</span> Java 17 마지막 LTS = 2.541.3 → TO-BE는 P1부터 21</td></tr>
-<tr><td>JVM 옵션·힙</td><td><span class="ok">확인</span> MSI 기본 <code>-Xmx256m</code> → 반드시 올림 (7.2)</td></tr>
+<tr><td>컨트롤러 Java</td><td><span class="ok">확인</span> Java 17 마지막 LTS = 2.541.3 → TO-BE는 P1부터 21. Win dev·prd는 이미 OpenJDK 21(<code>C:\Program Files\Java\jdk-21</code>, Procrun <code>jvm.dll</code>)</td></tr>
+<tr><td>JVM 옵션·힙</td><td><span class="ok">확인</span> MSI 기본 <code>-Xmx256m</code> → 반드시 올림 (7.2). Win AS-IS 힙 dev 128m/256m · prd 1024m/4096m(Ms/Mx), <code>-Dfile.encoding=MS949 -Dsun.jnu.encoding=MS949</code>, <code>--add-opens</code> 6개</td></tr>
 <tr><td>job·자격증명 수</td><td>490·552 대조, 11장 비교 기준</td></tr>
 <tr><td>플러그인·버전</td><td>P1 동일 여부(11장 #2), P2 전후 비교</td></tr>
 <tr><td>내장 노드 실행기</td><td>컨트롤러 빌드 job 있으면 실행기 0과 충돌 → 활성 때 결정</td></tr>
 <tr><td>에이전트</td><td>9장 Java 21 대상 (Win은 서비스형 여부도)</td></tr>
 <tr><td>홈 용량·파일 수</td><td>전송 시간 (200GB ≈ 30분 @1Gbps)</td></tr>
-<tr><td>절대 경로 참조</td><td>TO-BE 홈 경로 결정 (7.2)</td></tr>
-<tr><td>빌드 도구</td><td>TO-BE 설치 목록 (JDK·Maven·Gradle, Win은 MSBuild·.NET 등)</td></tr>
+<tr><td>절대 경로 참조</td><td>TO-BE 홈 경로 결정 (7.2). <span class="ok">확인</span> Win은 job이 <code>D:\DATA\ZZJEN\workspace\MSBuild.lnk</code>(dev 161·prd 250 job) 등 홈 절대 경로를 씀 → 같은 경로 유지</td></tr>
+<tr><td>빌드 도구</td><td>TO-BE 설치 목록 (JDK·Maven·Gradle, Win은 MSBuild·.NET 등). Win 목록은 7.6</td></tr>
 <tr><td>연동</td><td>웹훅·Nexus·배포 서버·LDAP·메일 → 4.3·10장 (ASIS 1.4·1.7)</td></tr>
 </tbody></table></div>
 <details><summary>명령 (Rocky / Windows)</summary><div class="tbl"><table><thead><tr><th>항목</th><th>Rocky (AS-IS)</th><th>Windows Server 2016 (AS-IS)</th></tr></thead><tbody>
 <tr><td><strong>정확한 버전</strong></td><td><code>sudo ./00-preflight.sh</code> → <code>summary.txt</code>의 버전. 또는 <code>grep -m1 '&lt;version&gt;' $JH/config.xml</code>, <code>curl -sI http://localhost:&lt;port&gt;/login | grep -i X-Jenkins</code></td><td><code>Select-String -Path "$JH\config.xml" -Pattern '&lt;version&gt;' | Select-Object -First 1</code>, 응답 헤더 <code>X-Jenkins</code></td></tr>
-<tr><td>설치 형태</td><td><code>rpm -q jenkins</code>, <code>systemctl cat jenkins</code>, Tomcat이면 <code>ps -ef | grep [c]atalina</code></td><td><code>Get-Service *jenkins*</code>, 설치 폴더의 <code>jenkins.xml</code></td></tr>
-<tr><td>JENKINS_HOME</td><td>systemd override의 <code>JENKINS_HOME</code>, 기본 <code>/var/lib/jenkins</code></td><td><code>jenkins.xml</code>의 <code>&lt;env name="JENKINS_HOME" …&gt;</code>. <span class="ok">확인</span> MSI 기본값은 서비스 계정의 <code>%LocalAppData%\Jenkins\.jenkins</code>, LocalSystem이면 <code>%ProgramData%\Jenkins\.jenkins</code> (jenkinsci/packaging <code>jenkins.wxs</code>)</td></tr>
-<tr><td>컨트롤러 Java</td><td><code>ps -ef | grep [j]enkins</code>의 java 경로 → <code>-version</code></td><td><code>jenkins.xml</code>의 <code>&lt;executable&gt;</code> → <code>&amp; "&lt;java.exe&gt;" -version</code></td></tr>
-<tr><td>JVM 옵션·힙</td><td>override의 <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>의 <code>&lt;arguments&gt;</code> (<code>-Xmx</code>, <code>-D…</code>)</td></tr>
+<tr><td>설치 형태</td><td><code>rpm -q jenkins</code>, <code>systemctl cat jenkins</code>, Tomcat이면 <code>ps -ef | grep [c]atalina</code></td><td><code>Get-Service *jenkins*</code>, 설치 폴더의 <code>jenkins.xml</code>. <span class="ok">확인</span> dev·prd는 MSI 아님 → <code>Get-Service tomcat*</code>, Procrun 레지스트리 <code>HKLM:\SOFTWARE\Wow6432Node\Apache Software Foundation\Procrun 2.0\tomcat10\Parameters\Java</code></td></tr>
+<tr><td>JENKINS_HOME</td><td>systemd override의 <code>JENKINS_HOME</code>, 기본 <code>/var/lib/jenkins</code></td><td><code>jenkins.xml</code>의 <code>&lt;env name="JENKINS_HOME" …&gt;</code>. <span class="ok">확인</span> MSI 기본값은 서비스 계정의 <code>%LocalAppData%\Jenkins\.jenkins</code>, LocalSystem이면 <code>%ProgramData%\Jenkins\.jenkins</code> (jenkinsci/packaging <code>jenkins.wxs</code>). <span class="ok">확인</span> dev·prd AS-IS = <code>D:\DATA\ZZJEN</code> (머신 환경변수 <code>JENKINS_HOME</code>)</td></tr>
+<tr><td>컨트롤러 Java</td><td><code>ps -ef | grep [j]enkins</code>의 java 경로 → <code>-version</code></td><td><code>jenkins.xml</code>의 <code>&lt;executable&gt;</code> → <code>&amp; "&lt;java.exe&gt;" -version</code>. Tomcat이면 Procrun <code>Jvm</code> 값</td></tr>
+<tr><td>JVM 옵션·힙</td><td>override의 <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>의 <code>&lt;arguments&gt;</code> (<code>-Xmx</code>, <code>-D…</code>). Tomcat이면 Procrun <code>Options</code>·<code>Options9</code>·<code>JvmMs</code>·<code>JvmMx</code></td></tr>
 <tr><td>job·자격증명 수</td><td><code>00-preflight.sh</code> (<code>source-jobs.txt</code>)</td><td><code>(Get-ChildItem "$JH\jobs" -Recurse -Filter config.xml | Where-Object FullName -notmatch '\\builds\\').Count</code></td></tr>
 <tr><td>플러그인·버전</td><td><code>00-preflight.sh</code> (<code>source-plugins.txt</code>: 이름·버전·disabled·pinned)</td><td><code>$JH\plugins\*.jpi</code>·<code>*.hpi</code> 목록과 MANIFEST <code>Plugin-Version</code></td></tr>
 <tr><td>내장 노드 실행기</td><td><code>config.xml</code>의 <code>&lt;numExecutors&gt;</code></td><td>같음</td></tr>
@@ -417,7 +417,7 @@ sha256sum "$JH/secrets/master.key"          # 값을 작업 기록에 남김(키
 <tr><td>3</td><td>키 해시 기록 (<code>Get-FileHash</code>)</td><td>-</td></tr>
 </tbody></table></div>
 <details><summary>명령</summary><pre><code># 온프레미스 Windows에서 관리자 PowerShell. 비밀값은 환경변수로만
-$JH  = '&lt;AS-IS JENKINS_HOME&gt;'      # jenkins.xml의 JENKINS_HOME
+$JH  = 'D:\DATA\ZZJEN'               # AS-IS JENKINS_HOME (dev·prd 확인, stg는 머신 환경변수 JENKINS_HOME)
 $ENV = 'dev'
 $B   = "s3://&lt;backup-bucket&gt;/jenkins/win-$ENV/home/"
 $KMS = '&lt;kms-key-arn&gt;'
@@ -436,14 +436,14 @@ aws s3 cp "$JH\secrets\master.key" "s3://&lt;key-bucket&gt;/jenkins/win-$ENV/mas
     <section id="scmp">
 <h2>Rocky · Windows 절차 비교</h2>
 <div class="tbl"><table><thead><tr><th>항목</th><th>Rocky 9.5 (6장)</th><th>Windows Server 2022 (7장)</th><th>상태</th></tr></thead><tbody>
-<tr><td>AS-IS</td><td>Rocky 9.5 · 2.541.3</td><td>Win2016 · 2.541.3</td><td><span class="chk">미확인</span> 2장</td></tr>
+<tr><td>AS-IS</td><td>Rocky 9.5 · 2.541.3</td><td>Win2016 · 2.541.3 WAR on Tomcat 10.1.52 (서비스 <code>tomcat10</code>, LocalSystem, Java 21)</td><td>Rocky·Win stg <span class="chk">미확인</span> 2장 / Win dev·prd <span class="ok">확인</span></td></tr>
 <tr><td>설치</td><td>RPM + systemd</td><td>MSI + 서비스 (<code>C:\Program Files\Jenkins</code>)</td><td><span class="ok">확인</span> 패키지 / <span class="chk">미확인</span> 업그레이드</td></tr>
 <tr><td>P1 → P2</td><td><code>jenkins-2.541.3</code> 고정 → <code>dnf</code> upgrade</td><td>MSI 2.541.3 → 2.580.2 덮어 설치</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>Java</td><td><code>java-21-openjdk</code>, <code>JENKINS_JAVA_CMD</code></td><td>Java 21(사내 표준), MSI <code>JAVA_HOME</code></td><td>Rocky <span class="ok">확인</span> / Win <span class="chk">미확인</span></td></tr>
 <tr><td>도구</td><td>스크립트 00~06 + 6.5</td><td>PowerShell 수동</td><td>Rocky <span class="ok">확인</span> 28/28(이전 방식) / Win <span class="chk">미확인</span></td></tr>
 <tr><td>자동 시작 막기</td><td><code>systemctl disable</code></td><td><code>-StartupType Manual</code></td><td>-</td></tr>
-<tr><td>홈</td><td>EBS <code>/var/lib/jenkins</code></td><td><code>D:\jenkins-home</code> (MSI 기본과 다르게)</td><td>Win <span class="ok">확인</span> MSI가 재작성 → 복구</td></tr>
-<tr><td>힙</td><td>override <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>, 기본 <code>-Xmx256m</code> → 올림</td><td><span class="ok">확인</span></td></tr>
+<tr><td>홈</td><td>EBS <code>/var/lib/jenkins</code></td><td><code>D:\DATA\ZZJEN</code> (AS-IS와 같게, MSI 기본과 다르게)</td><td>Win <span class="ok">확인</span> job 절대 경로 · MSI가 재작성 → 복구</td></tr>
+<tr><td>힙</td><td>override <code>JAVA_OPTS</code></td><td><code>jenkins.xml</code>, 기본 <code>-Xmx256m</code> → AS-IS 값(prd 4096m) + <code>-Dfile.encoding=MS949</code></td><td><span class="ok">확인</span></td></tr>
 <tr><td>서비스 계정</td><td>고정 uid/gid <code>jenkins</code></td><td>전용 계정 + Log on as a service</td><td><span class="ok">확인</span> 공식 권장</td></tr>
 <tr><td>백업 → S3</td><td><code>tar | aws s3 cp -</code></td><td><code>aws s3 sync</code> (증분 재사용)</td><td><span class="chk">미확인</span> 미시험</td></tr>
 <tr><td>S3 → 스테이징</td><td><code>aws s3 cp - | tar -x</code></td><td><code>aws s3 sync --delete</code></td><td><span class="chk">미확인</span></td></tr>
@@ -639,9 +639,11 @@ msiexec.exe /i jenkins.msi /qn /norestart /L*v C:\mig\logs\jenkins-msi.log INSTA
 <div class="tbl"><table><thead><tr><th>항목</th><th>결정</th><th>근거·상태</th></tr></thead><tbody>
 <tr><td>서비스 계정</td><td>전용 로컬·도메인 계정 + Log on as a service + 홈 RW</td><td><span class="ok">확인</span> LocalSystem은 시험용</td></tr>
 <tr><td>AS-IS 계정 재사용</td><td>같은 계정 vs 환경별 새 계정</td><td>같으면 비번 교체가 양쪽 영향 (14장)</td></tr>
-<tr><td>홈 경로</td><td><code>JENKINS_HOME</code> = <code>D:\jenkins-home</code> (<strong>MSI 기본과 다르게</strong>)</td><td><span class="ok">확인</span> 이유는 7.5</td></tr>
-<tr><td>힙</td><td><code>-Xmx256m</code> → AS-IS 값</td><td><span class="ok">확인</span> MSI가 재작성 → 7.5 복구</td></tr>
-<tr><td>절대 경로 job</td><td>있으면 AS-IS와 같은 홈 경로</td><td>2장 결과</td></tr>
+<tr><td>계정 프로필 파일</td><td>AS-IS는 LocalSystem → 배포 SSH 키·<code>known_hosts</code>·NuGet 설정·캐시가 <code>C:\Windows\System32\config\systemprofile\</code> 아래. 전용 계정이면 그 계정 <code>%USERPROFILE%\.ssh</code>로 옮김 (7.6)</td><td><span class="ok">확인</span> dev·prd 수집본 02·10</td></tr>
+<tr><td>홈 경로</td><td><code>JENKINS_HOME</code> = <code>D:\DATA\ZZJEN</code> (<strong>AS-IS와 같게, MSI 기본과 다르게</strong>)</td><td><span class="ok">확인</span> 이유는 7.5, 아래 절대 경로 job</td></tr>
+<tr><td>힙</td><td><code>-Xmx256m</code> → AS-IS 값 (dev 256m · prd 4096m, dev도 prd 수준 권장 <small>추정</small>)</td><td><span class="ok">확인</span> MSI가 재작성 → 7.5 복구</td></tr>
+<tr><td>인코딩</td><td><code>-Dfile.encoding=MS949 -Dsun.jnu.encoding=MS949</code> 유지 + OS 시스템 로캘 ko-KR(ACP 949)</td><td><span class="ok">확인</span> AS-IS Procrun 옵션. Java 18+ 기본 UTF-8(JEP 400) → 빼면 배치 job 한글 주석·경로 깨짐 <small>추정</small></td></tr>
+<tr><td>절대 경로 job</td><td>있음 → AS-IS와 같은 홈 경로 <code>D:\DATA\ZZJEN</code></td><td><span class="ok">확인</span> <code>workspace\MSBuild.lnk</code> dev 161·prd 250 job, <code>set BasePath=D:\DATA\ZZJEN\workspace\…</code></td></tr>
 <tr><td>방화벽</td><td>8080 인바운드 규칙</td><td>-</td></tr>
 </tbody></table></div>
 <details><summary>근거·명령</summary><ul>
@@ -668,7 +670,7 @@ New-NetFirewallRule -DisplayName 'Jenkins 8080' -Direction Inbound -Protocol TCP
 </tbody></table></div>
 <details><summary>명령</summary><pre><code># AWS Windows EC2, 관리자 PowerShell. 서비스는 정지 상태
 $ENV = 'dev'; $B = "s3://&lt;backup-bucket&gt;/jenkins/win-$ENV/home/"
-$STG = 'E:\mig\staging\home'; $REF = 'E:\mig\ref'; $JH = 'D:\jenkins-home'
+$STG = 'E:\mig\staging\home'; $REF = 'E:\mig\ref'; $JH = 'D:\DATA\ZZJEN'   # AS-IS와 같은 경로 (7.2)
 $ts  = Get-Date -Format yyyyMMdd-HHmm
 aws s3 sync $B $STG --delete --no-progress
 if ($LASTEXITCODE -ne 0) { throw "s3 sync 실패" }
@@ -784,6 +786,41 @@ Update-JenkinsPlugin 'E:\mig\plugins-580'
 <li><code>JAVA_HOME</code>을 빼면 레지스트리의 다른 Java가 <code>executable</code>에 들어갈 수 있음 <span class="chk">미확인</span></li>
 <li>대안: <code>jenkins.war</code>만 교체 → <code>jenkins.xml</code> 유지 (블로그). 제어판 버전과 달라져 MSI 채택</li>
 </ul></details>
+<h3>7.6 빌드 환경 재구축 (설치 목록·워크스페이스 밖 파일) <span class="tag-new">수집 반영</span></h3>
+<ul>
+<li>근거: <code>oprem-참고/build-deps_dev-KCWKDEMZZJEW1_20261201_150323/</code>·<code>build-deps_prd-KCWKOPWZZJEW1_20261201_150706/</code> (03 설치 SW·SDK, 04 GAC, 05 프로젝트, 06 최근 성공 빌드 로그, 07 git 밖 파일, 10 Ant·NuGet). Win stg는 수집본 없음 → dev와 같다고 가정 <span class="chk">미확인</span></li>
+<li>프로젝트: csproj 3,069(dev)개 중 .NET Framework 4.5.2가 3,022, 4.0 20, netcoreapp3.1 18, netstandard2.1 9. 최근 성공 빌드 타깃은 전부 v4.5.2</li>
+<li>공유 폴더 의존 없음(서버 공유는 <code>IPC$</code>만). 배포 쪽 <code>\\IP</code> 공유 사용은 WBS 03장</li>
+</ul>
+<div class="tbl"><table><thead><tr><th>설치 항목</th><th>AS-IS dev / prd</th><th>쓰는 job (dev / prd)</th><th>비고</th></tr></thead><tbody>
+<tr><td>VS Build Tools 2019 (MSBuild 16)</td><td>16.8.4 / 16.11.8</td><td>MSBuild 161 / 250</td><td>TypeScript·Node.js 빌드 구성요소 포함(<code>Microsoft.TypeScript.targets</code> 25 / 39 job, VS 내장 <code>node.exe</code> 12.x). prd는 Office·SharePoint·Azure·Xamarin 구성요소도 있음. 워크로드 목록은 vswhere 오류로 미수집 <span class="chk">미확인</span></td></tr>
+<tr><td>.NET Framework 4.8 + 타깃팩</td><td>4.0·4.5·4.5.1·<strong>4.5.2</strong>·4.6·4.6.1·4.7.2, 4.8 SDK</td><td>4.5.2 참조 151 / 226</td><td>Win2022는 4.8 내장. 4.5.2 타깃팩은 Build Tools 개별 구성요소 <small>추정</small>. 3.5 없음</td></tr>
+<tr><td>Windows SDK (NETFX 4.8 Tools)</td><td>10.0.18362 / 10.0.19041</td><td><code>resgen.exe</code> 95 / 140</td><td>-</td></tr>
+<tr><td>ASP.NET 컴파일러</td><td>.NET 4 <code>aspnet_compiler.exe</code></td><td>9 / 13</td><td>OS 기능 <code>NET-Framework-45-ASPNET</code>·IIS(Web-Server) 설치됨</td></tr>
+<tr><td>Web Deploy</td><td>4.0 (AssemblyFolders <code>MSDeploy</code>)</td><td>-</td><td>참조 검색 경로라 같이 설치 권장 <small>추정</small></td></tr>
+<tr><td><strong>DevExpress Components 20.1</strong> (+20.2)</td><td>20.1.3 · 20.2.5 (prd는 DevExtreme 20.1도). GAC DevExpress 약 960종</td><td><strong>43 / 59</strong> (빌드 로그가 <code>C:\Program Files (x86)\DevExpress 20.1\…</code> 직접 참조)</td><td><strong>상용 라이선스 설치 필요</strong>. <code>.licx</code> 17 / 2개. 없으면 해당 job 빌드 실패. 20.2는 사용 흔적 없음</td></tr>
+<tr><td>dotnet SDK</td><td>5.0.102 / 5.0.404 (runtime 3.1·5.0)</td><td>MGPDA·MNPDA 7 / 13 (netcoreapp3.1)</td><td>SDK 5.0은 지원 종료. 같은 버전 설치 또는 상위 SDK로 시험 <span class="chk">미확인</span></td></tr>
+<tr><td>NuGet</td><td>PATH에 없음. 저장소의 <code>Nuget.exe</code> 6.0 사용</td><td>7 / 13 (<code>restore</code>)</td><td>원본은 <code>api.nuget.org</code>만 (저장소 nuget.config 9 / 13개, 서비스 계정 NuGet.Config). 사내 Nexus 미사용 → 443 아웃바운드 필요. prd는 DevExpress·VS 오프라인 로컬 원본도 등록</td></tr>
+<tr><td>Git</td><td>2.30.0 <code>D:\APP\Git</code> / <code>D:\APP\APP\Git</code></td><td>Git 도구 설정, NDPLM job 스크립트</td><td>job·도구 설정이 경로 하드코딩 → 같은 경로</td></tr>
+<tr><td>OpenSSH</td><td><code>C:\OpenSSH-Win64</code> 7.9 (dev는 <code>C:\Program Files\OpenSSH-Win64</code> 8.0도)</td><td><code>C:\OpenSSH-Win64\ssh.exe</code>·<code>scp.exe</code> 163 / 255</td><td>같은 경로에 설치. <code>ssh -A</code> 사용 → <code>ssh-agent</code> 서비스</td></tr>
+<tr><td>JDK·Ant</td><td>JDK 21(컨트롤러)·11.0.23·8u261(Oracle), Ant 1.10.14 <code>D:\APP\apache-ant-1.10.14-bin</code></td><td>Ant 1 / 3 (NDPLM)</td><td>Oracle JDK 8·11은 라이선스 확인. NDPLM은 워크스페이스 JDK 17.0.9 사용(아래)</td></tr>
+<tr><td>기타</td><td>Oracle Client 12.2(<code>C:\APP\client</code>, zip·unzip·sqlplus), curl, PuTTY(prd <code>C:\putty</code>)</td><td>-</td><td>zip·unzip은 dev Oracle Client, prd <code>C:\Windows</code> → job 사용 여부 확인 <span class="chk">미확인</span></td></tr>
+<tr><td>OS 설정</td><td>ko-KR, ACP·OEMCP 949, Korea Standard Time, LongPaths 0</td><td>전체</td><td>Win2022 영문 AMI면 시스템 로캘·시간대 변경 필요</td></tr>
+</tbody></table></div>
+<div class="tbl"><table><thead><tr><th>git에 없는 빌드·배포 필수 파일</th><th>job (dev / prd)</th><th>새 checkout 시 영향</th><th>조치</th></tr></thead><tbody>
+<tr><td><code>D:\DATA\ZZJEN\workspace\MSBuild.lnk</code> (→ Build Tools MSBuild.exe)</td><td>161 / 250</td><td>workspace 제외 백업(5장)이라 사라짐 → MSBuild 단계 전부 실패</td><td>같은 경로에 바로가기 재생성 (또는 job을 MSBuild.exe 직접 호출로 일괄 수정)</td></tr>
+<tr><td>NDPLM <code>jdk\</code> (JDK 17.0.9, git 파일 0)·<code>tomee\lib\*.jar</code> (94~99개)</td><td>NDPLM / NDPLM1·NDPLM2·NDPLM_EXT</td><td>Ant <code>javac</code> classpath(<code>${basedir}\..\tomee\lib</code>) 누락 → 컴파일 실패</td><td>워크스페이스에서 해당 폴더만 복사 또는 저장소·Nexus로 이동</td></tr>
+<tr><td>NDPLM <code>revision.txt</code> (마지막 배포 커밋)</td><td>1 / 3</td><td>없으면 최초 커밋부터 변경분 계산 → 전체 배포</td><td>컷오버 직전 값 복사</td></tr>
+<tr><td>prd 워크스페이스 루트 <code>PLINK.lnk</code>·<code>PSCP.lnk</code>(→ <code>C:\putty</code>)·<code>private.ppk</code></td><td>- / 미확인</td><td>job 경로 목록엔 없음 <span class="chk">미확인</span></td><td>사용 여부 확인 후 키는 자격증명으로 (값 열람 금지)</td></tr>
+<tr><td>FKICM 배포 zip·SSO 설정(<code>config\common\SSO</code>)</td><td>FKICM_DEV / FKICM</td><td>zip은 빌드 산출물, SSO pfx는 git에 있음</td><td>영향 없음 <small>추정</small></td></tr>
+<tr><td>MGPDA·MNPDA <code>build\netcoreapp3.1\</code>, Bridge·BOARD <code>*.DEPLOY\</code> DLL</td><td>MGPDA·MNPDA 전부, Bridge·BOARD 일부</td><td>빌드·post-build XCOPY 산출물 (참조 DLL은 git에 있음)</td><td>영향 없음 <small>추정</small>. 첫 빌드로 확인</td></tr>
+</tbody></table></div>
+<ul>
+<li>최근 성공 빌드가 쓴 워크스페이스 참조 DLL(bin·obj 밖 dev 119 · prd 118, 대부분 NEOSLON <code>*.CORE</code> 폴더)은 git 추적 파일 → 새 checkout으로 복원됨 (07 대조 결과 교집합 0)</li>
+<li>07은 job 일부(dev 22 · prd 34 워크스페이스)만 검사 → 나머지는 V-WD/V-WP 빌드 검증에서 확인</li>
+<li>기존 경고: <code>MSB3245</code>(참조 해석 실패) dev 5 job·<code>MSB3270</code>(아키텍처 불일치) → AS-IS에서도 나는 경고, 새 서버 판정 시 제외</li>
+<li>배포 측: job 프로그램 경로 <code>C:\Neoslon\FTP\PatchCommand.exe</code>·<code>d:\Neoslon\PATCH\PatchCommand.exe</code>(dev 50 · prd 81 job)는 빌드 서버에 없음 → ssh로 대상 서버에서 실행하는 경로 <small>추정</small></li>
+</ul>
 </section>
 
     <section id="s8">
@@ -1028,7 +1065,7 @@ println "비활성 목록 ${done.size()}개"
 <tr><td>2</td><td>2.541 미만이면 같은 버전 RPM·MSI 확보 (3.3)</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>3</td><td>job 490·자격증명 552가 6대 합계인지, 대별 수</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>4</td><td>AS-IS 플러그인이 2.541.3 + <strong>Java 21</strong>에서 로드되는지</td><td><span class="chk">미확인</span></td></tr>
-<tr><td>5</td><td>Win AS-IS <code>JENKINS_HOME</code>·계정·힙, job 절대 경로</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>5</td><td>Win AS-IS <code>JENKINS_HOME</code>·계정·힙, job 절대 경로</td><td>dev·prd <span class="ok">확인</span> <code>D:\DATA\ZZJEN</code>·LocalSystem·256m/4096m·절대 경로 있음(7.2) / stg <span class="chk">미확인</span></td></tr>
 <tr><td>6</td><td>온프레 AWS CLI 설치 가능 여부, S3 대역폭</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>7</td><td>Win2016 <code>tar.exe</code>, <code>s3 sync</code> 제외 패턴·긴 경로</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>8</td><td>robocopy <code>/MIR</code> + <code>/XD</code>에서 대상 <code>nodes\</code> 보존</td><td><span class="chk">미확인</span></td></tr>
@@ -1046,6 +1083,7 @@ println "비활성 목록 ${done.size()}개"
 <tr><td>20</td><td>10.2 B 소요 시간 → 활성 창, A 허용 조건</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>21</td><td>6.5 반영 여부·시점 (전에는 우회)</td><td><span class="chk">미확인</span></td></tr>
 <tr><td>22</td><td>Windows 골든 AMI 레시피 (MSI 2.541.3)</td><td><span class="chk">미확인</span></td></tr>
+<tr><td>23</td><td>Win 빌드 도구 설치·DevExpress 20.1 라이선스·<code>MSBuild.lnk</code>·NDPLM 워크스페이스 파일 (7.6), Win stg 수집</td><td><span class="chk">미확인</span></td></tr>
 </tbody></table></div>
 </section>
 
