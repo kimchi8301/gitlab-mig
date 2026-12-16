@@ -51,14 +51,16 @@ async function diffSlot<T>(lane: SlotLane, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-type Init = { method: string; body?: unknown; signal?: AbortSignal };
+/** keep: 보내고 나면 signal로 끊지 않는다(차례를 기다리는 중일 때만 취소) */
+type Init = { method: string; body?: unknown; signal?: AbortSignal; keep?: boolean };
 
 export function api<T>(url: string, init?: Init): Promise<T> {
-  if (!url.startsWith("/api/diff")) return request<T>(url, init);
+  const sent = init?.keep ? { ...init, signal: undefined } : init;
+  if (!url.startsWith("/api/diff")) return request<T>(url, sent);
   return diffSlot(laneOfUrl(url), () => {
     // 차례를 기다리는 동안 화면이 바뀌어 필요 없어진 요청은 보내지 않는다
     init?.signal?.throwIfAborted();
-    return request<T>(url, init);
+    return request<T>(url, sent);
   });
 }
 
@@ -135,9 +137,10 @@ export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET", re
       return;
     }
     let alive = true;
-    // 주소가 바뀌거나 화면을 떠나면 진행 중인 요청을 끊어 연결과 비교 슬롯을 비운다
+    // 주소가 바뀌거나 화면을 떠나면 차례를 기다리던 비교는 보내지 않는다.
+    // 이미 보낸 비교·토큰 조회는 끝까지 받아 저장한다(메뉴를 옮겼다 돌아와도 다시 비교하지 않게. 서버는 같은 비교를 하나로 묶는다)
     const abort = new AbortController();
-    api<T>(url, { method, signal: abort.signal }).then(
+    api<T>(url, { method, signal: abort.signal, keep: !!ck }).then(
       (data) => {
         const at = ck ? writeSaved(ck, data).at : new Date().toISOString();
         if (alive) setState({ key, data, at });
