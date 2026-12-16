@@ -16,10 +16,8 @@ import { KIND_LABELS, KINDS, type ConnectionTest, type Kind } from "@/lib/types"
 import { cn } from "@/lib/utils";
 
 function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: MappingChoice; direction: string; round: number }) {
-  // round가 바뀌면 주소가 달라져 다시 비교한다
-  const { data, error, loading } = useApi<DiffResponse>(
-    `/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}&r=${round}`,
-  );
+  // 저장한 비교 결과를 보여주고, round가 바뀔 때(전체 다시 비교·동기화 완료)만 다시 비교한다
+  const { data, error, loading } = useApi<DiffResponse>(`/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}`, "GET", round);
   const href = kind === "repos" ? "/repos" : `/metadata?kind=${kind}`;
   const s = data?.summary;
   const num = (n: number | undefined, tone?: string) => (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AnyKind, DiffItem, Direction, Side, Summary } from "./types";
 
 export type DiffResponse = {
@@ -72,31 +72,75 @@ async function request<T>(url: string, init?: Init): Promise<T> {
   });
   const data = await res.json().catch(() => ({ error: `응답을 읽지 못했습니다 (HTTP ${res.status})` }));
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  // 연결·매핑을 바꾸면 같은 주소라도 다른 대상을 가리키므로 저장한 비교 결과를 버린다
+  if (init?.method === "PUT") clearSavedResults();
   return data as T;
 }
 
-// 비교 결과는 마지막 응답을 기억해 두었다가 화면에 다시 들어오면 먼저 보여주고 뒤에서 다시 비교한다.
-// 다시 비교하는 동안은 loading이라 동기화 버튼이 잠기므로 옛 결과로 쓰지 않는다.
-// 개요의 회차 표시(r)는 키에서 빼 각 화면과 결과를 공유한다.
-const diffCache = new Map<string, unknown>();
-const cacheKey = (url: string) => (url.startsWith("/api/diff") ? url.replace(/&r=\d+/, "") : null);
+// 비교 결과(GitLab·도구 비교, 토큰 현황)는 마지막 응답을 브라우저에 저장해 두고, 화면을 다시 열거나 새로고침해도 그대로 보여준다.
+// 다시 가져오는 것은 reload(다시 비교 버튼, 동기화 완료 후)나 refresh 값이 바뀔 때뿐이다.
+// 저장한 결과로 동기화를 눌러도 서버가 실행 시점에 다시 비교해 쓸 항목을 정하므로 옛 결과대로 쓰지 않는다.
+const STORE_PREFIX = "dx:result:";
+type Saved = { at: string; data: unknown };
+const saved = new Map<string, Saved>();
+const cacheKey = (url: string) => (url.startsWith("/api/diff") || url.startsWith("/api/tokens") ? url : null);
 
-/** url이 바뀌거나 reload를 부르면 다시 가져온다. url이 null이면 쉬는 상태. */
-export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET") {
+function readSaved(ck: string): Saved | undefined {
+  if (!saved.has(ck)) {
+    try {
+      const raw = localStorage.getItem(STORE_PREFIX + ck);
+      if (raw) saved.set(ck, JSON.parse(raw) as Saved);
+    } catch {
+      // 깨진 값은 없는 것으로 본다
+    }
+  }
+  return saved.get(ck);
+}
+
+function writeSaved(ck: string, data: unknown): Saved {
+  const v = { at: new Date().toISOString(), data };
+  saved.set(ck, v);
+  try {
+    localStorage.setItem(STORE_PREFIX + ck, JSON.stringify(v));
+  } catch {
+    // 저장 용량을 넘으면 이 탭의 메모리에만 둔다
+  }
+  return v;
+}
+
+export function clearSavedResults() {
+  saved.clear();
+  for (const k of Object.keys(localStorage)) if (k.startsWith(STORE_PREFIX)) localStorage.removeItem(k);
+}
+
+/**
+ * url이 바뀌면 저장한 결과가 있으면 그것을, 없으면 가져온다. reload를 부르거나 refresh 값이 바뀌면 다시 가져온다.
+ * url이 null이면 쉬는 상태. savedAt은 보여주는 결과를 받은 시각이다.
+ */
+export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET", refresh = 0) {
   const [tick, setTick] = useState(0);
-  const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
-  const key = url ? `${url}#${tick}` : "";
+  const [state, setState] = useState<{ key: string; data?: T; error?: string; at?: string }>({ key: "" });
+  const key = url ? `${url}#${tick}:${refresh}` : "";
+  // 마지막으로 처리한 다시 가져오기 요청. 같은 값이면 저장한 결과를 쓴다(개발 모드의 이중 실행에도 다시 가져오지 않게)
+  const handled = useRef(`${tick}:${refresh}`);
 
   useEffect(() => {
     if (!url) return;
+    const ck = method === "GET" ? cacheKey(url) : null;
+    const forced = handled.current !== `${tick}:${refresh}`;
+    handled.current = `${tick}:${refresh}`;
+    const kept = ck && !forced ? readSaved(ck) : undefined;
+    if (kept) {
+      setState({ key, data: kept.data as T, at: kept.at });
+      return;
+    }
     let alive = true;
     // 주소가 바뀌거나 화면을 떠나면 진행 중인 요청을 끊어 연결과 비교 슬롯을 비운다
     const abort = new AbortController();
     api<T>(url, { method, signal: abort.signal }).then(
       (data) => {
-        const ck = method === "GET" && cacheKey(url);
-        if (ck) diffCache.set(ck, data);
-        if (alive) setState({ key, data });
+        const at = ck ? writeSaved(ck, data).at : new Date().toISOString();
+        if (alive) setState({ key, data, at });
       },
       (e: Error) => alive && setState({ key, error: e.message }),
     );
@@ -104,19 +148,15 @@ export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET") {
       alive = false;
       abort.abort();
     };
-  }, [url, method, key]);
+  }, [url, method, key, tick, refresh]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
   const loading = !!url && state.key !== key;
+  // 다시 가져오는 동안에는 같은 주소의 이전 데이터를 유지해 화면이 깜빡이지 않게 한다
+  const same = !!url && state.key.startsWith(`${url}#`) && state.data !== undefined;
   return {
-    // 다시 불러오는 동안에는 이전 데이터를 유지해 화면이 깜빡이지 않게 한다
-    data: !url
-      ? undefined
-      : state.key.startsWith(`${url}#`) && state.data !== undefined
-        ? state.data
-        : method === "GET" && cacheKey(url)
-          ? (diffCache.get(cacheKey(url)!) as T | undefined)
-          : undefined,
+    data: same ? state.data : undefined,
+    savedAt: same ? state.at : undefined,
     error: loading ? undefined : state.error,
     loading,
     reload,

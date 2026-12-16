@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApi } from "@/lib/client";
+import { compareTokens, type TokenCompareRow, type TokenCompareStatus, type TokenSideSummary } from "@/lib/token-compare";
 import type { PatRow, Side, TokenReport } from "@/lib/types";
 
 const DAY = 86_400_000;
@@ -33,10 +34,37 @@ function tokenState(t: PatRow): { label: string; cls: string } {
   return { label: "활성", cls: "text-emerald-700 dark:text-emerald-300" };
 }
 
+const COMPARE_LABEL: Record<TokenCompareStatus, { label: string; cls: string }> = {
+  reissue: { label: "target에 없음(재발급 필요)", cls: "text-orange-700 dark:text-orange-300" },
+  scopes: { label: "범위 다름", cls: "text-blue-700 dark:text-blue-300" },
+  targetOnly: { label: "target에만", cls: "text-violet-700 dark:text-violet-300" },
+  same: { label: "동일", cls: "text-emerald-700 dark:text-emerald-300" },
+  inactive: { label: "양쪽 비활성", cls: "text-muted-foreground" },
+};
+
+type Mode = Side | "compare";
+
 export default function TokensPage() {
-  const [side, setSide] = useState<Side>("source");
+  const [mode, setMode] = useState<Mode>("source");
   const [activeOnly, setActiveOnly] = useState(true);
-  const { data, error, loading, reload } = useApi<TokenReport>(`/api/tokens?side=${side}`);
+  const compare = mode === "compare";
+  const single = useApi<TokenReport>(compare ? null : `/api/tokens?side=${mode}`);
+  const src = useApi<TokenReport>(compare ? "/api/tokens?side=source" : null);
+  const dst = useApi<TokenReport>(compare ? "/api/tokens?side=target" : null);
+  const { data } = single;
+  const error = compare ? src.error ?? dst.error : single.error;
+  const loading = compare ? src.loading || dst.loading : single.loading;
+  const reload = () => {
+    if (!compare) return single.reload();
+    src.reload();
+    dst.reload();
+  };
+
+  const compared = useMemo(() => {
+    if (!src.data || !dst.data) return null;
+    const all = compareTokens(src.data, dst.data);
+    return { all, rows: activeOnly ? all.filter((r) => r.status !== "inactive") : all };
+  }, [src.data, dst.data, activeOnly]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -70,9 +98,9 @@ export default function TokensPage() {
         description="사용자가 만든 토큰을 읽기만 합니다. 이관 때 토큰은 넘어오지 않으므로 재발급 대상을 파악하는 용도입니다."
       >
         <div className="flex items-center gap-1 rounded-md border p-0.5">
-          {(["source", "target"] as const).map((s) => (
-            <Button key={s} variant={side === s ? "secondary" : "ghost"} size="sm" onClick={() => setSide(s)}>
-              {s}
+          {(["source", "target", "compare"] as const).map((s) => (
+            <Button key={s} variant={mode === s ? "secondary" : "ghost"} size="sm" onClick={() => setMode(s)}>
+              {s === "compare" ? "비교" : s}
             </Button>
           ))}
         </div>
@@ -89,6 +117,16 @@ export default function TokensPage() {
       </Alert>
 
       {error && <p className="text-destructive text-sm">{error}</p>}
+
+      {compare && compared && src.data && dst.data && (
+        <TokenCompareView
+          rows={compared.rows}
+          all={compared.all}
+          activeOnly={activeOnly}
+          setActiveOnly={setActiveOnly}
+          at={`source ${new Date(src.data.generatedAt).toLocaleString("ko-KR")} · target ${new Date(dst.data.generatedAt).toLocaleString("ko-KR")} 기준`}
+        />
+      )}
 
       {stats && (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -197,6 +235,93 @@ export default function TokensPage() {
               </TableBody>
             </Table>
           </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function sideCell(s: TokenSideSummary | null) {
+  if (!s) return <span className="text-muted-foreground">없음</span>;
+  if (!s.active) return <span className="text-muted-foreground">비활성 {s.total}개</span>;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="font-mono text-xs">{s.scopes.join(", ") || "—"}</span>
+      <span className="text-muted-foreground tabular-nums text-[11px]">
+        만료 {s.expires_at ? dateText(s.expires_at) : "무기한"} · 사용 {dateText(s.last_used_at)}
+        {s.active > 1 && ` · 활성 ${s.active}개`}
+      </span>
+    </div>
+  );
+}
+
+/** source·target 개인 토큰을 (사용자명, 토큰 이름)으로 짝지은 표 */
+function TokenCompareView({
+  rows,
+  all,
+  activeOnly,
+  setActiveOnly,
+  at,
+}: {
+  at: string;
+  rows: TokenCompareRow[];
+  all: TokenCompareRow[];
+  activeOnly: boolean;
+  setActiveOnly: (v: boolean) => void;
+}) {
+  const count = (st: TokenCompareStatus) => all.filter((r) => r.status === st).length;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {(["reissue", "scopes", "targetOnly", "same"] as const).map((st) => (
+          <Card key={st} className="gap-1 py-4">
+            <CardContent className="px-4">
+              <CardDescription>{COMPARE_LABEL[st].label}</CardDescription>
+              <CardTitle className={`text-2xl tabular-nums ${count(st) > 0 && st !== "same" ? COMPARE_LABEL[st].cls : ""}`}>
+                {count(st)}
+              </CardTitle>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <Checkbox id="activeOnlyCmp" checked={activeOnly} onCheckedChange={(v) => setActiveOnly(v === true)} />
+        <Label htmlFor="activeOnlyCmp" className="text-sm font-normal">
+          양쪽 모두 비활성인 토큰 숨기기
+        </Label>
+        <span className="text-muted-foreground ml-auto text-xs">
+          사용자명·토큰 이름이 같으면 같은 토큰으로 봅니다. 프로젝트·그룹 토큰(bot)은 인스턴스마다 사용자명이 달라 짝지어지지 않을 수 있습니다 · {at} · {rows.length}건
+        </span>
+      </div>
+      {rows.length === 0 ? (
+        <div className="text-muted-foreground rounded-lg border border-dashed py-12 text-center text-sm">표시할 토큰이 없습니다.</div>
+      ) : (
+        <div className="rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>사용자</TableHead>
+                <TableHead>토큰 이름</TableHead>
+                <TableHead>source</TableHead>
+                <TableHead>target</TableHead>
+                <TableHead>비교</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.key}>
+                  <TableCell>
+                    <span className="font-mono text-xs">{r.username}</span>
+                    {r.bot && <Badge variant="outline" className="ml-1">bot</Badge>}
+                  </TableCell>
+                  <TableCell className="text-sm">{r.name}</TableCell>
+                  <TableCell>{sideCell(r.source)}</TableCell>
+                  <TableCell>{sideCell(r.target)}</TableCell>
+                  <TableCell className={`text-xs font-medium ${COMPARE_LABEL[r.status].cls}`}>{COMPARE_LABEL[r.status].label}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
       )}
     </>

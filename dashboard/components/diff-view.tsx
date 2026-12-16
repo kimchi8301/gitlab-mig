@@ -87,7 +87,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const mappingIndex = tool ? pair : groupChoice;
   const ready = !!config && (tool ? pair < config[kind].length : mappingIndex === "all" || config.groupMappings.length > 0);
   const url = ready ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
-  const { data, error, loading, reload } = useApi<DiffResponse>(url);
+  const { data, savedAt, error, loading, reload } = useApi<DiffResponse>(url);
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [showSame, setShowSame] = useState(false);
@@ -215,6 +215,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             </Badge>
           ))}
         {!!data?.summary.conflict && <Badge className={CONFLICT_STYLE}>충돌 {data.summary.conflict}</Badge>}
+        {savedAt && (
+          <span className="text-muted-foreground text-xs" title="저장한 결과입니다. 최신 상태는 다시 비교를 누르세요.">
+            {new Date(savedAt).toLocaleString("ko-KR", { hour12: false })} 비교
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-3">
           <div className="flex items-center gap-2">
             <Switch id={`same-${kind}`} checked={showSame} onCheckedChange={setShowSame} />
