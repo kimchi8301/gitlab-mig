@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { ALL } from "./all-groups";
 import { loadConfig } from "./config";
 import { makeCtx, readyConfig, UserError } from "./context";
+import { dlog } from "./debug-log";
 import { GitLabError } from "./gitlab";
 import { isTool, makeToolCtx } from "./tools";
 import { ToolError } from "./tools/http";
@@ -36,11 +37,21 @@ function rejection(req: NextRequest): string | null {
 export function handle(fn: (req: NextRequest) => Promise<unknown>) {
   return async (req: NextRequest) => {
     const denied = rejection(req);
-    if (denied) return NextResponse.json({ error: denied }, { status: 403 });
+    const where = `${req.method} ${req.nextUrl.pathname}${req.nextUrl.search}`;
+    // 화면이 1~3초마다 부르는 상태 조회는 남기지 않는다
+    const quiet = req.nextUrl.pathname === "/api/status";
+    if (denied) {
+      dlog("api", { where, status: 403, error: denied });
+      return NextResponse.json({ error: denied }, { status: 403 });
+    }
+    const started = Date.now();
     try {
-      return NextResponse.json(await fn(req));
+      const out = NextResponse.json(await fn(req));
+      if (!quiet) dlog("api", { where, status: 200, ms: Date.now() - started });
+      return out;
     } catch (e) {
       const status = e instanceof UserError ? 400 : e instanceof GitLabError || e instanceof ToolError ? 502 : 500;
+      dlog("api", { where, status, ms: Date.now() - started, error: (e as Error).message, stack: status === 500 ? (e as Error).stack : undefined });
       return NextResponse.json({ error: (e as Error).message }, { status });
     }
   };

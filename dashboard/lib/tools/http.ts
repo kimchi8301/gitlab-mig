@@ -1,3 +1,4 @@
+import { dlog } from "../debug-log";
 import { hostGate } from "../host-limit";
 import type { Side, ToolEndpoint } from "../types";
 
@@ -65,12 +66,17 @@ export class ToolHttp {
     // 스트림 본문(파일 복사)은 duplex를 지정해야 보낼 수 있다
     if (opts.body instanceof ReadableStream) init.duplex = "half";
     let res: Response;
+    const started = Date.now();
+    const where = { side: this.side, method, path: path.split("?")[0] };
     try {
       res = await fetch(url, init);
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
+      dlog("tool.fail", { ...where, ms: Date.now() - started, cause });
       throw new ToolError(this.side, 0, `${this.side} 연결 실패 (${this.url}): ${cause}`);
     }
+    const ms = Date.now() - started;
+    if ((!res.ok && !(res.status === 404 && opts.allow404)) || ms > 5000) dlog(res.ok ? "tool.slow" : "tool.http", { ...where, status: res.status, ms });
     if (res.status === 404 && opts.allow404) {
       await res.body?.cancel();
       return null;

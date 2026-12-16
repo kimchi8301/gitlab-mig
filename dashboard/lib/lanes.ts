@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { syncStatus, type Lane, type RunInfo } from "./status";
+import { dlog } from "./debug-log";
 
 /**
  * 구역별 실행기. 규칙
@@ -84,18 +85,30 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
   const body = async () => {
     await acquire(lane);
     let run: RunInfo | undefined;
+    let outcome: Record<string, unknown> = {};
     try {
       dequeue();
       ready?.();
       run = { ...start, id: randomUUID(), lane, startedAt: new Date().toISOString(), phase: "compare", items: 0, progress: 0 };
       syncStatus.runs.push(run);
+      dlog("run.start", { id: run.id, lane, kind: start.kind, group: start.group, direction: start.direction, trigger: start.trigger });
       // 비교 단계 도중 스위치를 꺼도 쓰기 단계에서 멈추도록, 중단 세대는 실행 시작 시점 값으로 잡는다
       const scope: RunScope = { gen: stopGeneration(), run };
       const r = run;
-      return await als.run(scope, () => fn(r));
+      const result = await als.run(scope, () => fn(r));
+      // 이력 항목이면 성공·실패 건수와 실패 사유 앞부분을 로그에 남긴다
+      const h = result as { ok?: number; failed?: number; skipped?: number; results?: { ok: boolean; title: string; message?: string }[] };
+      if (typeof h?.ok === "number") {
+        outcome = { ok: h.ok, failed: h.failed, skipped: h.skipped, failures: h.results?.filter((x) => !x.ok).slice(0, 20).map((x) => `${x.title}: ${x.message ?? ""}`) };
+      }
+      return result;
+    } catch (e) {
+      if (run) dlog("run.error", { id: run.id, kind: start.kind, error: (e as Error).message });
+      throw e;
     } finally {
       dequeue();
       if (run) {
+        dlog("run.end", { id: run.id, kind: start.kind, ms: Date.now() - Date.parse(run.startedAt), items: run.items, ...outcome });
         syncStatus.runs = syncStatus.runs.filter((r) => r !== run);
         syncStatus.done[start.kind] = (syncStatus.done[start.kind] ?? 0) + 1;
       }
@@ -125,12 +138,14 @@ export function reportRun(advance: number, detail?: string) {
   const run = als.getStore()?.run;
   if (!run) return;
   run.progress += advance;
+  if (detail !== run.detail) dlog("run.step", { id: run.id, progress: run.progress, items: run.items, detail });
   run.detail = detail;
 }
 
 /** 실행 단계 표시를 바꾼다 */
 export function setPhase(run: RunInfo, phase: RunInfo["phase"], items: number) {
   Object.assign(run, { phase, items, progress: 0, detail: undefined });
+  dlog("run.phase", { id: run.id, phase, items });
 }
 
 /**

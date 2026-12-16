@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, CircleCheck, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useAppState, useOnSyncDone } from "@/components/app-state";
@@ -93,7 +93,16 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const url = ready ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
   const { data, savedAt, error, loading, reload } = useApi<DiffResponse>(url);
   // 서버가 세는 비교 진행률(상태 조회 주기마다 갱신). 같은 비교를 다른 화면이 먼저 보냈어도 보인다
-  const pct = loading ? status?.compares?.[`${kind}|${mappingIndex}|${direction}`] : undefined;
+  const serverPct = status?.compares?.[`${kind}|${mappingIndex}|${direction}`];
+  const pct = loading ? serverPct : undefined;
+  // 다른 화면(개요의 전체 다시 비교 등)이 같은 비교를 돌리고 있으면 함께 받는다. 서버는 같은 비교를 하나로 묶으므로 부하는 늘지 않는다
+  // 서버 비교가 새로 시작된 순간에만 붙는다(내 비교가 막 끝난 뒤 상태 조회에 남은 값으로 다시 비교를 거듭 보내지 않게)
+  const serverComparing = serverPct !== undefined;
+  const wasComparing = useRef(serverComparing);
+  useEffect(() => {
+    if (serverComparing && !wasComparing.current && !loading) reload();
+    wasComparing.current = serverComparing;
+  }, [serverComparing, loading, reload]);
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [showSame, setShowSame] = useState(false);

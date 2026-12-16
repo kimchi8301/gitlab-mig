@@ -99,8 +99,14 @@ function readSaved(ck: string): Saved | undefined {
   return saved.get(ck);
 }
 
-function writeSaved(ck: string, data: unknown): Saved {
-  const v = { at: new Date().toISOString(), data };
+/**
+ * at은 요청을 보낸 시각이다. 화면을 떠나도 끝까지 받는 요청(keep)이 늦게 끝나 더 최근 결과(예: 동기화 뒤 비교)를
+ * 덮어쓰지 않게, 저장된 것보다 먼저 보낸 요청의 결과는 버리고 저장된 최근 결과를 돌려준다.
+ */
+function writeSaved(ck: string, data: unknown, at: string): Saved {
+  const prev = readSaved(ck);
+  if (prev && prev.at > at) return prev;
+  const v = { at, data };
   saved.set(ck, v);
   try {
     localStorage.setItem(STORE_PREFIX + ck, JSON.stringify(v));
@@ -140,10 +146,11 @@ export function useApi<T>(url: string | null, method: "GET" | "POST" = "GET", re
     // 주소가 바뀌거나 화면을 떠나면 차례를 기다리던 비교는 보내지 않는다.
     // 이미 보낸 비교·토큰 조회는 끝까지 받아 저장한다(메뉴를 옮겼다 돌아와도 다시 비교하지 않게. 서버는 같은 비교를 하나로 묶는다)
     const abort = new AbortController();
+    const sentAt = new Date().toISOString();
     api<T>(url, { method, signal: abort.signal, keep: !!ck }).then(
       (data) => {
-        const at = ck ? writeSaved(ck, data).at : new Date().toISOString();
-        if (alive) setState({ key, data, at });
+        const v = ck ? writeSaved(ck, data, sentAt) : { at: sentAt, data };
+        if (alive) setState({ key, data: v.data as T, at: v.at });
       },
       (e: Error) => alive && setState({ key, error: e.message }),
     );

@@ -1,4 +1,5 @@
 import { hostGate } from "./host-limit";
+import { dlog, tail } from "./debug-log";
 import { progressScope } from "./progress";
 import { throttle } from "./rate-limit";
 import type { Side } from "./types";
@@ -49,6 +50,8 @@ export class GitLab {
     if (opts.sudo) headers["Sudo"] = opts.sudo;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     await throttle(this.side, method, path);
+    const started = Date.now();
+    const where = { side: this.side, method, path: u.pathname };
     let res: Response;
     try {
       // 서버(호스트)별 동시 요청 상한·간격(lib/host-limit.ts). 여러 매핑·탭의 비교가 겹쳐도 운영 GitLab에 몰리지 않게 한다
@@ -64,8 +67,11 @@ export class GitLab {
       );
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
+      dlog("gitlab.fail", { ...where, ms: Date.now() - started, cause });
       throw new GitLabError(this.side, 0, `${this.side} 연결 실패 (${this.url}): ${cause}`);
     }
+    const ms = Date.now() - started;
+    if (!res.ok || ms > 5000) dlog(res.ok ? "gitlab.slow" : "gitlab.http", { ...where, status: res.status, ms, retryAfter: res.headers.get("retry-after") ?? undefined });
     if (res.status === 429 && retriesLeft > 0) {
       // 인스턴스에서 제한을 낮춰 둔 경우. 서버가 알려준 시간(없으면 한 창)만큼 기다렸다 다시 보낸다.
       await res.body?.cancel();
@@ -81,6 +87,7 @@ export class GitLab {
       /* JSON 아님: 텍스트 그대로 */
     }
     if (!res.ok) {
+      dlog("gitlab.body", { ...where, status: res.status, body: tail(typeof text === "string" ? text : "", 500) });
       throw new GitLabError(this.side, res.status, `${this.side} ${method} ${path} → ${res.status} ${describe(body)}`);
     }
     return { body, headers: res.headers };

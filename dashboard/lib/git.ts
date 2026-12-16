@@ -2,6 +2,7 @@ import { execFile, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./config";
+import { dlog, tail } from "./debug-log";
 import { hostGate } from "./host-limit";
 
 type Auth = Record<string, string>;
@@ -23,8 +24,35 @@ export function killRunningGit() {
   }
 }
 
+let seq = 0;
+const HEARTBEAT_MS = 60_000;
+
+/** 받는 중인 데이터 크기(바이트): 팩 파일과 LFS 임시 파일. 진행 로그에서 멈춤과 느린 전송을 가르는 데 쓴다 */
+function receivingBytes(cwd?: string): number {
+  if (!cwd) return 0;
+  let sum = 0;
+  for (const sub of ["objects/pack", "lfs/incomplete", "lfs/tmp"]) {
+    try {
+      for (const f of fs.readdirSync(path.join(cwd, sub), { withFileTypes: true })) {
+        if (f.isFile()) sum += fs.statSync(path.join(cwd, sub, f.name)).size;
+      }
+    } catch {
+      // 폴더가 없으면 0
+    }
+  }
+  return sum;
+}
+
 /** 기본 10분. 0이면 시간 제한 없음(큰 저장소 fetch·LFS 전송) */
 function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promise<{ code: number; stdout: string; stderr: string }> {
+  const id = ++seq;
+  const started = Date.now();
+  const repo = cwd ? path.basename(cwd) : undefined;
+  // 비교 때 프로젝트마다 도는 ls-remote·설정 명령은 실패하거나 느릴 때만 남긴다(로그가 묻히지 않게)
+  const routine = args[0] === "ls-remote" || args[0] === "config";
+  if (!routine) dlog("git.start", { id, repo, args, timeoutMs: timeout || null });
+  // 오래 걸리는 명령은 1분마다 경과 시간과 받은 크기를 남긴다(크기가 늘지 않으면 멈춘 것)
+  const beat = setInterval(() => dlog("git.progress", { id, repo, secs: Math.round((Date.now() - started) / 1000), receivedBytes: receivingBytes(cwd) }), HEARTBEAT_MS);
   return new Promise((resolve) => {
     const child = execFile(
       "git",
@@ -32,7 +60,21 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
       { cwd, env: { ...process.env, ...env }, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         procs.delete(child);
+        clearInterval(beat);
         const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+        const ms = Date.now() - started;
+        if (!routine || code !== 0 || ms > 5000) dlog("git.end", {
+          id,
+          repo,
+          op: args[0] === "lfs" ? `lfs ${args[1]}` : args[0],
+          code,
+          ms,
+          args: routine ? args : undefined,
+          killedByStop: killed.has(child) || undefined,
+          timedOut: (err as { killed?: boolean } | null)?.killed && !killed.has(child) ? true : undefined,
+          stderr: stderr ? tail(stderr) : undefined,
+          stdout: code !== 0 && stdout ? tail(stdout, 1000) : undefined,
+        });
         resolve({ code, stdout, stderr: killed.has(child) ? "동기화 스위치를 꺼 중지함" : stderr || (err ? err.message : "") });
       },
     );
