@@ -16,7 +16,7 @@ npm install
 npm run dev      # http://127.0.0.1:3100
 ```
 
-필요한 것: Node.js 24, git (서버가 `git ls-remote` / `fetch` / `push`를 실행합니다).
+필요한 것: Node.js 24, git, git-lfs (서버가 `git ls-remote` / `fetch` / `push`와 `git lfs fetch` / `push`를 실행합니다).
 
 처음 실행하면 **설정** 화면에서 다음을 입력합니다.
 

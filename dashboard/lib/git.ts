@@ -7,12 +7,13 @@ import { hostGate } from "./host-limit";
 type Auth = Record<string, string>;
 export type PushResult = { ref: string; ok: boolean; summary: string };
 
-function git(args: string[], env: Auth, cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
+/** 기본 10분. 0이면 시간 제한 없음(큰 저장소 fetch·LFS 전송) */
+function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
       "git",
       args,
-      { cwd, env: { ...process.env, ...env }, timeout: 600_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+      { cwd, env: { ...process.env, ...env }, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
         resolve({ code, stdout, stderr: stderr || (err ? err.message : "") });
@@ -57,9 +58,31 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
     ["fetch", "--prune", "--force", "--quiet", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
     auth,
     dir,
+    0,
   );
   if (res.code !== 0) throw new Error(`git fetch 실패: ${res.stderr.trim()}`);
   return dir;
+}
+
+/**
+ * LFS 객체를 원본에서 받아 대상에 올린다. 대상 GitLab은 push한 커밋이 가리키는 LFS 객체가 없으면 push를 거부하므로 git push 전에 부른다.
+ * 받기는 원본 전체 이력(--all), 올리기는 push할 ref의 이력만(refs가 비면 전체). 대상에 이미 있는 객체는 서버가 건너뛴다.
+ * 받은 객체는 캐시 저장소(lfs/objects)에 남아 다음 동기화에서는 새 객체만 받는다.
+ */
+export async function syncLfs(dir: string, origin: { url: string; auth: Auth }, dest: { url: string; auth: Auth }, refs: string[]): Promise<void> {
+  // git-lfs는 원격 이름으로 LFS 주소를 찾으므로 캐시 저장소에 원격을 둔다(주소에 토큰은 없다. 인증은 헤더 환경변수)
+  for (const [k, v] of [
+    ["remote.dxorigin.url", origin.url],
+    ["remote.dxdest.url", dest.url],
+    ["lfs.locksverify", "false"],
+  ]) {
+    const r = await git(["config", k, v], {}, dir);
+    if (r.code !== 0) throw new Error(`git config 실패: ${r.stderr.trim()}`);
+  }
+  const fetched = await git(["lfs", "fetch", "--all", "dxorigin"], origin.auth, dir, 0);
+  if (fetched.code !== 0) throw new Error(`git lfs fetch 실패: ${fetched.stderr.trim() || fetched.stdout.trim()}`);
+  const pushed = await git(["lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])], dest.auth, dir, 0);
+  if (pushed.code !== 0) throw new Error(`git lfs push 실패: ${pushed.stderr.trim() || pushed.stdout.trim()}`);
 }
 
 /** refspec 단위 결과를 돌려준다 (git push --porcelain 해석) */

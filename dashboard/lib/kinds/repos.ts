@@ -1,7 +1,7 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
-import { fetchOrigin, lsRemote, pushRefs } from "../git";
+import { fetchOrigin, lsRemote, pushRefs, syncLfs } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 import type { DiffItem, SyncResult } from "../types";
 
@@ -163,6 +163,16 @@ export const repos: KindModule<Payload> = {
         const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => `${r.full}:${r.full}`);
         // 강제 push는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
         const leases = refs.filter((r) => r.force && r.destSha).map((r) => `${r.full}:${r.destSha}`);
+        // LFS를 쓰는 프로젝트는 객체를 먼저 올린다(없으면 대상이 push를 거부함)
+        const stats = await ctx.origin.get<{ statistics?: { lfs_objects_size?: number } }>(`/projects/${origin.id}?statistics=true`);
+        if ((stats?.statistics?.lfs_objects_size ?? 0) > 0) {
+          await syncLfs(
+            dir,
+            { url: ctx.origin.gitUrl(origin.path_with_namespace), auth: ctx.origin.gitAuthEnv() },
+            { url: ctx.dest.gitUrl(destPath), auth: ctx.dest.gitAuthEnv() },
+            refs.map((r) => r.full),
+          );
+        }
         const pushed = await pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), refspecs, leases);
         if (created && origin.default_branch) {
           await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: origin.default_branch });

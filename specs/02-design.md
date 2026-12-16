@@ -115,6 +115,7 @@ type DiffItem = {
   - 범위(`autoScope`): `mappings`(기본)는 설정한 그룹 매핑, `all`은 source 최상위 그룹 전체를 같은 경로로 돈다(사용자는 첫 그룹에서 한 번만). 최상위 그룹 조회가 실패하면 그 회차를 실패 1건으로 이력에 남긴다.
   - 한 종류가 통째로 실패하면 그 매핑의 나머지 종류는 건너뛴다. 바뀐 항목이 있거나 실패한 실행만 이력에 `trigger: "auto"`로 남긴다.
 - 실행 구역(`lib/lanes.ts`, 13장): GitLab 구역은 한 번에 하나(같은 항목을 두 번 쓰거나 git 캐시를 동시에 건드리지 않음). Jenkins·Nexus는 대상 서버 URL마다 차례로, 구역 한도까지 함께 돈다. 구역끼리는 서로 기다리지 않는다.
+- LFS: 원본 프로젝트의 `statistics.lfs_objects_size`가 0보다 크면 git push 전에 `git lfs fetch --all`(원본)과 `git lfs push`(대상, push할 ref 이력. 프로젝트 전체면 `--all`)를 실행한다. 대상 GitLab은 LFS 객체가 없는 커밋 push를 거부한다. 캐시 저장소에 `dxorigin`·`dxdest` 원격을 두고 인증은 헤더 환경변수로 넘긴다. git fetch와 LFS 전송은 시간 제한이 없다(그 밖의 git 명령은 10분).
 - 강제 push는 `allowForcePush`가 켜져 있어야 하고, 비교할 때 본 커밋이 대상에 그대로 있을 때만 통과한다(`--force-with-lease=<ref>:<sha>`).
 - 브랜치 관계 판정에서 "커밋 없음"으로 읽는 응답은 404와 400 `Could not find ref` 뿐이다. 401·403·429 등은 오류로 올려, 분기로 오판해 강제 push 대상이 되지 않게 한다.
 - 대상에 없는 담당자·마일스톤은 지우지 않고 그 필드를 보내지 않는다.
