@@ -77,7 +77,18 @@ export async function pushRefs(
   );
   const results = parsePorcelain(res.stdout);
   if (results.length === 0 && res.code !== 0) throw new Error(`git push 실패: ${res.stderr.trim()}`);
-  return results;
+  // 거부 사유(보호 브랜치·push 규칙 등)는 결과 줄이 아니라 "remote:" 줄로만 온다. ref별로 나뉘지 않아 실패한 ref 모두에 붙인다
+  const reason = remoteMessages(res.stderr);
+  return reason ? results.map((r) => (r.ok ? r : { ...r, summary: `${r.summary} — ${reason}` })) : results;
+}
+
+/** git push stderr의 "remote:" 줄에서 서버가 보낸 문구만 모은다 */
+export function remoteMessages(stderr: string): string {
+  const lines = stderr
+    .split("\n")
+    .map((l) => /^remote:\s*(.*)$/.exec(l.trim())?.[1]?.trim())
+    .filter((l): l is string => !!l && !/^=+$/.test(l));
+  return [...new Set(lines)].join(" ");
 }
 
 export function parsePorcelain(stdout: string): PushResult[] {

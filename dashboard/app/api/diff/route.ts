@@ -3,6 +3,7 @@ import { summarize } from "@/lib/diff-core";
 import { runDiff } from "@/lib/kinds";
 import { runDiffAll } from "@/lib/kinds/all";
 import { singleFlight } from "@/lib/lanes";
+import { withProgress } from "@/lib/progress";
 import { syncStatus } from "@/lib/status";
 import { runToolDiff } from "@/lib/tools";
 
@@ -21,6 +22,8 @@ export const dynamic = "force-dynamic";
 
 export const GET = handle(async (req) => {
   const sp = req.nextUrl.searchParams;
+  // 화면이 /api/status에서 진행률을 찾는 키(요청 주소의 값 그대로)
+  const view = `${sp.get("kind")}|${sp.get("mapping") ?? 0}|${sp.get("direction") ?? "forward"}`;
   const t = parseTarget({
     kind: sp.get("kind"),
     mapping: sp.get("mapping") ?? 0,
@@ -28,7 +31,7 @@ export const GET = handle(async (req) => {
   });
   if (t.tool) {
     const ctx = t.tool;
-    const all = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () => runToolDiff(ctx));
+    const all = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () => withProgress(view, () => runToolDiff(ctx)));
     const summary = summarize(all);
     const sameOmitted = summary.same > MAX_SAME_ITEMS;
     const shown = sameOmitted ? all.filter((i) => i.status !== "same") : all;
@@ -47,13 +50,13 @@ export const GET = handle(async (req) => {
   }
   if (t.all) {
     // 루트가 그룹마다 달라 root는 비우고, 항목의 scopeRel에 루트 포함 경로를 담는다
-    const { items, groups } = await singleFlight(flightKey(t.kind, `all|${t.all.source.url}|${t.all.target.url}`, t.direction), () => runDiffAll(t.all, t.direction, t.kind));
+    const { items, groups } = await singleFlight(flightKey(t.kind, `all|${t.all.source.url}|${t.all.target.url}`, t.direction), () => withProgress(view, () => runDiffAll(t.all, t.direction, t.kind)));
     const side = (s: "source" | "target") => ({ side: s, url: t.all[s].url, root: "" });
     const [origin, dest] = t.direction === "forward" ? [side("source"), side("target")] : [side("target"), side("source")];
     return { kind: t.kind, direction: t.direction, all: true, groups, origin, dest, summary: summarize(items), items };
   }
   const { ctx } = t;
-  const items = await singleFlight(flightKey(t.kind, `${ctx.mapping.source}|${ctx.mapping.target}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () => runDiff(ctx, t.kind));
+  const items = await singleFlight(flightKey(t.kind, `${ctx.mapping.source}|${ctx.mapping.target}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () => withProgress(view, () => runDiff(ctx, t.kind)));
   return {
     kind: t.kind,
     direction: ctx.direction,

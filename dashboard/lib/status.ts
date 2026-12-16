@@ -45,6 +45,8 @@ export type SyncStatus = {
   lanes: Record<Lane, LaneStatus>;
   /** 종류별로 끝난 실행 횟수. 화면은 이 값이 바뀌면 다시 비교한다 */
   done: Partial<Record<AnyKind, number>>;
+  /** 진행 중인 비교의 진행률(%). 키는 "종류|매핑|방향"(/api/diff 요청 값). /api/status 응답에만 있다 */
+  compares?: Record<string, number>;
 };
 
 /** 구역에 실행 중이거나 기다리는 작업이 있는지 (화면용 순수 함수) */

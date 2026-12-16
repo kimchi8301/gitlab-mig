@@ -16,7 +16,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -71,6 +73,8 @@ function ScopeLinks({ item, data }: { item: DiffItem; data: DiffResponse }) {
 
 const isTool = (k: AnyKind): k is Tool => TOOLS.includes(k as Tool);
 
+const ALL_SCOPES = "__all__";
+
 /**
  * 그룹이나 방향을 바꾸면 선택과 최근 실행 결과를 비운다 (같은 키가 다른 방향에 체크된 채 남지 않게).
  * Jenkins·Nexus는 상단 그룹 대신 pair(연결 쌍 번호)를 쓴다.
@@ -88,9 +92,14 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const ready = !!config && (tool ? pair < config[kind].length : mappingIndex === "all" || config.groupMappings.length > 0);
   const url = ready ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
   const { data, savedAt, error, loading, reload } = useApi<DiffResponse>(url);
+  // 서버가 세는 비교 진행률(상태 조회 주기마다 갱신). 같은 비교를 다른 화면이 먼저 보냈어도 보인다
+  const pct = loading ? status?.compares?.[`${kind}|${mappingIndex}|${direction}`] : undefined;
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [showSame, setShowSame] = useState(false);
+  // 범위(프로젝트·그룹)와 검색어로 표를 좁혀, 대상별로 골라 선택 동기화할 수 있게 한다
+  const [scopeFilter, setScopeFilter] = useState(ALL_SCOPES);
+  const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<{ keys: string[]; all: boolean } | null>(null);
   const [running, setRunning] = useState(false);
   const [requestedAt, setRequestedAt] = useState(0);
@@ -121,7 +130,6 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
 
   const items = data?.items ?? [];
   const actionable = items.filter(isActionable);
-  const actionableKeys = new Set(actionable.map((i) => i.key));
   // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
   const selectableKeys = new Set(items.filter(isSelectable).map((i) => i.key));
   const conflictKeys = new Set(items.filter((i) => i.conflict).map((i) => i.key));
@@ -129,8 +137,19 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const fullCount = tool && data?.truncated ? (data.summary.syncable ?? actionable.length) : actionable.length;
   const noBaseline = items.filter((i) => isSelectable(i) && i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key);
   const picked = [...selected].filter((k) => selectableKeys.has(k));
-  const visible = showSame ? items : items.filter((i) => i.status !== "same");
-  const allPicked = actionable.length > 0 && actionable.every((i) => selected.has(i.key));
+  const listed = showSame ? items : items.filter((i) => i.status !== "same");
+  const scopes = [...new Set(listed.map((i) => i.scope).filter(Boolean))].sort();
+  const scopeOn = scopeFilter !== ALL_SCOPES && scopes.includes(scopeFilter);
+  const q = query.trim().toLowerCase();
+  const visible = listed.filter(
+    (i) => (!scopeOn || i.scope === scopeFilter) && (!q || i.title.toLowerCase().includes(q) || i.scope.toLowerCase().includes(q)),
+  );
+  const filtered = visible.length !== listed.length;
+  // 머리줄 체크는 보이는 항목만 고르고 푼다(필터 밖에서 고른 항목은 그대로 둔다)
+  const visibleActionable = visible.filter(isActionable);
+  const allPicked = visibleActionable.length > 0 && visibleActionable.every((i) => selected.has(i.key));
+  const visibleKeys = new Set(visible.map((i) => i.key));
+  const hiddenPicked = picked.filter((k) => !visibleKeys.has(k)).length;
   const blocked = !config?.options.syncEnabled;
   // 서버는 구역(GitLab·Jenkins·Nexus)마다 따로 실행한다. 이 표와 같은 구역(도구는 같은 연결)의 실행만 이 화면을 잠근다.
   // 새로고침했거나 다른 탭·자동 실행이 돌고 있어도 여기서 알 수 있게 한다
@@ -228,7 +247,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             </Label>
           </div>
           <Button variant="outline" size="sm" onClick={reload} disabled={loading || running}>
-            <RefreshCw className={cn(loading && "animate-spin")} /> {loading && data ? "다시 비교 중…" : "다시 비교"}
+            <RefreshCw className={cn(loading && "animate-spin")} /> {loading && data ? `다시 비교 중…${pct !== undefined ? ` ${pct}%` : ""}` : "다시 비교"}
           </Button>
           {tool && noBaseline.length > 0 && (
             <Button
@@ -262,6 +281,46 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       </div>
 
       {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+      {data && listed.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {scopes.length > 1 && (
+            <Select value={scopeOn ? scopeFilter : ALL_SCOPES} onValueChange={setScopeFilter}>
+              <SelectTrigger size="sm" className="w-72" aria-label="범위 필터">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_SCOPES}>전체 범위 ({scopes.length})</SelectItem>
+                {scopes.map((sc) => (
+                  <SelectItem key={sc} value={sc}>
+                    {sc} ({listed.filter((i) => i.scope === sc).length})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="항목·범위 검색"
+            aria-label="항목 검색"
+            className="h-8 w-56"
+          />
+          {filtered && (
+            <>
+              <span className="text-muted-foreground text-xs">
+                {visible.length} / {listed.length}건 표시
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => {
+                  setScopeFilter(ALL_SCOPES);
+                  setQuery("");
+                }}>
+                필터 해제
+              </Button>
+            </>
+          )}
+          {hiddenPicked > 0 && <span className="text-xs text-orange-700 dark:text-orange-300">필터 밖 선택 {hiddenPicked}건 포함</span>}
+        </div>
+      )}
       {!!data?.truncated && (
         <p className="text-muted-foreground text-xs">
           차이 항목이 많아 앞 {items.length}건만 보여줍니다(나머지 {data.truncated}건). 전체 동기화는 서버가 다시 비교해 전체를 대상으로 하며, 실행 한 번에
@@ -322,10 +381,15 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
 
       {!data && loading ? (
         <div className="flex flex-col gap-2">
+          <p className="text-muted-foreground text-xs" role="status">
+            비교 중{pct !== undefined ? ` ${pct}%` : "…"}
+          </p>
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-10 w-full" />
           ))}
         </div>
+      ) : data && filtered && visible.length === 0 ? (
+        <div className="text-muted-foreground rounded-lg border border-dashed py-12 text-center text-sm">필터에 맞는 항목이 없습니다.</div>
       ) : data && visible.length === 0 ? (
         <div className="text-muted-foreground flex flex-col items-center gap-2 rounded-lg border border-dashed py-12 text-sm">
           <CircleCheck className="size-6 text-emerald-600" />
@@ -340,8 +404,15 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   <Checkbox
                     aria-label="동기화 가능한 항목 전체 선택"
                     checked={allPicked}
-                    disabled={!actionable.length}
-                    onCheckedChange={(on) => setSelected(on ? actionableKeys : new Set())}
+                    disabled={!visibleActionable.length}
+                    onCheckedChange={(on) => {
+                      const next = new Set(selected);
+                      for (const i of visibleActionable) {
+                        if (on) next.add(i.key);
+                        else next.delete(i.key);
+                      }
+                      setSelected(next);
+                    }}
                   />
                 </TableHead>
                 <TableHead>범위</TableHead>

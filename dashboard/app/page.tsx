@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: MappingChoice; direction: string; round: number }) {
   // 저장한 비교 결과를 보여주고, round가 바뀔 때(전체 다시 비교·동기화 완료)만 다시 비교한다
   const { data, error, loading } = useApi<DiffResponse>(`/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}`, "GET", round);
+  const { status } = useAppState();
+  const pct = loading ? status?.compares?.[`${kind}|${mapping}|${direction}`] : undefined;
   const href = kind === "repos" ? "/repos" : `/metadata?kind=${kind}`;
   const s = data?.summary;
   const num = (n: number | undefined, tone?: string) => (
@@ -31,6 +33,7 @@ function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: Map
         <Link href={href} className="hover:underline">
           {KIND_LABELS[kind]}
         </Link>
+        {pct !== undefined && <span className="text-muted-foreground ml-2 text-xs tabular-nums">비교 중 {pct}%</span>}
       </TableCell>
       {error ? (
         <TableCell colSpan={5} className="text-destructive text-xs whitespace-normal">

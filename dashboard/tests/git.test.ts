@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLsRemote, parsePorcelain } from "@/lib/git";
+import { parseLsRemote, parsePorcelain, remoteMessages } from "@/lib/git";
 
 describe("parseLsRemote", () => {
   const sha = (c: string) => c.repeat(40);
@@ -38,4 +38,20 @@ describe("parsePorcelain", () => {
     ]);
   });
   it("결과 줄이 없으면 빈 배열", () => expect(parsePorcelain("Done\n")).toEqual([]));
+});
+
+describe("remoteMessages", () => {
+  it("remote: 줄의 서버 문구만 모은다", () => {
+    const err = [
+      "remote: ",
+      "remote: ========================================================================",
+      "remote: GitLab: You are not allowed to push code to protected branches on this project.",
+      "remote: ========================================================================",
+      "To http://localhost:8082/dx-demo/app.git",
+      " ! [remote rejected] master -> master (pre-receive hook declined)",
+      "error: failed to push some refs to 'http://localhost:8082/dx-demo/app.git'",
+    ].join("\n");
+    expect(remoteMessages(err)).toBe("GitLab: You are not allowed to push code to protected branches on this project.");
+  });
+  it("remote: 줄이 없으면 빈 문자열", () => expect(remoteMessages("error: failed to push some refs\n")).toBe(""));
 });

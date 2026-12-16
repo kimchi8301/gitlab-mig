@@ -1,4 +1,5 @@
 import { hostGate } from "./host-limit";
+import { progressScope } from "./progress";
 import { throttle } from "./rate-limit";
 import type { Side } from "./types";
 
@@ -138,12 +139,14 @@ export class GitLab {
 
 export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
+  // 비교 중이면 항목 하나가 끝날 때마다 진행률을 올린다
+  const tracked = progressScope(items.length);
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
       while (next < items.length) {
         const i = next++;
-        out[i] = await fn(items[i]);
+        out[i] = await (tracked ? tracked(() => fn(items[i])) : fn(items[i]));
       }
     }),
   );
