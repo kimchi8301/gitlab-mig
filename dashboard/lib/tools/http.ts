@@ -1,5 +1,6 @@
 import { dlog } from "../debug-log";
 import { hostGate } from "../host-limit";
+import { runStopSignal } from "../lanes";
 import type { Side, ToolEndpoint } from "../types";
 
 /** Jenkins·Nexus 요청 실패. route에서 502로 바꾼다 */
@@ -18,8 +19,31 @@ type ReqOpts = {
   headers?: Record<string, string>;
   /** 404를 오류 대신 null로 돌려준다 */
   allow404?: boolean;
+  /** 전체 시간 제한. 0이면 없음(큰 파일 전송은 signal로 무응답 시간만 끊는다) */
   timeoutMs?: number;
+  /** 호출자가 끊는 신호(예: 일정 시간 전송이 없으면 abort). 사유는 abort(reason)의 Error 문구로 보인다 */
+  signal?: AbortSignal;
 };
+
+/** 동기화 스위치로 끊긴 요청. 다시 보내지 않는다 */
+const STOP_STATUS = 499;
+
+/**
+ * 인증·권한 오류(401·403)가 나면 남은 항목은 요청하지 않고 같은 사유로 실패시킨다
+ * (권한이 없는 대상에 수백 건을 하나씩 보내 실패시키며 오래 걸리지 않게)
+ */
+export function stopOnAuthError<E>(fn: (e: E) => Promise<string>): (e: E) => Promise<string> {
+  let denied: string | undefined;
+  return async (e) => {
+    if (denied) throw new Error(`앞 항목의 권한 오류로 시도하지 않음: ${denied}`);
+    try {
+      return await fn(e);
+    } catch (err) {
+      if (err instanceof ToolError && (err.status === 401 || err.status === 403)) denied = err.message;
+      throw err;
+    }
+  };
+}
 
 /** Basic 인증(계정 + API 토큰/비밀번호)으로 부르는 얇은 HTTP 클라이언트. 인증값은 로그·오류에 남기지 않는다 */
 export class ToolHttp {
@@ -55,11 +79,15 @@ export class ToolHttp {
 
   private async once(method: string, path: string, opts: ReqOpts): Promise<Response | null> {
     const url = `${this.url}${path}`;
+    // 실행 중이면 동기화 스위치를 끌 때 요청도 끊는다(큰 파일 전송이 끝날 때까지 기다리지 않게)
+    const stop = runStopSignal();
+    const timeoutMs = opts.timeoutMs ?? 60_000;
+    const signals = [stop, opts.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined].filter((s): s is AbortSignal => !!s);
     const init: RequestInit & { duplex?: "half" } = {
       method,
       headers: { Authorization: this.auth, ...opts.headers },
       body: opts.body,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+      signal: AbortSignal.any(signals),
       cache: "no-store",
       redirect: "manual",
     };
@@ -73,6 +101,9 @@ export class ToolHttp {
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
       dlog("tool.fail", { ...where, ms: Date.now() - started, cause });
+      if (stop?.aborted) throw new ToolError(this.side, STOP_STATUS, "동기화 스위치를 꺼 중지함");
+      const reason = opts.signal?.aborted ? opts.signal.reason : undefined;
+      if (reason instanceof Error) throw new ToolError(this.side, 408, `${this.side} ${method} ${where.path}: ${reason.message}`);
       throw new ToolError(this.side, 0, `${this.side} 연결 실패 (${this.url}): ${cause}`);
     }
     const ms = Date.now() - started;

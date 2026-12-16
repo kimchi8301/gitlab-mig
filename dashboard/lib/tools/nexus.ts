@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { eachEntry, type Entry } from "../context";
 import { pairByKey, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
+import { progressReporter, reportRun } from "../lanes";
 import type { Change, DiffItem } from "../types";
 import type { ToolCtx, ToolModule } from "./context";
-import { ToolError, type ToolHttp } from "./http";
+import { stopOnAuthError, ToolError, type ToolHttp } from "./http";
 
 /**
  * Nexus hosted 저장소의 파일(asset) 비교·동기화.
@@ -23,7 +24,11 @@ type Payload = { repo: string; path: string; plannedDest?: Asset | null; has?: {
 export const PUT_FORMATS = new Set(["maven2", "raw"]);
 const CHECKSUM_RE = /\.(md5|sha1|sha256|sha512)$/i;
 const REPO_PARALLEL = 3;
-const FILE_TIMEOUT_MS = 30 * 60_000;
+/** 파일 전송은 전체 시간 제한 없이, 이 시간 동안 받은 바이트가 없을 때만 끊는다(큰 파일이 느린 망에서 매번 끊기지 않게) */
+const IDLE_MS = 10 * 60_000;
+/** 메타데이터처럼 작은 파일 읽기 */
+const SMALL_FILE_TIMEOUT_MS = 10 * 60_000;
+const MB = 1024 * 1024;
 
 type AssetPage = {
   items: { path: string; checksum?: { sha1?: string; md5?: string }; fileSize?: number }[];
@@ -42,13 +47,69 @@ export async function listAssets(http: ToolHttp, repo: string, format: string): 
     const page: AssetPage = await http.json<AssetPage>(`/service/rest/v1/assets?repository=${encodeURIComponent(repo)}${q}`);
     for (const a of page.items) {
       // 3.98 은 경로 앞에 / 가 붙는다
-      const path = a.path.replace(/^\/+/, "");
-      if (format === "maven2" && CHECKSUM_RE.test(path)) continue;
-      out.push({ path, sha1: a.checksum?.sha1, md5: a.checksum?.md5, size: a.fileSize });
+      const asset = toAsset(a);
+      if (format === "maven2" && CHECKSUM_RE.test(asset.path)) continue;
+      out.push(asset);
     }
     token = page.continuationToken;
   } while (token);
   return out;
+}
+
+const toAsset = (a: AssetPage["items"][number]): Asset => ({
+  path: a.path.replace(/^\/+/, ""),
+  sha1: a.checksum?.sha1,
+  md5: a.checksum?.md5,
+  size: a.fileSize,
+});
+
+/**
+ * 경로 하나의 파일을 검색 API로 찾는다(선택 동기화가 저장소 전체 목록을 읽지 않게. 3.18은 목록이 페이지당 10건이라 큰 저장소는 수 분 걸린다).
+ * raw는 이름이 경로(3.98은 앞에 /), maven2는 경로에서 groupId·artifactId·버전을 뽑아 찾는다.
+ * 찾을 방법이 없는 형식·경로(메타데이터 등)는 undefined → 호출자가 목록 전체를 읽는다. 없으면 null
+ */
+export async function findAsset(http: ToolHttp, repo: string, format: string, path: string): Promise<Asset | null | undefined> {
+  let queries: string[];
+  if (format === "raw") queries = [`name=${encodeURIComponent(path)}`, `name=${encodeURIComponent(`/${path}`)}`];
+  else if (format === "maven2") {
+    const parts = path.split("/");
+    if (parts.length < 4 || isMetadata(path)) return undefined;
+    const q = (k: string, v: string) => `maven.${k}=${encodeURIComponent(v)}`;
+    queries = [[q("groupId", parts.slice(0, -3).join(".")), q("artifactId", parts.at(-3)!), q("baseVersion", parts.at(-2)!)].join("&")];
+  } else return undefined;
+  for (const query of queries) {
+    let token: string | null = null;
+    do {
+      const more: string = token ? `&continuationToken=${encodeURIComponent(token)}` : "";
+      const page: AssetPage = await http.json<AssetPage>(`/service/rest/v1/search/assets?repository=${encodeURIComponent(repo)}&${query}${more}`);
+      const hit = page.items.map(toAsset).find((a) => a.path === path);
+      if (hit) return hit;
+      token = page.continuationToken;
+    } while (token);
+  }
+  // 검색 색인은 늦게 반영된다(방금 쓴 파일이 안 나옴). 파일이 실제로 없을 때만 없음으로 보고, 있으면 목록 전체로 다시 비교한다
+  // (없는 것으로 잘못 보면 같은 파일을 다시 올리다 재배포 금지 저장소에서 실패한다)
+  const head = await http.request("HEAD", assetUrl(repo, path), { allow404: true });
+  return head ? undefined : null;
+}
+
+/**
+ * 고른 경로들만 양쪽에서 찾는다. 어느 쪽이든 판단할 수 없는 경로가 있으면(검색 색인 지연, 찾을 수 없는 형식) undefined → 목록 전체를 읽는다.
+ * 원본에 없는 경로도 목록으로 다시 확인한다
+ */
+async function findAssets(ctx: ToolCtx, repo: Repo, destUsable: boolean, paths: string[]): Promise<{ origin: Asset[]; dest: Asset[] } | undefined> {
+  const origin: Asset[] = [];
+  const dest: Asset[] = [];
+  for (const path of paths) {
+    const [o, d] = await Promise.all([
+      findAsset(ctx.origin, repo.name, repo.format, path),
+      destUsable ? findAsset(ctx.dest, repo.name, repo.format, path) : Promise.resolve(null),
+    ]);
+    if (!o || d === undefined) return undefined;
+    origin.push(o);
+    if (d) dest.push(d);
+  }
+  return { origin, dest };
 }
 
 /** 두 파일의 체크섬 비교. 같은 종류가 양쪽에 없으면 비교할 수 없다(null) */
@@ -100,10 +161,14 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
   const perRepo = await mapLimit(repos, REPO_PARALLEL, async (repo) => {
     const destRepo = destByName.get(repo.name);
     const destUsable = destRepo?.type === "hosted" && destRepo.format === repo.format;
-    const [origin, dest] = await Promise.all([
-      listAssets(ctx.origin, repo.name, repo.format),
-      destUsable ? listAssets(ctx.dest, repo.name, repo.format) : Promise.resolve([]),
-    ]);
+    const onlyPaths = only ? [...only].filter((k) => k.startsWith("asset:") && repoOfKey(k) === repo.name).map((k) => k.slice(`asset:${repo.name}/`.length)) : null;
+    const found = onlyPaths ? await findAssets(ctx, repo, destUsable, onlyPaths) : undefined;
+    const [origin, dest] = found
+      ? [found.origin, found.dest]
+      : await Promise.all([
+          listAssets(ctx.origin, repo.name, repo.format),
+          destUsable ? listAssets(ctx.dest, repo.name, repo.format) : Promise.resolve([]),
+        ]);
     let blocked: string | undefined;
     if (!destRepo) blocked = "대상에 같은 이름의 저장소 없음: 대상에 hosted 저장소를 먼저 만드세요";
     else if (!destUsable) blocked = `대상 저장소 유형이 다름: ${destRepo.format}/${destRepo.type}`;
@@ -154,7 +219,7 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
 }
 
 /** 내려받는 내용을 그대로 흘려보내며 SHA-1·MD5를 계산한다. 쓴 내용의 체크섬으로 확인 단계의 목록 재조회를 대신한다 */
-function hashing(body: ReadableStream<Uint8Array> | null) {
+function hashing(body: ReadableStream<Uint8Array> | null, onChunk: (bytes: number) => void) {
   const sha1 = createHash("sha1");
   const md5 = createHash("md5");
   const stream = (body ?? new Blob([]).stream()).pipeThrough(
@@ -162,6 +227,7 @@ function hashing(body: ReadableStream<Uint8Array> | null) {
       transform(chunk, c) {
         sha1.update(chunk);
         md5.update(chunk);
+        onChunk(chunk.byteLength);
         c.enqueue(chunk);
       },
     }),
@@ -170,7 +236,7 @@ function hashing(body: ReadableStream<Uint8Array> | null) {
 }
 
 async function checksumOf(ctx: ToolCtx, url: string): Promise<Asset | null> {
-  const res = await ctx.dest.request("GET", url, { allow404: true, timeoutMs: FILE_TIMEOUT_MS });
+  const res = await ctx.dest.request("GET", url, { allow404: true, timeoutMs: SMALL_FILE_TIMEOUT_MS });
   if (!res) return null;
   const buf = Buffer.from(await res.arrayBuffer());
   return { path: url, sha1: createHash("sha1").update(buf).digest("hex"), md5: createHash("md5").update(buf).digest("hex") };
@@ -183,8 +249,10 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const failedDirs: string[] = [];
   return eachEntry(
     sorted,
-    async (entry) => {
+    stopOnAuthError(async (entry) => {
       const { item, payload: p } = entry;
+      // 화면 상단과 표에 지금 쓰는 파일을 보여 준다
+      reportRun(0, `${p.repo} · ${p.path}`, item.key);
       const url = assetUrl(p.repo, p.path);
       if (isMetadata(p.path)) {
         const dir = dirOf(p.path);
@@ -198,15 +266,31 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
         if (changed) throw new Error("비교 이후 대상 메타데이터가 바뀌어 쓰지 않음(다시 비교 후 실행)");
       }
       let sums: { sha1: string; md5: string };
+      // 받은 바이트가 IDLE_MS 동안 없을 때만 끊는다. 보낸 크기는 상단 상태 줄에 보여 준다
+      const idle = new AbortController();
+      let last = Date.now();
+      let sent = 0;
+      const show = progressReporter();
+      const watch = setInterval(() => {
+        if (Date.now() - last > IDLE_MS) idle.abort(new Error(`${IDLE_MS / 60_000}분 동안 전송이 없어 중단함`));
+        else if (Date.now() - last >= 60_000) show(`${(sent / MB).toFixed(1)} MB 전송 · ${Math.floor((Date.now() - last) / 60_000)}분째 진행 없음`);
+      }, 5000);
       try {
-        const src = (await ctx.origin.request("GET", url, { timeoutMs: FILE_TIMEOUT_MS }))!;
-        const h = hashing(src.body);
+        const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: idle.signal }))!;
+        last = Date.now();
+        const total = Number(src.headers.get("content-length")) || 0;
+        const h = hashing(src.body, (n) => {
+          last = Date.now();
+          sent += n;
+          show(`${(sent / MB).toFixed(1)}${total ? ` / ${(total / MB).toFixed(1)}` : ""} MB 전송`);
+        });
         try {
           // 원본 Content-Type 을 그대로 보내면 form 형식일 때 서버가 본문을 폼으로 읽어 버린다
           await ctx.dest.request("PUT", url, {
             body: h.stream,
             headers: { "Content-Type": "application/octet-stream" },
-            timeoutMs: FILE_TIMEOUT_MS,
+            timeoutMs: 0,
+            signal: idle.signal,
           });
         } catch (e) {
           await src.body?.cancel().catch(() => undefined);
@@ -219,6 +303,9 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       } catch (e) {
         if (!isMetadata(p.path) && item.status === "missing") failedDirs.push(dirOf(p.path));
         throw e;
+      } finally {
+        clearInterval(watch);
+        show(undefined);
       }
       // 확인: 쓴 내용의 체크섬을 양쪽 값으로 남긴다(원본에서 그 순간 받은 내용 = 대상에 쓴 내용).
       // 목록에 없던 종류의 체크섬은 비교 값과 모양을 맞추려고 비운다
@@ -231,7 +318,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       }
       entry.after = { origin: snap, dest: destSnap };
       return item.status === "missing" ? "업로드" : "덮어씀";
-    },
+    }),
     () => ctx.run && ctx.run.progress++,
   );
 }

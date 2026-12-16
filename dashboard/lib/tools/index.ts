@@ -2,8 +2,8 @@ import { getBaseline, setBaselines, type Baseline } from "../baseline";
 import { conflictReason, hashSnap, type Snap } from "../conflict";
 import { loadConfig, type Config } from "../config";
 import { STOPPED, UserError, type Entry } from "../context";
-import { appendHistory } from "../history";
-import { runInLane, setBudget, setPhase } from "../lanes";
+import { appendHistory, markWrite } from "../history";
+import { isStopped, runInLane, setBudget, setPhase } from "../lanes";
 import { TOOLS, type DiffItem, type Direction, type HistoryEntry, type Tool } from "../types";
 import { ToolCtx, type ToolModule } from "./context";
 import { jenkins } from "./jenkins";
@@ -114,6 +114,8 @@ export function adoptBaseline(ctx: ToolCtx, keys?: string[]): Promise<{ adopted:
       if (snap) updates.push([baselineKey(ctx, e.item.key), snap]);
     }
     setBaselines(updates, ctx.tool, observedAt);
+    // 화면에 저장된 옛 비교(기준선 없음 충돌)가 남지 않게 다시 비교하라고 알린다(다른 탭·새로고침 포함)
+    markWrite(ctx.tool);
     return { adopted: updates.length };
   });
 }
@@ -161,7 +163,16 @@ export function executeTool(ctx: ToolCtx, keys?: string[], trigger: "manual" | "
       ctx.run = run;
       const mod = MODULES[ctx.tool];
       const wanted = keys ? new Set(keys) : undefined;
-      const all = (await plan(ctx, wanted)).filter((e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict));
+      const summary = { direction: ctx.direction, mapping: { source: ctx.pair.name, target: ctx.pair.name }, kind: ctx.tool };
+      let planned: Entry<unknown>[];
+      try {
+        planned = await plan(ctx, wanted);
+      } catch (e) {
+        // 비교 도중 스위치를 꺼 목록 읽기가 끊겼으면 오류가 아니라 쓴 것 없는 중단으로 끝낸다
+        if (!isStopped()) throw e;
+        return { ...summary, total: 0, ok: 0, failed: 0, skipped: 0, stopped: 1, results: [{ key: "compare", title: "비교", ok: false, action: STOPPED, message: "비교 도중 동기화 스위치를 꺼 중지함" }] };
+      }
+      const all = planned.filter((e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict));
       const limit = wanted ? all.length : MAX_ITEMS_PER_RUN[ctx.tool];
       const chosen = all.slice(0, limit);
       setPhase(run, "write", chosen.length);
@@ -174,9 +185,9 @@ export function executeTool(ctx: ToolCtx, keys?: string[], trigger: "manual" | "
       setPhase(run, "verify", chosen.length);
       const updates: [string, Baseline][] = [];
       const { origin, dest } = ctx.sides();
-      for (const e of chosen) {
-        if (!ok.has(e.item.key) || !e.after) continue;
-        updates.push([baselineKey(ctx, e.item.key), { [origin]: toSnap(ctx.tool, e.after.origin), [dest]: toSnap(ctx.tool, e.after.dest) }]);
+      const afters = [...chosen.filter((e) => ok.has(e.item.key) && e.after).map((e) => ({ key: e.item.key, after: e.after! })), ...ctx.extraAfter];
+      for (const { key, after } of afters) {
+        updates.push([baselineKey(ctx, key), { [origin]: toSnap(ctx.tool, after.origin), [dest]: toSnap(ctx.tool, after.dest) }]);
       }
       setBaselines(updates, ctx.tool, run.startedAt ? Date.parse(run.startedAt) : Date.now());
       return {

@@ -30,6 +30,8 @@ export type RunInfo = {
   detail?: string;
   /** git 전송 진행 표시(예: "Writing objects: 45% (3/6), 270.00 MiB | 7.50 MiB/s"). 출력이 끊기면 "N분째 출력 없음" */
   transfer?: string;
+  /** 지금 쓰는 항목 키(도구). 화면이 그 행을 강조한다. GitLab 소스는 detail의 프로젝트로 강조한다 */
+  current?: string;
 };
 
 export type LaneStatus = {

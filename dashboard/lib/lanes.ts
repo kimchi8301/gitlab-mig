@@ -127,19 +127,31 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
 }
 
 /** 스위치를 끈 횟수. 쓰는 중인 반복문이 이 값이 바뀌면 남은 항목을 멈춘다(lib/context.ts eachEntry) */
-const stops = ((g as { __dxStopGen?: { n: number } }).__dxStopGen ??= { n: 0 });
+const stops = ((g as { __dxStopGen?: { n: number; ac?: AbortController } }).__dxStopGen ??= { n: 0 });
 export const stopGeneration = () => stops.n;
 export function requestStop() {
   stops.n++;
+  // 실행 중인 HTTP 요청(도구 파일 전송 등)도 끊는다
+  stops.ac?.abort(new Error("동기화 스위치를 꺼 중지함"));
+  stops.ac = new AbortController();
+}
+
+/** 실행 안이면 스위치를 끌 때 abort 되는 신호(그 실행이 시작된 뒤 이미 껐으면 abort 된 신호). 실행 밖(비교 화면 요청)이면 undefined */
+export function runStopSignal(): AbortSignal | undefined {
+  const scope = als.getStore();
+  if (!scope) return undefined;
+  if (scope.gen !== stops.n) return AbortSignal.abort(new Error("동기화 스위치를 꺼 중지함"));
+  return (stops.ac ??= new AbortController()).signal;
 }
 
 /** 지금 도는 실행의 처리 건수를 올리고 하는 일을 표시한다(실행 밖이면 아무것도 하지 않음) */
-export function reportRun(advance: number, detail?: string) {
+export function reportRun(advance: number, detail?: string, current?: string) {
   const run = als.getStore()?.run;
   if (!run) return;
   run.progress += advance;
   if (detail !== run.detail) dlog("run.step", { id: run.id, progress: run.progress, items: run.items, detail });
   run.detail = detail;
+  run.current = current;
   run.transfer = undefined;
 }
 
@@ -156,7 +168,7 @@ export function progressReporter(): (text?: string) => void {
 
 /** 실행 단계 표시를 바꾼다 */
 export function setPhase(run: RunInfo, phase: RunInfo["phase"], items: number) {
-  Object.assign(run, { phase, items, progress: 0, detail: undefined, transfer: undefined });
+  Object.assign(run, { phase, items, progress: 0, detail: undefined, transfer: undefined, current: undefined });
   dlog("run.phase", { id: run.id, phase, items });
 }
 

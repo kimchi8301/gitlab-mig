@@ -212,7 +212,9 @@ export async function eachEntry<P>(
     try {
       out.push({ ...base, ok: true, action: await fn(entry) });
     } catch (e) {
-      out.push({ ...base, ok: false, action: "실패", message: (e as Error).message });
+      // 스위치를 꺼 쓰는 도중 끊긴 항목은 실패가 아니라 중단으로 센다(다음 실행에서 다시 쓴다)
+      const stopped = isStopped(gen);
+      out.push({ ...base, ok: false, action: stopped ? STOPPED : "실패", message: stopped ? "동기화 스위치를 꺼 쓰는 도중 중지함" : (e as Error).message });
     }
     // 도구는 자기 진행 표시(onEach)를 넘긴다. 없으면 실행의 처리 건수를 올린다
     if (onEach) onEach();

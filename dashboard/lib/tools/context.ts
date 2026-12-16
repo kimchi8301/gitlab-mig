@@ -10,6 +10,8 @@ export class ToolCtx {
   dest: ToolHttp;
   /** 동기화 실행 중이면 진행 표시(쓴 건수)를 올린다 */
   run?: RunInfo;
+  /** 쓰는 도중 함께 만든 항목(Jenkins 상위 폴더)의 쓴 직후 상태. 실행기가 기준선으로 남긴다 */
+  extraAfter: { key: string; after: NonNullable<Entry<unknown>["after"]> }[] = [];
 
   constructor(
     public cfg: Config,

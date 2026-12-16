@@ -19,9 +19,15 @@ const g = globalThis as typeof globalThis & { __dxLastWrite?: Record<string, str
 export function lastWrites(): Record<string, string> {
   if (!g.__dxLastWrite) {
     g.__dxLastWrite = {};
-    for (const h of readHistory(500)) g.__dxLastWrite[h.kind] ??= h.at;
+    // 다른 구역 이력이 많아도 종류마다 마지막 기록을 찾도록 넉넉히 읽는다(파일 끝 4MB 안)
+    for (const h of readHistory(20000)) g.__dxLastWrite[h.kind] ??= h.at;
   }
   return g.__dxLastWrite;
+}
+
+/** 이력 없이 비교 결과가 바뀌는 작업(기준선 잡기)도 화면이 다시 비교하게 시각을 올린다 */
+export function markWrite(kind: string) {
+  lastWrites()[kind] = new Date().toISOString();
 }
 
 export function appendHistory(entry: Omit<HistoryEntry, "id" | "at">): HistoryEntry {

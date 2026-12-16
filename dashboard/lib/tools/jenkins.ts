@@ -1,9 +1,10 @@
 import { eachEntry, type Entry } from "../context";
 import { pairByKey, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
+import { reportRun } from "../lanes";
 import type { Change, DiffItem } from "../types";
 import type { ToolCtx, ToolModule } from "./context";
-import type { ToolHttp } from "./http";
+import { stopOnAuthError, type ToolHttp } from "./http";
 import { credentialIds, FOLDER_CLASS, firstDiff, jobPrefix, keepDestCredentials, maskSecretLine, normalizeConfig } from "./jenkins-xml";
 
 /**
@@ -36,6 +37,19 @@ async function listItems(http: ToolHttp, parent = ""): Promise<Item[]> {
 }
 
 const keyOf = (path: string) => `job:${path}`;
+
+/**
+ * 고른 job과 그 상위 폴더만 읽는다(선택 동기화가 폴더 전체를 재귀로 읽지 않게). 없는 경로는 빠진다
+ */
+async function listOnly(http: ToolHttp, paths: string[]): Promise<Item[]> {
+  const all = new Set<string>();
+  for (const p of paths) for (const a of [p, ...ancestors(p)]) all.add(a);
+  const found = await mapLimit([...all], PARALLEL, async (path): Promise<Item | null> => {
+    const res = await http.request("GET", `${jobPrefix(path)}/api/json?tree=_class`, { allow404: true, headers: { Accept: "application/json" } });
+    return res ? { path, cls: ((await res.json()) as { _class: string })._class } : null;
+  });
+  return found.filter((i): i is Item => !!i);
+}
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const shortClass = (cls: string) => cls.slice(cls.lastIndexOf(".") + 1);
@@ -47,7 +61,9 @@ const ancestors = (path: string) => {
 };
 
 async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Payload>[]> {
-  const [origin, dest] = await Promise.all([listItems(ctx.origin), listItems(ctx.dest)]);
+  const onlyPaths = only ? [...only].filter((k) => k.startsWith("job:")).map((k) => k.slice("job:".length)) : null;
+  const list = (http: ToolHttp) => (onlyPaths ? listOnly(http, onlyPaths) : listItems(http));
+  const [origin, dest] = await Promise.all([list(ctx.origin), list(ctx.dest)]);
   const originCls = new Map(origin.map((i) => [i.path, i.cls]));
   const destCls = new Map(dest.map((i) => [i.path, i.cls]));
   const pairs = pairByKey(origin, dest, (i) => i.path).filter((p) => !only || only.has(keyOf(p.key)));
@@ -127,6 +143,9 @@ async function ensureFolder(ctx: ToolCtx, path: string, known: Set<string>) {
     headers: XML,
   });
   known.add(path);
+  // 함께 만든 폴더도 기준선을 남긴다(없으면 대상이 다시 직렬화한 형식 차이 때문에 다음 비교부터 "기준선 없음" 충돌로 남는다)
+  const written = await ctx.dest.text(`${jobPrefix(path)}/config.xml`, true);
+  if (written !== null) ctx.extraAfter.push({ key: keyOf(path), after: { origin: { config: normalizeConfig(xml) }, dest: { config: normalizeConfig(written) } } });
 }
 
 async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
@@ -135,8 +154,9 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const known = new Set<string>();
   return eachEntry(
     sorted,
-    async (entry) => {
+    stopOnAuthError(async (entry) => {
     const { item, payload: p } = entry;
+    reportRun(0, item.scope ? `${item.scope} · ${item.title}` : item.title, item.key);
     // 비교와 쓰기 사이(차례 대기·앞 항목 처리 시간)에 바뀐 항목은 쓰지 않는다. 다음 비교에서 다시 판단한다
     const [originNow, current] = await Promise.all([
       ctx.origin.text(`${jobPrefix(p.path)}/config.xml`, true),
@@ -166,7 +186,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     const written = await ctx.dest.text(`${jobPrefix(p.path)}/config.xml`, true);
     if (written !== null) entry.after = { origin: { config: p.planned.o }, dest: { config: normalizeConfig(written) } };
     return action;
-    },
+    }),
     () => ctx.run && ctx.run.progress++,
   );
 }

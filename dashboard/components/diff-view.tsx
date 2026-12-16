@@ -181,7 +181,9 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     Date.parse(serverRun.startedAt) >= requestedAt - 1000;
   // 지금 쓰는 범위(프로젝트 등)와 하는 일. 서버 실행의 detail이 "범위 · 단계" 꼴이다(lib/kinds/repos.ts)
   const writing = serverRun && serverRun.kind === kind && serverRun.phase === "write" ? serverRun : null;
-  const nowScope = writing?.detail?.split(" · ")[0];
+  // 도구는 지금 쓰는 항목 키(current)로, GitLab 소스는 detail 앞부분의 프로젝트로 행을 찾는다
+  const nowScope = writing && !writing.current ? writing.detail?.split(" · ")[0] : undefined;
+  const isNow = (i: DiffItem) => (writing?.current ? i.key === writing.current : i.scope === nowScope);
   const nowText = writing?.detail ? `지금: ${writing.detail}${writing.transfer ? ` · ${writing.transfer}` : ""}` : null;
   // 다시 비교하는 동안의 표는 옛 상태라서, 그 건수로 동기화를 다시 누르지 못하게 한다
   const locked = running || loading || !!serverRun;
@@ -451,8 +453,8 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                 <TableRow
                   key={item.key}
                   data-status={item.status}
-                  data-active={item.scope === nowScope || undefined}
-                  className={cn(item.scope === nowScope && "bg-sky-50 dark:bg-sky-950/40")}
+                  data-active={isNow(item) || undefined}
+                  className={cn(isNow(item) && "bg-sky-50 dark:bg-sky-950/40")}
                 >
                   <TableCell>
                     <Checkbox
@@ -476,10 +478,10 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   <TableCell>
                     <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>{" "}
                     {item.conflict && <Badge className={CONFLICT_STYLE}>충돌</Badge>}
-                    {item.scope === nowScope && (
+                    {isNow(item) && (
                       <Badge variant="outline" className="gap-1" title={nowText ?? undefined}>
                         <Loader2 className="size-3 animate-spin" />
-                        {writing?.detail?.split(" · ")[1] ?? "처리 중"}
+                        {writing?.current ? (writing.transfer ?? "쓰는 중") : (writing?.detail?.split(" · ")[1] ?? "처리 중")}
                       </Badge>
                     )}
                   </TableCell>

@@ -984,7 +984,9 @@ async function main() {
     const r2 = await p2;
     const stopped = r2.results.filter((x) => mine(x) && x.action === "중단").length;
     const w2 = r2.results.filter((x) => mine(x) && x.ok).length;
-    ok(stopped > 0 && (r2.stopped ?? 0) === stopped && r2.failed === r2.results.filter((x) => !x.ok && x.action !== "중단").length, `스위치를 꺼도 멈추지 않음: 쓴 ${w2}, 중단 ${stopped}, stopped=${r2.stopped}, failed=${r2.failed}`);
+    // 쓰기 전(비교 도중)에 끊겼으면 항목 없이 "비교" 한 건이 중단으로 남는다
+    const inCompare = r2.results.length === 1 && r2.results[0].key === "compare" && r2.results[0].action === "중단";
+    ok((inCompare || (stopped > 0 && (r2.stopped ?? 0) === stopped)) && r2.failed === r2.results.filter((x) => !x.ok && x.action !== "중단").length, `스위치를 꺼도 멈추지 않음(비교 중 중단 ${inCompare}): 쓴 ${w2}, 중단 ${stopped}, stopped=${r2.stopped}, failed=${r2.failed}`);
     await setOpts({ syncEnabled: true });
     // 남은 것을 이어 쓴다(실행당 상한 때문에 여러 번)
     let runs = 0;
@@ -1152,6 +1154,92 @@ async function main() {
     } finally {
       await putTools("nexus", nexusPairs());
     }
+  });
+
+  // ---------- 선택 동기화·진행 표시·중단 (GitLab 소스에서 겪은 정체 유형) ----------
+  await scenario(23, "Nexus 선택 동기화: 저장소 전체 목록 없이 고른 파일만 찾아 씀(raw·maven2), 다시 고르면 건너뜀", async () => {
+    await putTools("nexus", nexusPairs([], [...NEXUS_REPOS, "raw-scale"]));
+    try {
+      await setOpts({ syncEnabled: true });
+      const rawPath = `e2e/${RID}/sel/one.txt`;
+      const mvnPath = `e2e/${RID}/sel/art/1.0/art-1.0.jar`;
+      await nxPut("s", "raw-scale", rawPath, Buffer.from(`sel ${RID}`));
+      await nxPut("s", "maven-releases", mvnPath, crypto.randomBytes(2048));
+      const keys = [`asset:raw-scale/${rawPath}`, `asset:maven-releases/${mvnPath}`];
+      // 검색 색인 반영을 기다린다(3.18은 비동기 색인)
+      await sleep(3000);
+      const t0 = Date.now();
+      const r = await sync("nexus", 0, "forward", keys);
+      const ms = Date.now() - t0;
+      ok(r.ok === 2 && r.failed === 0, `쓰기 실패: ${JSON.stringify(r.results.map((x) => [x.key, x.action, x.message]))}`);
+      ok((await nxGet("t", "raw-scale", rawPath))?.toString() === `sel ${RID}`, "대상 raw 파일 내용 다름");
+      ok(!!(await nxGet("t", "maven-releases", mvnPath)), "대상 maven 파일 없음");
+      const again = await sync("nexus", 0, "forward", keys);
+      ok(again.total === 0 && again.skipped === 2, `다시 고르면 건너뛰어야 함: total=${again.total} skipped=${again.skipped}`);
+      const scaleDiff = metrics.scale?.diffSecs;
+      if (scaleDiff) ok(ms < scaleDiff * 1000, `선택 동기화 ${ms}ms 가 전체 비교 ${scaleDiff}s 보다 느림`);
+      return { evidence: `2건 선택 동기화 ${ms}ms(raw-scale ${SCALE_N}건 전체 비교 ${scaleDiff ?? "?"}s), 재실행 skipped=2` };
+    } finally {
+      await putTools("nexus", nexusPairs());
+    }
+  });
+
+  await scenario(24, "Nexus 큰 파일: 전송 진행(MB)·현재 항목이 상태에 보이고, 스위치를 끄면 전송 중인 파일도 바로 끊김", async () => {
+    const mb = Number(process.env.STOP_MB ?? 600);
+    const p = `e2e/${RID}/stop/huge.bin`;
+    await nxPut("s", "raw-e2e", p, crypto.randomBytes(mb * 1024 * 1024));
+    await setOpts({ syncEnabled: true });
+    const key = `asset:raw-e2e/${p}`;
+    const run = sync("nexus", 0, "forward", [key]).then((x) => x, (e) => ({ error: String(e) }));
+    let seen;
+    const until = Date.now() + 60_000;
+    while (Date.now() < until && !seen) {
+      const st = (await apiOk("GET", "/api/status")).runs.find((x) => x.kind === "nexus" && x.phase === "write");
+      if (st?.transfer && /MB 전송/.test(st.transfer) && st.current === key) seen = st;
+      else await sleep(150);
+    }
+    ok(seen, "전송 진행(transfer·current)이 상태에 보이지 않음");
+    const t0 = Date.now();
+    await setOpts({ syncEnabled: false });
+    const r = await run;
+    const stopMs = Date.now() - t0;
+    await setOpts({ syncEnabled: true });
+    ok(!r.error, `실행 오류: ${r.error}`);
+    const res = r.results?.find((x) => x.key === key);
+    ok(res?.action === "중단" && r.failed === 0, `중단으로 끝나야 함: ${JSON.stringify(res)} failed=${r.failed}`);
+    ok(stopMs < 10_000, `끈 뒤 ${stopMs}ms 만에 끝남(전송을 끝까지 기다림)`);
+    // 다시 실행하면 이어서 씀
+    const again = await sync("nexus", 0, "forward", [key]);
+    ok(again.ok === 1, `다시 실행 실패: ${JSON.stringify(again.results)}`);
+    return { evidence: `${mb}MB 전송 중 "${seen.detail} · ${seen.transfer}" 표시, 끈 뒤 ${stopMs}ms 만에 중단, 다시 실행 성공` };
+  });
+
+  await scenario(25, "Jenkins 선택 동기화: 없는 폴더 안 job 하나만 → 폴더 함께 생성·기준선 기록(다음 비교에 충돌 없음)", async () => {
+    const dir = `e2e${RID}-sel`;
+    const job = `${dir}/inner job`;
+    await jCreate("s", dir, folder("sel folder"));
+    await jCreate("s", job, freestyle("sel job"));
+    await setOpts({ syncEnabled: true });
+    const t0 = Date.now();
+    const r = await sync("jenkins", 0, "forward", [`job:${job}`]);
+    const ms = Date.now() - t0;
+    ok(r.ok === 1 && r.failed === 0, `쓰기 실패: ${JSON.stringify(r.results)}`);
+    ok(await jExists("t", job), "대상에 job 없음");
+    const d = await diff("jenkins");
+    const f = byKey(d, `job:${dir}`);
+    const j = byKey(d, `job:${job}`);
+    ok(f && f.status === "same" && !f.conflict, `폴더 항목: ${JSON.stringify(f && { status: f.status, conflict: f.conflict, changes: f.changes })}`);
+    ok(j && j.status === "same", `job 항목: ${JSON.stringify(j && { status: j.status, conflict: j.conflict })}`);
+    return { evidence: `선택 1건 ${ms}ms, 폴더 자동 생성 후 재비교 폴더·job 모두 same(충돌 없음)` };
+  });
+
+  await scenario(26, "기준선 잡기 뒤 /api/status lastWrite 가 올라 화면이 저장된 옛 비교를 다시 비교함", async () => {
+    const before = (await apiOk("GET", "/api/status")).lastWrite?.jenkins ?? "";
+    await sleep(20);
+    await apiOk("POST", "/api/tools/baseline", { kind: "jenkins", mapping: 0, direction: "forward", pair: "dev" });
+    const after = (await apiOk("GET", "/api/status")).lastWrite?.jenkins ?? "";
+    ok(after > before, `lastWrite.jenkins 그대로: ${before} → ${after}`);
+    return { evidence: `lastWrite.jenkins ${before || "(없음)"} → ${after}` };
   });
 
   // ---------- 정리 ----------
