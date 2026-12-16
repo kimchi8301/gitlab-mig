@@ -41,6 +41,8 @@ export const STATUS_STYLE: Record<Status, string> = {
 
 const CONFLICT_STYLE = "border-transparent bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200";
 
+const fmtSize = (n?: number) =>
+  n === undefined ? "" : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
 const clip = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s) || "(없음)";
 
 const allLabel = (d: DiffResponse) => (d.groups?.length ? `최상위 그룹 ${d.groups.length}개` : "인스턴스 전체");
@@ -429,6 +431,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   />
                 </TableHead>
                 <TableHead>범위</TableHead>
+                {kind === "repos" && <TableHead className="text-right">크기</TableHead>}
                 <TableHead>항목</TableHead>
                 <TableHead>상태</TableHead>
                 <TableHead>
@@ -456,6 +459,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   <TableCell className="text-muted-foreground font-mono text-xs">
                     <ScopeLinks item={item} data={data} />
                   </TableCell>
+                  {kind === "repos" && (
+                    <TableCell className="text-muted-foreground text-right font-mono text-xs whitespace-nowrap" title="원본 저장소 크기(git + LFS)">
+                      {fmtSize(item.size)}
+                    </TableCell>
+                  )}
                   <TableCell className="max-w-72 truncate font-medium" title={item.title}>
                     {item.title}
                   </TableCell>

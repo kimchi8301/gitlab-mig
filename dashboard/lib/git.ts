@@ -88,10 +88,15 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
   const show = progressReporter();
   let progress: string | undefined;
   let lastOutput = started;
+  // 진행 줄을 내는 명령(push·LFS)은 그 줄을 그대로 보여 준다. 받은 크기는 진행 줄이 없는 HTTP fetch에만 쓴다
+  let hasLines = false;
   const onOutput = (d: string | Buffer) => {
     lastOutput = Date.now();
     const p = lastProgress(String(d));
-    if (p) show((progress = p));
+    if (p) {
+      hasLines = true;
+      show((progress = p));
+    }
   };
   // HTTP fetch는 받는 동안 진행 줄을 내지 않는다. 받는 팩·LFS 임시 파일이 커지는 것으로 진행을 보여 준다
   const baseBytes = receivingBytes(cwd);
@@ -101,7 +106,7 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
     if (now !== bytes) {
       bytes = now;
       lastOutput = Date.now();
-      if (now > 0) show((progress = `받은 크기 ${(now / 1024 / 1024).toFixed(0)} MB`));
+      if (now > 0 && !hasLines) show((progress = `받은 크기 ${(now / 1024 / 1024).toFixed(0)} MB`));
     }
     const silentMin = Math.floor((Date.now() - lastOutput) / 60_000);
     if (silentMin >= 1) show(`${progress ? `${progress} · ` : ""}${silentMin}분째 진행 없음`);

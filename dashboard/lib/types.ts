@@ -14,6 +14,8 @@ export type DiffItem = {
   changes: Change[];
   syncable: boolean;
   note?: string;
+  /** 원본 저장소 크기(바이트, git + LFS). 소스(repos)만. GitLab 통계 값이라 push 직후에는 늦게 반영될 수 있다 */
+  size?: number;
   /** 덮어쓰면 대상 쪽 수정이 사라지는 사유. 있으면 전체·자동 동기화에서 빠지고 직접 고른 경우에만 쓴다 */
   conflict?: string;
 };

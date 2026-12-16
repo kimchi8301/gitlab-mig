@@ -13,11 +13,19 @@ type Payload = {
   /** destSha: 비교할 때 본 대상 커밋. 강제 push는 대상이 그대로일 때만 한다 */
   ref?: { kind: RefKind; name: string; force: boolean; destSha?: string };
   refCount?: number;
+  /** 원본 저장소 크기(바이트). 쓰기는 작은 프로젝트부터 한다 */
+  size?: number;
 };
 
 const short = (sha: string) => sha.slice(0, 10);
 const fullRef = (kind: RefKind, name: string) => `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
 const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그" };
+
+/** 저장소 크기(git + LFS, 바이트). 그룹 프로젝트 목록 API는 statistics를 주지 않아 프로젝트마다 읽는다 */
+async function projectSize(gl: GitLab, id: number): Promise<number | undefined> {
+  const p = await gl.get<{ statistics?: { repository_size?: number; lfs_objects_size?: number } }>(`/projects/${id}?statistics=true`);
+  return p?.statistics ? (p.statistics.repository_size ?? 0) + (p.statistics.lfs_objects_size ?? 0) : undefined;
+}
 
 const listRefs = (gl: GitLab, project: ProjectInfo): Promise<Ref[]> =>
   lsRemote(gl.gitUrl(project.path_with_namespace), gl.gitAuthEnv());
@@ -51,9 +59,10 @@ export const repos: KindModule<Payload> = {
         ];
       }
       // 양쪽은 서로 다른 서버라 함께 읽는다
-      const [originRefs, destRefs] = await Promise.all([
+      const [originRefs, destRefs, size] = await Promise.all([
         listRefs(ctx.origin, pair.origin),
         pair.dest ? listRefs(ctx.dest, pair.dest) : Promise.resolve([]),
+        projectSize(ctx.origin, pair.origin.id),
       ]);
       if (!pair.dest) {
         const count = (k: RefKind) => originRefs.filter((r) => r.kind === k).length;
@@ -66,8 +75,9 @@ export const repos: KindModule<Payload> = {
               status: "missing",
               changes: [{ field: "refs", from: `브랜치 ${count("branch")}개, 태그 ${count("tag")}개`, to: "프로젝트 없음" }],
               syncable: true,
+              size,
             },
-            payload: { pair, refCount: originRefs.length },
+            payload: { pair, refCount: originRefs.length, size },
           },
         ];
       }
@@ -81,6 +91,7 @@ export const repos: KindModule<Payload> = {
           status: "same",
           changes: [],
           syncable: false,
+          size,
         };
         let needForce = false;
         if (!p.origin) {
@@ -118,7 +129,7 @@ export const repos: KindModule<Payload> = {
               (force ? ": 강제 push로 덮어씀" : ": 설정에서 강제 push 허용 필요");
           }
         }
-        return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha } } };
+        return { item, payload: { pair, size, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha } } };
       });
     });
     return perProject.flat();
@@ -138,7 +149,9 @@ export const repos: KindModule<Payload> = {
       reportRun(results.length - counted, detail);
       counted = results.length;
     };
-    for (const [rel, group] of byProject) {
+    // 작은 프로젝트부터 쓴다(큰 저장소 하나가 나머지를 오래 붙잡지 않게). 크기를 모르면 맨 뒤
+    const ordered = [...byProject].sort(([, a], [, b]) => (a[0].payload.size ?? Infinity) - (b[0].payload.size ?? Infinity));
+    for (const [rel, group] of ordered) {
       report(`${rel} · 준비`);
       // 스위치를 끄면 남은 프로젝트는 쓰지 않는다
       if (isStopped()) {
