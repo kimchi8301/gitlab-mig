@@ -1,5 +1,5 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
-import { isStopped } from "../lanes";
+import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
 import { fetchOrigin, lsRemote, pushRefs, syncLfs } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
@@ -132,7 +132,14 @@ export const repos: KindModule<Payload> = {
       byProject.set(e.payload.pair.rel, list);
     }
     const results: SyncResult[] = [];
+    // 상단 상태 줄의 처리 건수: 프로젝트 하나를 마칠 때마다 그 프로젝트 항목 수만큼 올린다
+    let counted = 0;
+    const report = (detail?: string) => {
+      reportRun(results.length - counted, detail);
+      counted = results.length;
+    };
     for (const [rel, group] of byProject) {
+      report(`${rel} · 준비`);
       // 스위치를 끄면 남은 프로젝트는 쓰지 않는다
       if (isStopped()) {
         for (const e of group) results.push({ key: e.item.key, title: `${rel} · ${e.item.title}`, ok: false, action: STOPPED, message: "동기화 스위치를 꺼 쓰지 않음" });
@@ -154,6 +161,7 @@ export const repos: KindModule<Payload> = {
           results.push({ key: whole.item.key, title: title(whole), ok: true, action: "빈 프로젝트 생성" });
           continue;
         }
+        reportRun(0, `${rel} · git fetch`);
         const dir = await fetchOrigin(
           `${ctx.direction}-${origin.id}`,
           ctx.origin.gitUrl(origin.path_with_namespace),
@@ -166,6 +174,7 @@ export const repos: KindModule<Payload> = {
         // LFS를 쓰는 프로젝트는 객체를 먼저 올린다(없으면 대상이 push를 거부함)
         const stats = await ctx.origin.get<{ statistics?: { lfs_objects_size?: number } }>(`/projects/${origin.id}?statistics=true`);
         if ((stats?.statistics?.lfs_objects_size ?? 0) > 0) {
+          reportRun(0, `${rel} · LFS 전송`);
           await syncLfs(
             dir,
             { url: ctx.origin.gitUrl(origin.path_with_namespace), auth: ctx.origin.gitAuthEnv() },
@@ -173,6 +182,7 @@ export const repos: KindModule<Payload> = {
             refs.map((r) => r.full),
           );
         }
+        reportRun(0, `${rel} · git push`);
         const pushed = await pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), refspecs, leases);
         if (created && origin.default_branch) {
           await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: origin.default_branch });
@@ -204,6 +214,7 @@ export const repos: KindModule<Payload> = {
         }
       }
     }
+    report();
     return results;
   },
 };

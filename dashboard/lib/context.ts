@@ -1,5 +1,5 @@
 import { loadConfig, type Config } from "./config";
-import { isStopped, overBudget, stopGeneration } from "./lanes";
+import { isStopped, overBudget, reportRun, stopGeneration } from "./lanes";
 import type { Stamps } from "./conflict";
 import { enc, GitLab } from "./gitlab";
 import type { Direction, DiffItem, GroupMapping, SyncResult } from "./types";
@@ -212,7 +212,9 @@ export async function eachEntry<P>(
     } catch (e) {
       out.push({ ...base, ok: false, action: "실패", message: (e as Error).message });
     }
-    onEach?.();
+    // 도구는 자기 진행 표시(onEach)를 넘긴다. 없으면 실행의 처리 건수를 올린다
+    if (onEach) onEach();
+    else reportRun(1);
   }
   return out;
 }

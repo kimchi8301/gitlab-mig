@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./config";
@@ -7,18 +7,36 @@ import { hostGate } from "./host-limit";
 type Auth = Record<string, string>;
 export type PushResult = { ref: string; ok: boolean; summary: string };
 
+// 동기화 스위치를 끄면 시간 제한 없는 fetch·LFS 전송도 멈출 수 있게 도는 git 프로세스를 모아 둔다
+const g = globalThis as typeof globalThis & { __dxGitProcs?: Set<ChildProcess>; __dxGitKilled?: WeakSet<ChildProcess> };
+const procs = (g.__dxGitProcs ??= new Set());
+const killed = (g.__dxGitKilled ??= new WeakSet());
+
+/** 도는 git 프로세스를 모두 끝낸다(동기화 스위치를 끌 때) */
+export function killRunningGit() {
+  for (const p of procs) {
+    killed.add(p);
+    if (!p.pid) continue;
+    // git은 git-remote-http·git-lfs 같은 하위 프로세스를 띄우므로 프로세스 트리째 끝낸다(하위가 남으면 출력 파이프가 안 닫혀 끝나지 않음)
+    if (process.platform === "win32") execFile("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+    else execFile("pkill", ["-KILL", "-P", String(p.pid)], () => p.kill("SIGKILL"));
+  }
+}
+
 /** 기본 10분. 0이면 시간 제한 없음(큰 저장소 fetch·LFS 전송) */
 function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       "git",
       args,
       { cwd, env: { ...process.env, ...env }, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
+        procs.delete(child);
         const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
-        resolve({ code, stdout, stderr: stderr || (err ? err.message : "") });
+        resolve({ code, stdout, stderr: killed.has(child) ? "동기화 스위치를 꺼 중지함" : stderr || (err ? err.message : "") });
       },
     );
+    procs.add(child);
   });
 }
 

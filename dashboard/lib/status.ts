@@ -26,6 +26,8 @@ export type RunInfo = {
   items: number;
   /** write 단계에서 처리한 항목 수 */
   progress: number;
+  /** 지금 하는 일(예: "app · git fetch"). 오래 걸리는 단계가 멈춘 것처럼 보이지 않게 한다 */
+  detail?: string;
 };
 
 export type LaneStatus = {

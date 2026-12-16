@@ -46,7 +46,7 @@ function release(lane: Lane) {
 }
 
 /** 실행 문맥: 그 실행 안의 어느 코드에서든 중단 여부와 시간 예산을 확인할 수 있게 한다(lib/context.ts eachEntry, repos) */
-type RunScope = { gen: number; deadline?: number };
+type RunScope = { gen: number; deadline?: number; run?: RunInfo };
 const als = ((g as { __dxRunAls?: AsyncLocalStorage<RunScope> }).__dxRunAls ??= new AsyncLocalStorage<RunScope>());
 
 /** 이 실행이 시작된 뒤 동기화 스위치를 껐으면 true. 실행 밖에서는 start(호출자가 잡은 세대)와 비교한다 */
@@ -90,7 +90,7 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
       run = { ...start, id: randomUUID(), lane, startedAt: new Date().toISOString(), phase: "compare", items: 0, progress: 0 };
       syncStatus.runs.push(run);
       // 비교 단계 도중 스위치를 꺼도 쓰기 단계에서 멈추도록, 중단 세대는 실행 시작 시점 값으로 잡는다
-      const scope: RunScope = { gen: stopGeneration() };
+      const scope: RunScope = { gen: stopGeneration(), run };
       const r = run;
       return await als.run(scope, () => fn(r));
     } finally {
@@ -120,9 +120,17 @@ export function requestStop() {
   stops.n++;
 }
 
+/** 지금 도는 실행의 처리 건수를 올리고 하는 일을 표시한다(실행 밖이면 아무것도 하지 않음) */
+export function reportRun(advance: number, detail?: string) {
+  const run = als.getStore()?.run;
+  if (!run) return;
+  run.progress += advance;
+  run.detail = detail;
+}
+
 /** 실행 단계 표시를 바꾼다 */
 export function setPhase(run: RunInfo, phase: RunInfo["phase"], items: number) {
-  Object.assign(run, { phase, items, progress: 0 });
+  Object.assign(run, { phase, items, progress: 0, detail: undefined });
 }
 
 /**
