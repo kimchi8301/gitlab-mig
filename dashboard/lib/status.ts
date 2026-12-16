@@ -28,6 +28,8 @@ export type RunInfo = {
   progress: number;
   /** 지금 하는 일(예: "app · git fetch"). 오래 걸리는 단계가 멈춘 것처럼 보이지 않게 한다 */
   detail?: string;
+  /** git 전송 진행 표시(예: "Writing objects: 45% (3/6), 270.00 MiB | 7.50 MiB/s"). 출력이 끊기면 "N분째 출력 없음" */
+  transfer?: string;
 };
 
 export type LaneStatus = {

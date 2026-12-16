@@ -153,8 +153,14 @@ export function useOnSyncDone(fn: () => void, opts: { kind?: AnyKind; whenIdle?:
       : laneBusy(status, laneOf(opts.kind ?? "repos")));
   const seen = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (count === undefined || waiting) return;
-    if (seen.current !== undefined && seen.current !== count) latest.current();
+    if (count === undefined) return;
+    // 처음 본 값은 실행 중이어도 기억한다(실행 도중 연 화면이 그 실행이 끝났을 때 다시 비교하게)
+    if (seen.current === undefined) {
+      seen.current = count;
+      return;
+    }
+    if (waiting) return;
+    if (seen.current !== count) latest.current();
     seen.current = count;
   }, [count, waiting]);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLsRemote, parsePorcelain, remoteMessages } from "@/lib/git";
+import { parseLsRemote, parsePorcelain, remoteMessages, lastProgress, stripProgress } from "@/lib/git";
 
 describe("parseLsRemote", () => {
   const sha = (c: string) => c.repeat(40);
@@ -54,4 +54,25 @@ describe("remoteMessages", () => {
     expect(remoteMessages(err)).toBe("GitLab: You are not allowed to push code to protected branches on this project.");
   });
   it("remote: 줄이 없으면 빈 문자열", () => expect(remoteMessages("error: failed to push some refs\n")).toBe(""));
+});
+
+describe("진행 표시 출력", () => {
+  const stderr =
+    "remote: Enumerating objects: 18, done.\nremote: Counting objects:   5% (1/18)\rremote: Counting objects: 100% (18/18), done.\n" +
+    "Receiving objects:  10% (2/18)\rReceiving objects:  45% (8/18), 270.00 MiB | 7.50 MiB/s\n" +
+    "remote: GitLab: You are not allowed to push code to protected branches on this project.\nfatal: unable to access\n";
+
+  it("오류 문구에서 진행 줄을 걷어 낸다", () => {
+    expect(stripProgress(stderr)).toBe(
+      "remote: GitLab: You are not allowed to push code to protected branches on this project.\nfatal: unable to access",
+    );
+  });
+
+  it("마지막 진행 줄을 고른다", () => {
+    expect(lastProgress("Receiving objects:  10% (2/18)\rReceiving objects:  45% (8/18), 270.00 MiB | 7.50 MiB/s\r")).toBe(
+      "Receiving objects: 45% (8/18), 270.00 MiB | 7.50 MiB/s",
+    );
+    expect(lastProgress("remote: Compressing objects: 100% (6/6), done.\n")).toBe("Compressing objects: 100% (6/6), done.");
+    expect(lastProgress("fatal: something\n")).toBeUndefined();
+  });
 });

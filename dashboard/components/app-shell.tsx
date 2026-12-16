@@ -45,7 +45,7 @@ function LaneStatusText({ lane, status, enabled, interval }: { lane: Lane; statu
           <span key={run.id} className="flex items-center gap-1">
             <Loader2 className="size-3.5 animate-spin" />
             {KIND_LABELS[run.kind]} · {PHASE_TEXT[run.phase]}
-            {run.phase === "write" ? ` (${run.progress}/${run.items}건${run.detail ? ` · ${run.detail}` : ""})` : run.phase === "verify" ? ` (${run.items}건)` : ""} ·{" "}
+            {run.phase === "write" ? ` (${run.progress}/${run.items}건${run.detail ? ` · ${run.detail}` : ""}${run.transfer ? ` · ${run.transfer}` : ""})` : run.phase === "verify" ? ` (${run.items}건)` : ""} ·{" "}
             {run.trigger === "auto" ? "자동" : "수동"} · {run.direction === "forward" ? "→" : "← 역방향"} · {run.group} ·{" "}
             {clock(run.startedAt)} 시작
           </span>

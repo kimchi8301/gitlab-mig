@@ -171,6 +171,10 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     serverRun.kind === kind &&
     serverRun.trigger === "manual" &&
     Date.parse(serverRun.startedAt) >= requestedAt - 1000;
+  // 지금 쓰는 범위(프로젝트 등)와 하는 일. 서버 실행의 detail이 "범위 · 단계" 꼴이다(lib/kinds/repos.ts)
+  const writing = serverRun && serverRun.kind === kind && serverRun.phase === "write" ? serverRun : null;
+  const nowScope = writing?.detail?.split(" · ")[0];
+  const nowText = writing?.detail ? `지금: ${writing.detail}${writing.transfer ? ` · ${writing.transfer}` : ""}` : null;
   // 다시 비교하는 동안의 표는 옛 상태라서, 그 건수로 동기화를 다시 누르지 못하게 한다
   const locked = running || loading || !!serverRun;
   const hint = running
@@ -180,7 +184,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       : blocked
         ? "동기화가 꺼져 있어 비교만 합니다. 상단의 동기화 스위치를 켜면 버튼을 쓸 수 있습니다."
         : serverRun
-          ? `${KIND_LABELS[serverRun.kind]} 동기화(${serverRun.trigger === "auto" ? "자동" : "수동"}, ${serverRun.group})가 서버에서 실행 중입니다. 끝나면 표를 다시 비교하고 버튼이 풀립니다.`
+          ? `${KIND_LABELS[serverRun.kind]} 동기화(${serverRun.trigger === "auto" ? "자동" : "수동"}, ${serverRun.group})가 서버에서 실행 중입니다. 끝나면 표를 다시 비교하고 버튼이 풀립니다.${writing ? ` (${writing.progress}/${writing.items}건${nowText ? ` · ${nowText}` : ""})` : ""}`
           : null;
 
   const toggle = (key: string, on: boolean) => {
@@ -353,7 +357,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                 : serverRun.phase === "compare"
                   ? "쓸 항목을 다시 확인하고 있습니다."
                   : serverRun.phase === "write"
-                    ? `${KIND_LABELS[kind]} ${serverRun.items}건을 대상에 쓰고 있습니다(${serverRun.progress}건 처리).`
+                    ? `${KIND_LABELS[kind]} ${serverRun.items}건을 대상에 쓰고 있습니다(${serverRun.progress}건 처리).${nowText ? ` ${nowText}` : ""}`
                     : `쓰기는 끝났습니다(${serverRun.items}건). 양쪽을 다시 읽어 결과를 확인하고 있으며, 끝나면 결과가 여기에 표시됩니다.`}
           </AlertDescription>
         </Alert>
@@ -435,7 +439,12 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             </TableHeader>
             <TableBody>
               {visible.map((item) => (
-                <TableRow key={item.key} data-status={item.status}>
+                <TableRow
+                  key={item.key}
+                  data-status={item.status}
+                  data-active={item.scope === nowScope || undefined}
+                  className={cn(item.scope === nowScope && "bg-sky-50 dark:bg-sky-950/40")}
+                >
                   <TableCell>
                     <Checkbox
                       aria-label={`${item.title} 선택`}
@@ -453,6 +462,12 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   <TableCell>
                     <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>{" "}
                     {item.conflict && <Badge className={CONFLICT_STYLE}>충돌</Badge>}
+                    {item.scope === nowScope && (
+                      <Badge variant="outline" className="gap-1" title={nowText ?? undefined}>
+                        <Loader2 className="size-3 animate-spin" />
+                        {writing?.detail?.split(" · ")[1] ?? "처리 중"}
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell className="text-xs whitespace-normal">
                     {item.changes.map((c) => (

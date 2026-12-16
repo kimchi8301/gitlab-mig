@@ -4,6 +4,7 @@ import path from "node:path";
 import { DATA_DIR } from "./config";
 import { dlog, tail } from "./debug-log";
 import { hostGate } from "./host-limit";
+import { progressReporter } from "./lanes";
 
 type Auth = Record<string, string>;
 export type PushResult = { ref: string; ok: boolean; summary: string };
@@ -26,24 +27,55 @@ export function killRunningGit() {
 
 let seq = 0;
 const HEARTBEAT_MS = 60_000;
+const WATCH_MS = 5000;
 
-/** 받는 중인 데이터 크기(바이트): 팩 파일과 LFS 임시 파일. 진행 로그에서 멈춤과 느린 전송을 가르는 데 쓴다 */
+/**
+ * 저장소에 쌓인 데이터 크기(바이트): 객체 폴더(받는 중인 임시 팩, 풀린 객체 포함)와 LFS 임시 파일.
+ * 시작 때와의 차이가 받은 크기다. 늘지 않으면 멈춘 것
+ */
 function receivingBytes(cwd?: string): number {
   if (!cwd) return 0;
   let sum = 0;
-  for (const sub of ["objects/pack", "lfs/incomplete", "lfs/tmp"]) {
+  const add = (dir: string) => {
     try {
-      for (const f of fs.readdirSync(path.join(cwd, sub), { withFileTypes: true })) {
-        if (f.isFile()) sum += fs.statSync(path.join(cwd, sub, f.name)).size;
+      for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (f.isFile()) sum += fs.statSync(path.join(dir, f.name)).size;
       }
     } catch {
-      // 폴더가 없으면 0
+      // 폴더가 없거나 임시 파일이 방금 지워졌으면 건너뛴다
     }
+  };
+  try {
+    // 객체가 적은 fetch는 팩이 아니라 objects/xx 아래에 풀어 쓴다
+    for (const d of fs.readdirSync(path.join(cwd, "objects"), { withFileTypes: true })) {
+      if (d.isDirectory()) add(path.join(cwd, "objects", d.name));
+    }
+  } catch {
+    // git 저장소가 아니면 0
   }
+  add(path.join(cwd, "lfs/incomplete"));
+  add(path.join(cwd, "lfs/tmp"));
   return sum;
 }
 
-/** 기본 10분. 0이면 시간 제한 없음(큰 저장소 fetch·LFS 전송) */
+const PROGRESS_LINE = /\d+% \(\d+\/\d+\)|^(remote: )?(Enumerating objects|Counting objects|Compressing objects|Delta compression|Total \d+)/;
+
+/** git·git-lfs 출력에서 진행 표시 줄(\r로 덮어쓰는 줄 포함)을 걷어 낸다. 오류 문구·거부 사유만 남기려는 것 */
+export function stripProgress(out: string): string {
+  return out
+    .split(/\r?\n/)
+    .map((l) => l.split("\r").filter((s) => s.trim()).pop() ?? "")
+    .filter((l) => l.trim() && !PROGRESS_LINE.test(l.trim()))
+    .join("\n");
+}
+
+/** 출력 조각에서 마지막 진행 표시 줄(예: "Writing objects: 45% (3/6), 270.00 MiB | 7.50 MiB/s") */
+export function lastProgress(chunk: string): string | undefined {
+  const line = chunk.split(/[\r\n]/).map((s) => s.trim()).filter((s) => /\d+% \(\d+\/\d+\)/.test(s)).pop();
+  return line?.replace(/^remote: /, "").replace(/\s+/g, " ").slice(0, 90);
+}
+
+/** 기본 10분. 0이면 시간 제한 없음(큰 저장소 fetch·push·LFS 전송) */
 function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promise<{ code: number; stdout: string; stderr: string }> {
   const id = ++seq;
   const started = Date.now();
@@ -52,7 +84,32 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
   const routine = args[0] === "ls-remote" || args[0] === "config";
   if (!routine) dlog("git.start", { id, repo, args, timeoutMs: timeout || null });
   // 오래 걸리는 명령은 1분마다 경과 시간과 받은 크기를 남긴다(크기가 늘지 않으면 멈춘 것)
-  const beat = setInterval(() => dlog("git.progress", { id, repo, secs: Math.round((Date.now() - started) / 1000), receivedBytes: receivingBytes(cwd) }), HEARTBEAT_MS);
+  // 진행 표시(--progress)는 상단 상태 줄로 보낸다. 출력도 받은 크기 변화도 없이 1분이 넘으면 그 시간을 보여 멈춤과 느린 전송을 가를 수 있게 한다
+  const show = progressReporter();
+  let progress: string | undefined;
+  let lastOutput = started;
+  const onOutput = (d: string | Buffer) => {
+    lastOutput = Date.now();
+    const p = lastProgress(String(d));
+    if (p) show((progress = p));
+  };
+  // HTTP fetch는 받는 동안 진행 줄을 내지 않는다. 받는 팩·LFS 임시 파일이 커지는 것으로 진행을 보여 준다
+  const baseBytes = receivingBytes(cwd);
+  let bytes = 0;
+  const watch = setInterval(() => {
+    const now = receivingBytes(cwd) - baseBytes;
+    if (now !== bytes) {
+      bytes = now;
+      lastOutput = Date.now();
+      if (now > 0) show((progress = `받은 크기 ${(now / 1024 / 1024).toFixed(0)} MB`));
+    }
+    const silentMin = Math.floor((Date.now() - lastOutput) / 60_000);
+    if (silentMin >= 1) show(`${progress ? `${progress} · ` : ""}${silentMin}분째 진행 없음`);
+  }, WATCH_MS);
+  const beat = setInterval(
+    () => dlog("git.progress", { id, repo, secs: Math.round((Date.now() - started) / 1000), receivedBytes: bytes, progress, silentSecs: Math.round((Date.now() - lastOutput) / 1000) }),
+    HEARTBEAT_MS,
+  );
   return new Promise((resolve) => {
     const child = execFile(
       "git",
@@ -61,6 +118,9 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
       (err, stdout, stderr) => {
         procs.delete(child);
         clearInterval(beat);
+        clearInterval(watch);
+        show(undefined);
+        stderr = stripProgress(stderr);
         const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
         const ms = Date.now() - started;
         if (!routine || code !== 0 || ms > 5000) dlog("git.end", {
@@ -79,6 +139,9 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
       },
     );
     procs.add(child);
+    child.stderr?.on("data", onOutput);
+    // git-lfs는 진행 표시를 stdout으로 낸다
+    if (args[0] === "lfs") child.stdout?.on("data", onOutput);
   });
 }
 
@@ -115,7 +178,7 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
     if (init.code !== 0) throw new Error(`git init 실패: ${init.stderr}`);
   }
   const res = await git(
-    ["fetch", "--prune", "--force", "--quiet", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
+    ["fetch", "--prune", "--force", "--progress", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
     auth,
     dir,
     0,
@@ -139,10 +202,11 @@ export async function syncLfs(dir: string, origin: { url: string; auth: Auth }, 
     const r = await git(["config", k, v], {}, dir);
     if (r.code !== 0) throw new Error(`git config 실패: ${r.stderr.trim()}`);
   }
-  const fetched = await git(["lfs", "fetch", "--all", "dxorigin"], origin.auth, dir, 0);
-  if (fetched.code !== 0) throw new Error(`git lfs fetch 실패: ${fetched.stderr.trim() || fetched.stdout.trim()}`);
-  const pushed = await git(["lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])], dest.auth, dir, 0);
-  if (pushed.code !== 0) throw new Error(`git lfs push 실패: ${pushed.stderr.trim() || pushed.stdout.trim()}`);
+  // 터미널이 아니어도 진행 표시를 내게 한다
+  const fetched = await git(["lfs", "fetch", "--all", "dxorigin"], { ...origin.auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
+  if (fetched.code !== 0) throw new Error(`git lfs fetch 실패: ${fetched.stderr.trim() || stripProgress(fetched.stdout).trim()}`);
+  const pushed = await git(["lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])], { ...dest.auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
+  if (pushed.code !== 0) throw new Error(`git lfs push 실패: ${pushed.stderr.trim() || stripProgress(pushed.stdout).trim()}`);
 }
 
 /** refspec 단위 결과를 돌려준다 (git push --porcelain 해석) */
@@ -154,9 +218,11 @@ export async function pushRefs(
   leases: string[] = [],
 ): Promise<PushResult[]> {
   const res = await git(
-    ["push", "--porcelain", ...leases.map((l) => `--force-with-lease=${l}`), destUrl, ...refspecs],
+    ["push", "--porcelain", "--progress", ...leases.map((l) => `--force-with-lease=${l}`), destUrl, ...refspecs],
     auth,
     dir,
+    // 큰 저장소는 10분 안에 못 올린다. 제한에 걸리면 매번 처음부터 다시 올리다 또 끊기므로 fetch처럼 제한을 두지 않는다
+    0,
   );
   const results = parsePorcelain(res.stdout);
   if (results.length === 0 && res.code !== 0) throw new Error(`git push 실패: ${res.stderr.trim()}`);

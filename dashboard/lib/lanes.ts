@@ -140,11 +140,23 @@ export function reportRun(advance: number, detail?: string) {
   run.progress += advance;
   if (detail !== run.detail) dlog("run.step", { id: run.id, progress: run.progress, items: run.items, detail });
   run.detail = detail;
+  run.transfer = undefined;
+}
+
+/**
+ * 지금 실행의 전송 진행 표시를 바꾸는 함수를 돌려준다(실행 밖이면 아무것도 하지 않는 함수).
+ * 프로세스 출력 이벤트는 실행 문맥 밖에서 오므로, 부르는 시점의 실행을 잡아 둔다.
+ */
+export function progressReporter(): (text?: string) => void {
+  const run = als.getStore()?.run;
+  return (text) => {
+    if (run) run.transfer = text;
+  };
 }
 
 /** 실행 단계 표시를 바꾼다 */
 export function setPhase(run: RunInfo, phase: RunInfo["phase"], items: number) {
-  Object.assign(run, { phase, items, progress: 0, detail: undefined });
+  Object.assign(run, { phase, items, progress: 0, detail: undefined, transfer: undefined });
   dlog("run.phase", { id: run.id, phase, items });
 }
 
