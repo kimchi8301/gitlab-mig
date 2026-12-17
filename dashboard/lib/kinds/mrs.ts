@@ -62,7 +62,7 @@ export const mrs: KindModule<Payload> = {
           if (!d) {
             let note: string | undefined;
             if (!pair.dest) note = "대상에 프로젝트 없음: 소스 싱크 먼저";
-            else if (o.state === "merged" || o.state === "locked") note = "병합된 MR은 API로 다시 만들 수 없음";
+            else if (o.state === "merged" || o.state === "locked") note = "병합된 MR은 API로 만들 수 없음: docs/migration-scripts/gitlab/merged-mr 스크립트로 옮김";
             else if (o.source_project_id !== o.target_project_id) note = "포크에서 온 MR: 수동 처리";
             else if (!(await destHasBranch(o.source_branch)) || !(await destHasBranch(o.target_branch)))
               note = "대상에 브랜치 없음: 소스 싱크 먼저";
