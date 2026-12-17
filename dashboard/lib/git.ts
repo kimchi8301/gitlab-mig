@@ -231,12 +231,9 @@ export async function usesLfs(dir: string, refs: string[]): Promise<boolean> {
  * 받기는 원본 전체 이력(--all), 올리기는 push할 ref의 이력만(refs가 비면 전체). 대상에 이미 있는 객체는 서버가 건너뛴다.
  * 받은 객체는 캐시 저장소(lfs/objects)에 남아 다음 동기화에서는 새 객체만 받는다.
  */
-export async function syncLfs(
-  dir: string,
-  origin: { url: string; auth: Auth },
-  dest: { url: string; auth: Auth },
-  refs: string[],
-): Promise<string | undefined> {
+export type LfsRemote = { url: string; auth: Auth; rewrite?: string[] };
+
+export async function syncLfs(dir: string, origin: LfsRemote, dest: LfsRemote, refs: string[]): Promise<string | undefined> {
   // git-lfs는 원격 이름으로 LFS 주소를 찾으므로 캐시 저장소에 원격을 둔다(주소에 토큰은 없다. 인증은 헤더 환경변수)
   for (const [k, v] of [
     ["remote.dxorigin.url", origin.url],
@@ -248,10 +245,11 @@ export async function syncLfs(
   }
   // 터미널이 아니어도 진행 표시를 내게 한다. 연결 설정의 원본 주소로 받고, 안 되면 저장소의 .lfsconfig 주소(별도 LFS 서버일 수 있음)로 한 번 더 받는다
   const fetchArgs = ["lfs", "fetch", "--all", "dxorigin"];
-  const env = { ...origin.auth, GIT_LFS_FORCE_PROGRESS: "1" };
-  let fetched = await git([...lfsEndpoint(origin.url), ...fetchArgs], env, dir, 0);
+  const env = { ...lfsAuth(origin.auth, origin.url), GIT_LFS_FORCE_PROGRESS: "1" };
+  const rewrite = origin.rewrite ?? [];
+  let fetched = await git([...rewrite, ...lfsEndpoint(origin.url), ...fetchArgs], env, dir, 0);
   if (fetched.code !== 0) {
-    const viaConfig = await git(fetchArgs, env, dir, 0);
+    const viaConfig = await git([...rewrite, ...fetchArgs], env, dir, 0);
     if (viaConfig.code === 0) fetched = viaConfig;
   }
   // 일부 객체를 받지 못해도(원본에 포인터만 있음) 받은 객체는 올리고 git push로 넘어간다.
@@ -267,10 +265,10 @@ export async function syncLfs(
  * 받아 둔 LFS 객체를 대상에 올린다(syncLfs가 원격 dxdest를 설정한 뒤에 부른다). refs가 비면 전체.
  * git-lfs는 올릴 객체 하나라도 로컬에 없으면 아무것도 올리지 않으므로, 실패하면 ref를 나눠 다시 올린다(호출자)
  */
-export async function pushLfs(dir: string, dest: { url: string; auth: Auth }, refs: string[]): Promise<string | undefined> {
+export async function pushLfs(dir: string, dest: LfsRemote, refs: string[]): Promise<string | undefined> {
   const pushed = await git(
-    [...lfsEndpoint(dest.url, true), "lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])],
-    { ...dest.auth, GIT_LFS_FORCE_PROGRESS: "1" },
+    [...(dest.rewrite ?? []), ...lfsEndpoint(dest.url, true), "lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])],
+    { ...lfsAuth(dest.auth, dest.url), GIT_LFS_FORCE_PROGRESS: "1" },
     dir,
     0,
   );
@@ -286,6 +284,28 @@ export async function pushLfs(dir: string, dest: { url: string; auth: Auth }, re
 export function lfsEndpoint(repoUrl: string, push = false): string[] {
   const url = `${repoUrl}/info/lfs`;
   return ["-c", `lfs.url=${url}`, ...(push ? ["-c", `lfs.pushurl=${url}`] : [])];
+}
+
+/**
+ * GitLab은 LFS 업로드·다운로드 주소(batch 응답의 href)를 접속 주소가 아니라 external_url로 만든다.
+ * 이관 중처럼 external_url(예: 컷오버 뒤 도메인)과 접속 주소가 다르면 git-lfs가 엉뚱한 서버로 올리고 성공으로 끝나므로,
+ * href의 external_url 부분을 연결 설정 주소로 바꾸게 한다(git-lfs 2.8+). 같으면 아무것도 넣지 않는다
+ */
+/**
+ * LFS 명령용 인증. GitLab batch 응답의 href에는 Authorization 헤더가 따로 들어 있어, 인증 헤더를 모든 요청에 붙이면
+ * 업로드·다운로드 요청에 Authorization이 두 번 실리고 GitLab nginx가 400으로 거부한다. 헤더는 LFS API 경로에만 붙인다
+ */
+export function lfsAuth(auth: Auth, repoUrl: string): Auth {
+  const out = { ...auth };
+  for (const [k, v] of Object.entries(auth)) {
+    if (/^GIT_CONFIG_KEY_\d+$/.test(k) && v === "http.extraHeader") out[k] = `http.${repoUrl}/info/lfs.extraHeader`;
+  }
+  return out;
+}
+
+export function lfsHrefRewrite(base: string, externalBase: string | undefined, push: boolean): string[] {
+  if (!externalBase || externalBase.toLowerCase() === base.toLowerCase()) return [];
+  return ["-c", "lfs.transfer.enablehrefrewrite=true", "-c", `url.${base}.${push ? "pushInsteadOf" : "insteadOf"}=${externalBase}`];
 }
 
 /**

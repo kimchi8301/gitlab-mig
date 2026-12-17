@@ -1,7 +1,7 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
-import { diagnoseLfs, fetchOrigin, lsRemote, pushLfs, pushRefs, syncLfs, usesLfs } from "../git";
+import { diagnoseLfs, fetchOrigin, lfsHrefRewrite, lsRemote, pushLfs, pushRefs, syncLfs, usesLfs, type LfsRemote } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
@@ -23,6 +23,20 @@ const fullRef = (kind: RefKind, name: string) => `refs/${kind === "branch" ? "he
 const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그" };
 
 const lfsRejected = (r: { ok: boolean; summary: string }) => !r.ok && /LFS objects are missing/i.test(r.summary);
+
+/**
+ * LFS 전송에 쓸 원격. GitLab이 알려 주는 저장소 주소(http_url_to_repo, external_url 기준)가 연결 설정 주소와 다르면
+ * LFS href를 연결 설정 주소로 바꿔 보내게 한다(이관 중 external_url을 컷오버 도메인으로 둔 경우)
+ */
+async function lfsRemote(gl: GitLab, path: string, push: boolean): Promise<LfsRemote> {
+  const p = await gl.get<{ path_with_namespace: string; http_url_to_repo?: string }>(`/projects/${encodeURIComponent(path)}`);
+  const suffix = `${p.path_with_namespace}.git`;
+  const base = gl.gitUrl(p.path_with_namespace).slice(0, -suffix.length);
+  const external = p.http_url_to_repo?.endsWith(suffix) ? p.http_url_to_repo.slice(0, -suffix.length) : undefined;
+  const rewrite = lfsHrefRewrite(base, external, push);
+  if (rewrite.length) dlog("lfs.href-rewrite", { project: path, from: external, to: base });
+  return { url: gl.gitUrl(path), auth: gl.gitAuthEnv(), rewrite };
+}
 const LFS_MISSING_HINT =
   "LFS 전송은 오류 없이 끝났는데도 대상이 거부함: data/logs/debug.log의 lfs fetch·push 줄에서 받은·올린 객체 수를 확인하세요. 원본에 포인터만 커밋된 객체가 있으면 원본에서 `git lfs fsck`로 확인하고, 파일을 가진 PC에서 `git lfs push --all` 하세요";
 
@@ -242,13 +256,12 @@ export const repos: KindModule<Payload> = {
           (await usesLfs(dir, refs.map((r) => r.full))) ||
           ((await ctx.origin.get<{ statistics?: { lfs_objects_size?: number } }>(`/projects/${origin.id}?statistics=true`))?.statistics?.lfs_objects_size ?? 0) > 0;
         const lfsWarnings: string[] = [];
+        let remotes: Promise<[LfsRemote, LfsRemote]> | undefined;
+        const lfsRemotes = () =>
+          (remotes ??= Promise.all([lfsRemote(ctx.origin, origin.path_with_namespace, false), lfsRemote(ctx.dest, destPath, true)]));
         const sendLfs = async (all: boolean) => {
-          const w = await syncLfs(
-            dir,
-            { url: ctx.origin.gitUrl(origin.path_with_namespace), auth: ctx.origin.gitAuthEnv() },
-            { url: ctx.dest.gitUrl(destPath), auth: ctx.dest.gitAuthEnv() },
-            all ? [] : refs.map((r) => r.full),
-          );
+          const [o, d] = await lfsRemotes();
+          const w = await syncLfs(dir, o, d, all ? [] : refs.map((r) => r.full));
           if (w) lfsWarnings.push(w);
         };
         if (lfs) {
@@ -275,7 +288,7 @@ export const repos: KindModule<Payload> = {
               if (isStopped()) break;
               reportRun(0, `${rel} · ref 하나씩 push ${++i}/${rejected.length}`);
               // 묶어 올릴 때 빠진 객체 하나로 LFS 전송이 통째로 실패했을 수 있어, 이 ref의 LFS 객체를 먼저 올린다
-              await pushLfs(dir, { url: ctx.dest.gitUrl(destPath), auth: ctx.dest.gitAuthEnv() }, [r.ref]);
+              await pushLfs(dir, (await lfsRemotes())[1], [r.ref]);
               const [one] = await push([`${r.ref}:${r.ref}`], leases.filter((l) => l.startsWith(`${r.ref}:`)));
               if (one) pushed = pushed.map((p) => (p.ref === r.ref ? one : p));
             }
