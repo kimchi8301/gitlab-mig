@@ -81,7 +81,11 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
   const started = Date.now();
   const repo = cwd ? path.basename(cwd) : undefined;
   // 비교 때 프로젝트마다 도는 ls-remote·설정 명령은 실패하거나 느릴 때만 남긴다(로그가 묻히지 않게)
-  const routine = args[0] === "ls-remote" || args[0] === "config";
+  // 앞에 붙은 "-c 키=값"을 건너뛴 실제 하위 명령
+  let at = 0;
+  while (args[at] === "-c") at += 2;
+  const cmd = args.slice(at);
+  const routine = cmd[0] === "ls-remote" || cmd[0] === "config";
   if (!routine) dlog("git.start", { id, repo, args, timeoutMs: timeout || null });
   // 오래 걸리는 명령은 1분마다 경과 시간과 받은 크기를 남긴다(크기가 늘지 않으면 멈춘 것)
   // 진행 표시(--progress)는 상단 상태 줄로 보낸다. 출력도 받은 크기 변화도 없이 1분이 넘으면 그 시간을 보여 멈춤과 느린 전송을 가를 수 있게 한다
@@ -132,7 +136,7 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
         if (!routine || code !== 0 || ms > 5000) dlog("git.end", {
           id,
           repo,
-          op: args[0] === "lfs" ? `lfs ${args[1]}` : args[0],
+          op: cmd[0] === "lfs" ? `lfs ${cmd[1]}` : cmd[0],
           code,
           ms,
           args: routine ? args : undefined,
@@ -147,7 +151,7 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
     procs.add(child);
     child.stderr?.on("data", onOutput);
     // git-lfs는 진행 표시를 stdout으로 낸다
-    if (args[0] === "lfs") child.stdout?.on("data", onOutput);
+    if (cmd[0] === "lfs") child.stdout?.on("data", onOutput);
   });
 }
 
@@ -240,13 +244,19 @@ export async function syncLfs(
     const r = await git(["config", k, v], {}, dir);
     if (r.code !== 0) throw new Error(`git config 실패: ${r.stderr.trim()}`);
   }
-  // 터미널이 아니어도 진행 표시를 내게 한다
-  const fetched = await git(["lfs", "fetch", "--all", "dxorigin"], { ...origin.auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
+  // 터미널이 아니어도 진행 표시를 내게 한다. 연결 설정의 원본 주소로 받고, 안 되면 저장소의 .lfsconfig 주소(별도 LFS 서버일 수 있음)로 한 번 더 받는다
+  const fetchArgs = ["lfs", "fetch", "--all", "dxorigin"];
+  const env = { ...origin.auth, GIT_LFS_FORCE_PROGRESS: "1" };
+  let fetched = await git([...lfsEndpoint(origin.url), ...fetchArgs], env, dir, 0);
+  if (fetched.code !== 0) {
+    const viaConfig = await git(fetchArgs, env, dir, 0);
+    if (viaConfig.code === 0) fetched = viaConfig;
+  }
   // 일부 객체를 받지 못해도(원본에 포인터만 있음) 받은 객체는 올리고 git push로 넘어간다.
   // 한 객체 때문에 프로젝트 전체를 멈추면 문제없는 브랜치까지 반영되지 않으므로, 오류는 문구로만 돌려주고 ref별 결과는 git push가 가른다
   const warnings: string[] = [];
   if (fetched.code !== 0) warnings.push(lfsFetchWarning(fetched.stderr.trim() || stripProgress(fetched.stdout).trim()));
-  const pushWarn = await pushLfs(dir, dest.auth, refs);
+  const pushWarn = await pushLfs(dir, dest, refs);
   if (pushWarn) warnings.push(pushWarn);
   return warnings.length ? warnings.join(" / ") : undefined;
 }
@@ -255,9 +265,25 @@ export async function syncLfs(
  * 받아 둔 LFS 객체를 대상에 올린다(syncLfs가 원격 dxdest를 설정한 뒤에 부른다). refs가 비면 전체.
  * git-lfs는 올릴 객체 하나라도 로컬에 없으면 아무것도 올리지 않으므로, 실패하면 ref를 나눠 다시 올린다(호출자)
  */
-export async function pushLfs(dir: string, auth: Auth, refs: string[]): Promise<string | undefined> {
-  const pushed = await git(["lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])], { ...auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
+export async function pushLfs(dir: string, dest: { url: string; auth: Auth }, refs: string[]): Promise<string | undefined> {
+  const pushed = await git(
+    [...lfsEndpoint(dest.url, true), "lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])],
+    { ...dest.auth, GIT_LFS_FORCE_PROGRESS: "1" },
+    dir,
+    0,
+  );
   return pushed.code === 0 ? undefined : `git lfs push 실패: ${tail(pushed.stderr.trim() || stripProgress(pushed.stdout).trim(), 400)}`;
+}
+
+/**
+ * LFS 주소를 연결 설정의 저장소 주소로 못 박는다.
+ * 저장소에 .lfsconfig(lfs.url)가 있으면 git-lfs는 원격 주소보다 그 값을 먼저 써서(캐시 저장소의 HEAD 브랜치에서 읽음),
+ * 대상에 올린다면서 원본 LFS 서버로 올리고 성공으로 끝난다. 그러면 대상은 객체가 없다며 push를 거부한다.
+ * 주소에 토큰은 없으므로 명령 인자로 넘긴다(인증은 헤더 환경변수)
+ */
+export function lfsEndpoint(repoUrl: string, push = false): string[] {
+  const url = `${repoUrl}/info/lfs`;
+  return ["-c", `lfs.url=${url}`, ...(push ? ["-c", `lfs.pushurl=${url}`] : [])];
 }
 
 /** 원본 서버에 없는 객체(404)는 oid를 뽑아 알린다. 그 밖의 오류는 끝부분만 */

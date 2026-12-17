@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lfsFetchWarning } from "@/lib/git";
+import { lfsEndpoint, lfsFetchWarning } from "@/lib/git";
 
 describe("lfsFetchWarning", () => {
   it("원본 서버에 없는 객체(404)는 oid 앞부분을 모아 알린다", () => {
@@ -11,5 +11,12 @@ describe("lfsFetchWarning", () => {
   });
   it("그 밖의 오류는 원문 끝부분을 붙인다", () => {
     expect(lfsFetchWarning("batch request: connection refused")).toBe("git lfs fetch 일부 실패: batch request: connection refused");
+  });
+});
+
+describe("lfsEndpoint", () => {
+  it("저장소 .lfsconfig보다 앞서도록 연결 주소의 LFS 주소를 -c로 넘긴다", () => {
+    expect(lfsEndpoint("http://t/g/p.git")).toEqual(["-c", "lfs.url=http://t/g/p.git/info/lfs"]);
+    expect(lfsEndpoint("http://t/g/p.git", true)).toEqual(["-c", "lfs.url=http://t/g/p.git/info/lfs", "-c", "lfs.pushurl=http://t/g/p.git/info/lfs"]);
   });
 });
