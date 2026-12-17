@@ -1,3 +1,4 @@
+import { askpassPath } from "./askpass";
 import { hostGate } from "./host-limit";
 import { dlog, tail } from "./debug-log";
 import { progressScope } from "./progress";
@@ -140,6 +141,10 @@ export class GitLab {
       GIT_CONFIG_VALUE_1: "",
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
+      // git 2.31 미만이거나 리다이렉트로 헤더가 빠져 git이 사용자·비밀번호를 물을 때 답한다(lib/askpass.ts)
+      GIT_ASKPASS: askpassPath(),
+      DX_GIT_USERNAME: "oauth2",
+      DX_GIT_PASSWORD: this.token,
     };
   }
 }

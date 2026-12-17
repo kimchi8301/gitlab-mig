@@ -151,6 +151,12 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
   });
 }
 
+/** 인증 실패 문구에 붙일 안내. 토큰이 맞는데도 나면 대부분 주소가 리다이렉트되는 경우다 */
+export const authHint = (stderr: string) =>
+  /could not read Username|terminal prompts disabled|Authentication failed|HTTP Basic: Access denied/i.test(stderr)
+    ? " — git 인증 실패: 토큰 권한(read_repository·write_repository)과 만료를 확인하고, 연결 주소가 다른 주소(https·다른 호스트)로 리다이렉트되면 최종 주소로 등록하세요"
+    : "";
+
 export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string };
 
 /**
@@ -160,7 +166,7 @@ export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string };
 export async function lsRemote(url: string, auth: Auth): Promise<RemoteRef[]> {
   // 비교 때 프로젝트마다 양쪽으로 뜨는 프로세스라 호스트당 동시 개수를 묶는다(fetch·push는 GitLab 구역이 한 번에 하나라 따로 묶지 않음)
   const res = await hostGate(url, () => git(["ls-remote", "--heads", "--tags", url], auth), "git");
-  if (res.code !== 0) throw new Error(`git ls-remote 실패: ${res.stderr.trim()}`);
+  if (res.code !== 0) throw new Error(`git ls-remote 실패: ${res.stderr.trim()}${authHint(res.stderr)}`);
   return parseLsRemote(res.stdout);
 }
 
