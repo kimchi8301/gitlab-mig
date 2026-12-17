@@ -14,10 +14,14 @@ export type DiffItem = {
   changes: Change[];
   syncable: boolean;
   note?: string;
-  /** 원본 저장소 크기(바이트, git + LFS). 소스(repos)만. GitLab 통계 값이라 push 직후에는 늦게 반영될 수 있다 */
+  /** 크기(바이트). 소스(repos)는 원본 저장소(git + LFS, GitLab 통계 값이라 push 직후에는 늦게 반영될 수 있음), Nexus는 파일 */
   size?: number;
+  /** 항목 종류(화면 필터용). 소스는 프로젝트·브랜치·태그, Jenkins는 job 클래스, Nexus는 확장자 */
+  type?: string;
   /** 덮어쓰면 대상 쪽 수정이 사라지는 사유. 있으면 전체·자동 동기화에서 빠지고 직접 고른 경우에만 쓴다 */
   conflict?: string;
+  /** 충돌 상세(화면 팝업용). 양쪽 값 비교 줄과 추정 원인 */
+  conflictDetail?: { rows: Change[]; cause: string };
 };
 
 export type SyncResult = {

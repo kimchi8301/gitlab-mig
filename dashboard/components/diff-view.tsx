@@ -87,9 +87,6 @@ const SIZE_BUCKETS = [
   { value: "unknown", label: "크기 모름", match: (n?: number) => n === undefined },
 ] as const;
 
-/** 소스 항목 종류(lib/kinds/repos.ts 의 제목 "브랜치 x"·"태그 x"·"프로젝트 전체"·"프로젝트") */
-const refType = (title: string) => (title.startsWith("브랜치 ") ? "브랜치" : title.startsWith("태그 ") ? "태그" : "프로젝트");
-const REF_TYPES = ["프로젝트", "브랜치", "태그"] as const;
 
 const STATUS_ORDER: Record<Status, number> = { missing: 0, different: 1, extra: 2, same: 3 };
 const CONFLICT = "conflict";
@@ -180,6 +177,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const [sizeFilter, setSizeFilter] = useState(ALL_SCOPES);
   const [typeFilter, setTypeFilter] = useState(ALL_SCOPES);
   const [statusFilter, setStatusFilter] = useState(ALL_SCOPES);
+  const [detail, setDetail] = useState<DiffItem | null>(null);
   const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
   const [confirm, setConfirm] = useState<{ keys: string[]; all: boolean } | null>(null);
   const [running, setRunning] = useState(false);
@@ -228,9 +226,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const listed = showSame || statusFilter === "same" ? items : items.filter((i) => i.status !== "same");
   const scopes = [...new Set(listed.map((i) => i.scope).filter(Boolean))].sort();
   const scopeOn = scopeFilter !== ALL_SCOPES && scopes.includes(scopeFilter);
-  const repos = kind === "repos";
-  const sizeBucket = repos ? SIZE_BUCKETS.find((b) => b.value === sizeFilter) : undefined;
-  const typeOn = repos && typeFilter !== ALL_SCOPES;
+  // 크기는 소스(저장소)와 Nexus(파일)만 있다. 항목 종류는 서버가 준 type(소스: 프로젝트·브랜치·태그, Jenkins: job 클래스, Nexus: 확장자)
+  const sized = kind === "repos" || kind === "nexus";
+  const sizeBucket = sized ? SIZE_BUCKETS.find((b) => b.value === sizeFilter) : undefined;
+  const types = [...new Set(listed.map((i) => i.type).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b, "ko"));
+  const typeOn = typeFilter !== ALL_SCOPES && types.includes(typeFilter);
   const statusOn = statusFilter !== ALL_SCOPES;
   const q = query.trim().toLowerCase();
   const visible = sortItems(
@@ -238,7 +238,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       (i) =>
         (!scopeOn || i.scope === scopeFilter) &&
         (!sizeBucket || sizeBucket.match(i.size)) &&
-        (!typeOn || refType(i.title) === typeFilter) &&
+        (!typeOn || i.type === typeFilter) &&
         (!statusOn || (statusFilter === CONFLICT ? !!i.conflict : i.status === statusFilter)) &&
         (!q || i.title.toLowerCase().includes(q) || i.scope.toLowerCase().includes(q)),
     ),
@@ -404,7 +404,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               </SelectContent>
             </Select>
           )}
-          {repos && (
+          {sized && (
             <Select value={sizeBucket ? sizeFilter : ALL_SCOPES} onValueChange={setSizeFilter}>
               <SelectTrigger size="sm" className="w-36" aria-label="크기 필터">
                 <SelectValue />
@@ -419,16 +419,16 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               </SelectContent>
             </Select>
           )}
-          {repos && (
+          {types.length > 1 && (
             <Select value={typeOn ? typeFilter : ALL_SCOPES} onValueChange={setTypeFilter}>
-              <SelectTrigger size="sm" className="w-32" aria-label="항목 필터">
+              <SelectTrigger size="sm" className="w-40" aria-label="항목 필터">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL_SCOPES}>전체 항목</SelectItem>
-                {REF_TYPES.map((t) => (
+                {types.map((t) => (
                   <SelectItem key={t} value={t}>
-                    {t} ({listed.filter((i) => refType(i.title) === t).length})
+                    {t} ({listed.filter((i) => i.type === t).length})
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -571,7 +571,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                 <SortHead col="scope" sort={sort} onSort={setSort}>
                   범위
                 </SortHead>
-                {repos && (
+                {sized && (
                   <SortHead col="size" sort={sort} onSort={setSort} className="text-right">
                     크기
                   </SortHead>
@@ -607,8 +607,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   <TableCell className="text-muted-foreground font-mono text-xs">
                     <ScopeLinks item={item} data={data} />
                   </TableCell>
-                  {kind === "repos" && (
-                    <TableCell className="text-muted-foreground text-right font-mono text-xs whitespace-nowrap" title="원본 저장소 크기(git + LFS)">
+                  {sized && (
+                    <TableCell
+                      className="text-muted-foreground text-right font-mono text-xs whitespace-nowrap"
+                      title={kind === "repos" ? "원본 저장소 크기(git + LFS)" : "파일 크기"}
+                    >
                       {fmtSize(item.size)}
                     </TableCell>
                   )}
@@ -617,7 +620,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   </TableCell>
                   <TableCell>
                     <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>{" "}
-                    {item.conflict && <Badge className={CONFLICT_STYLE}>충돌</Badge>}
+                    {item.conflict && (
+                      <button type="button" title="충돌 내용 보기" onClick={() => setDetail(item)}>
+                        <Badge className={cn(CONFLICT_STYLE, "cursor-pointer underline-offset-2 hover:underline")}>충돌 ⓘ</Badge>
+                      </button>
+                    )}
                     {isNow(item) && (
                       <Badge variant="outline" className="gap-1" title={nowText ?? undefined}>
                         <Loader2 className="size-3 animate-spin" />
@@ -643,6 +650,44 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
           </Table>
         </div>
       ) : null}
+
+      <Dialog open={!!detail} onOpenChange={(open) => !open && setDetail(null)}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              충돌 내용: {detail?.scope} · {detail?.title}
+            </DialogTitle>
+            <DialogDescription>{detail?.conflict}</DialogDescription>
+          </DialogHeader>
+          {detail && (
+            <div className="flex flex-col gap-3 text-sm">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-muted-foreground text-left">
+                    <th className="w-20 py-1 font-normal"></th>
+                    <th className="py-1 font-normal">{data?.origin.side}</th>
+                    <th className="py-1 font-normal">{data?.dest.side}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(detail.conflictDetail?.rows ?? detail.changes).map((c) => (
+                    <tr key={c.field} className="border-t align-top">
+                      <td className="text-muted-foreground py-1 pr-2">{c.field}</td>
+                      <td className="py-1 pr-2 font-mono break-all">{c.from.length > 300 ? clip(c.from) : c.from || "(없음)"}</td>
+                      <td className="py-1 font-mono break-all">{c.to.length > 300 ? clip(c.to) : c.to || "(없음)"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {detail.conflictDetail?.cause && (
+                <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                  추정 원인: {detail.conflictDetail.cause}
+                </p>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
         <DialogContent>

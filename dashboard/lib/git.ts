@@ -219,7 +219,12 @@ export async function usesLfs(dir: string, refs: string[]): Promise<boolean> {
  * 받기는 원본 전체 이력(--all), 올리기는 push할 ref의 이력만(refs가 비면 전체). 대상에 이미 있는 객체는 서버가 건너뛴다.
  * 받은 객체는 캐시 저장소(lfs/objects)에 남아 다음 동기화에서는 새 객체만 받는다.
  */
-export async function syncLfs(dir: string, origin: { url: string; auth: Auth }, dest: { url: string; auth: Auth }, refs: string[]): Promise<void> {
+export async function syncLfs(
+  dir: string,
+  origin: { url: string; auth: Auth },
+  dest: { url: string; auth: Auth },
+  refs: string[],
+): Promise<string | undefined> {
   // git-lfs는 원격 이름으로 LFS 주소를 찾으므로 캐시 저장소에 원격을 둔다(주소에 토큰은 없다. 인증은 헤더 환경변수)
   for (const [k, v] of [
     ["remote.dxorigin.url", origin.url],
@@ -231,9 +236,30 @@ export async function syncLfs(dir: string, origin: { url: string; auth: Auth }, 
   }
   // 터미널이 아니어도 진행 표시를 내게 한다
   const fetched = await git(["lfs", "fetch", "--all", "dxorigin"], { ...origin.auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
-  if (fetched.code !== 0) throw new Error(`git lfs fetch 실패: ${fetched.stderr.trim() || stripProgress(fetched.stdout).trim()}`);
-  const pushed = await git(["lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])], { ...dest.auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
-  if (pushed.code !== 0) throw new Error(`git lfs push 실패: ${pushed.stderr.trim() || stripProgress(pushed.stdout).trim()}`);
+  // 일부 객체를 받지 못해도(원본에 포인터만 있음) 받은 객체는 올리고 git push로 넘어간다.
+  // 한 객체 때문에 프로젝트 전체를 멈추면 문제없는 브랜치까지 반영되지 않으므로, 오류는 문구로만 돌려주고 ref별 결과는 git push가 가른다
+  const warnings: string[] = [];
+  if (fetched.code !== 0) warnings.push(lfsFetchWarning(fetched.stderr.trim() || stripProgress(fetched.stdout).trim()));
+  const pushWarn = await pushLfs(dir, dest.auth, refs);
+  if (pushWarn) warnings.push(pushWarn);
+  return warnings.length ? warnings.join(" / ") : undefined;
+}
+
+/**
+ * 받아 둔 LFS 객체를 대상에 올린다(syncLfs가 원격 dxdest를 설정한 뒤에 부른다). refs가 비면 전체.
+ * git-lfs는 올릴 객체 하나라도 로컬에 없으면 아무것도 올리지 않으므로, 실패하면 ref를 나눠 다시 올린다(호출자)
+ */
+export async function pushLfs(dir: string, auth: Auth, refs: string[]): Promise<string | undefined> {
+  const pushed = await git(["lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])], { ...auth, GIT_LFS_FORCE_PROGRESS: "1" }, dir, 0);
+  return pushed.code === 0 ? undefined : `git lfs push 실패: ${tail(pushed.stderr.trim() || stripProgress(pushed.stdout).trim(), 400)}`;
+}
+
+/** 원본 서버에 없는 객체(404)는 oid를 뽑아 알린다. 그 밖의 오류는 끝부분만 */
+export function lfsFetchWarning(stderr: string): string {
+  const missing = [...new Set([...stderr.matchAll(/\[([0-9a-f]{64})\][^\n]*(?:does not exist|404)/gi)].map((m) => m[1].slice(0, 12)))];
+  return missing.length
+    ? `원본 GitLab에 없는 LFS 객체 ${missing.length}개(${missing.slice(0, 5).join(", ")}${missing.length > 5 ? " 외" : ""}): 포인터만 커밋돼 있음. 원본에서 git lfs fsck로 확인하고, 파일을 가진 PC에서 git lfs push --all 필요`
+    : `git lfs fetch 일부 실패: ${tail(stderr, 400)}`;
 }
 
 /** refspec 단위 결과를 돌려준다 (git push --porcelain 해석) */

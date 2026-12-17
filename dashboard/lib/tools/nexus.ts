@@ -134,9 +134,16 @@ export const isMetadata = (path: string) => /(^|\/)maven-metadata\.xml$/.test(pa
 const dirOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** 저장소 단위로만 나오는 안내 항목(파일이 없거나 저장소 자체를 쓸 수 없을 때) */
+/** 화면 항목 필터용 확장자(폴더 이름의 점은 보지 않음) */
+const extOf = (path: string) => {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "(확장자 없음)";
+};
+
 function repoItem(name: string, status: DiffItem["status"], note: string): Entry<Payload> {
   return {
-    item: { key: `repo:${name}`, scope: name, scopeRel: `#browse/browse:${name}`, title: "(저장소)", status, changes: [], syncable: false, note },
+    item: { key: `repo:${name}`, scope: name, scopeRel: `#browse/browse:${name}`, title: "(저장소)", type: "저장소", status, changes: [], syncable: false, note },
     payload: { repo: name, path: "" },
   };
 }
@@ -200,6 +207,8 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
             // 화면에서 Nexus 저장소 탐색 화면으로 연다
             scopeRel: `#browse/browse:${repo.name}`,
             title: p.key,
+            size: p.origin?.size ?? p.dest?.size,
+            type: extOf(p.key),
             status: statusOf(p, changes),
             changes,
             syncable: !!p.origin && !blocked && comparable,

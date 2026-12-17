@@ -75,6 +75,7 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
       scope: parentOf(p.key),
       scopeRel: jobPrefix(parentOf(p.key)).slice(1),
       title: nameOf(p.key) + (cls === FOLDER_CLASS ? "/" : ""),
+      type: shortClass(cls),
     };
     const payload: Payload = { path: p.key, cls, originXml: "" };
     if (!p.origin) return { item: { ...base, status: "extra", changes: [], syncable: false, note: shortClass(cls) }, payload };
