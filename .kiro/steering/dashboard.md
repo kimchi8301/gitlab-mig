@@ -13,6 +13,6 @@ fileMatchPattern: ["dashboard/**", "specs/**"]
   - 대상에만 있는 항목(`extra`)은 건드리지 않음
   - `syncEnabled`가 꺼져 있으면 서버가 모든 쓰기를 거부(화면만이 아니라 서버에서 막음)
   - 강제 push는 `--force-with-lease=<ref>:<sha>`로만. 404·400 `Could not find ref`만 "커밋 없음"으로 판정, 401·403·429는 오류로 올림
-  - 토큰은 URL이 아닌 `GIT_CONFIG_*` 환경변수 헤더로 넘김
+  - 토큰은 URL이 아닌 `GIT_CONFIG_PARAMETERS` 환경변수 헤더로 넘김(git 2.30 호환)
 - `dashboard/data/`(config·baseline·history)에는 관리자 토큰이 있음 → 읽기·출력·커밋 금지
 - 동작 규칙을 바꾸면 `dashboard/README.md`, `specs/02-design.md`를 갱신하고 테스트 결과는 `specs/04-test-report.md`에 기록

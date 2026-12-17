@@ -107,7 +107,7 @@ DX_SOURCE_URL  DX_SOURCE_TOKEN  DX_TARGET_URL  DX_TARGET_TOKEN
 - 실행 단계는 "쓸 항목 확인 중 → 쓰는 중 → 쓰기 완료 · 결과 확인 중"입니다. 마지막 단계는 양쪽을 다시 읽어 기준선을 남기는 시간이라, 대상에는 이미 반영된 상태입니다(사용자처럼 조회 속도 제한이 있는 종류는 이 단계가 길 수 있습니다).
 - 상세 로그: `data/logs/debug.log`(JSON 한 줄에 사건 하나, 20MB가 넘으면 `debug.1.log`로 넘김). 서버 시작 환경(Node·git·git-lfs 버전, 메모리, 옵션), API 요청(상태 조회 제외), 동기화 실행·단계·결과(실패 사유 포함), git fetch·push·LFS 명령의 시작·끝·소요 시간·stderr, 1분마다 받은 크기·마지막 진행 줄·출력 없는 시간(멈춤과 느린 전송 구분), GitLab·도구 API의 오류와 5초 넘는 요청을 남깁니다. 토큰은 남기지 않으며 문자열에 섞이면 가립니다. 원격에서 문제를 볼 때는 이 두 파일을 전달하면 됩니다(`data/config.json`은 토큰이 있으므로 전달 금지).
 - 다른 화면(개요의 전체 다시 비교 등)이 같은 비교를 돌리기 시작하면 비교 화면도 그 결과를 함께 받아 진행률과 새 결과를 보여줍니다. 화면을 떠난 뒤 늦게 끝난 옛 비교는 더 최근에 저장한 결과를 덮어쓰지 않습니다.
-- git 인증: 토큰은 `GIT_CONFIG_*` 환경변수의 헤더로 넘기고, git이 헤더를 쓰지 못할 때(git 2.30 이하는 이 환경변수를 모름, http→https 등 다른 주소로 리다이렉트되면 헤더가 빠짐)는 `data/git-askpass.sh`가 환경변수의 토큰으로 답합니다(파일에 토큰 없음). 그래도 `could not read Username`이 나면 토큰 권한·만료와 연결 주소(리다이렉트 없는 최종 주소)를 확인하세요.
+- git 인증: 토큰은 `GIT_CONFIG_PARAMETERS` 환경변수의 헤더로 넘기고(`GIT_CONFIG_COUNT`형은 git 2.31부터라 2.30 서버에서 시스템 credential.helper의 다른 계정으로 접속해 `repository not found`가 났음), 헤더가 빠질 때(http→https 등 다른 주소로 리다이렉트)는 `data/git-askpass.sh`가 환경변수의 토큰으로 답합니다(파일에 토큰 없음). 그래도 `could not read Username`이 나면 토큰 권한·만료와 연결 주소(리다이렉트 없는 최종 주소)를 확인하세요.
 - LFS: 원본 GitLab에 실제 파일이 없는 LFS 포인터(포인터만 커밋됨)가 있으면 대상은 그 ref push를 `LFS objects are missing`으로 거부합니다. 이때 같은 프로젝트의 다른 브랜치·태그는 하나씩 다시 올려 반영하고, 문제 ref만 실패로 남기며 빠진 객체 oid를 사유에 붙입니다. 원본에서 `git lfs fsck`로 확인하고 파일을 가진 PC에서 `git lfs push --all` 한 뒤 다시 동기화하세요.
 - 저장소에 `.lfsconfig`(lfs.url)가 있어도 LFS는 연결 설정의 source·target 주소로 주고받습니다(전에는 대상에 올린다면서 `.lfsconfig`의 원본 주소로 올려 대상이 `LFS objects are missing`으로 거부했음).
 - GitLab은 LFS 업로드·다운로드 주소를 `external_url`로 알려 줍니다. 이관 중 대상 `external_url`을 컷오버 도메인으로 둬도, 프로젝트의 `http_url_to_repo`가 연결 설정 주소와 다르면 LFS 주소를 연결 설정 주소로 바꿔 보냅니다(`lfs.transfer.enablehrefrewrite`, git-lfs 2.8 이상). 바꾼 사실은 debug.log에 `lfs.href-rewrite`로 남습니다.
@@ -178,5 +178,5 @@ lib/kinds/      종류별 비교·동기화 (repos, groups, users, members, labe
 lib/tools/      Jenkins job·Nexus 파일 비교·동기화
 scripts/e2e.mjs 통합 테스트
 scripts/push-relay.mjs source 시스템 훅(push) → 소스 동기화 중계 (docs/GitLab-마이그레이션-작업가이드.html 7장)
-data/           설정·이력·git 캐시 (git 제외)
+data/           설정·이력·git 캐시 (git 제외. repos/는 프로젝트 push가 끝나면 지우고, 여유가 원본 크기×1.2+5GB보다 적으면 받지 않음)
 ```

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lfsAuth, lfsEndpoint, lfsFetchWarning, lfsHrefRewrite } from "@/lib/git";
+import { diskShortage, gitConfigEnv, lfsAuth, lfsEndpoint, lfsFetchWarning, lfsHrefRewrite } from "@/lib/git";
 
 describe("lfsFetchWarning", () => {
   it("원본 서버에 없는 객체(404)는 oid 앞부분을 모아 알린다", () => {
@@ -21,9 +21,12 @@ describe("lfsEndpoint", () => {
   });
 
   it("LFS 인증 헤더는 LFS API 경로에만 붙인다", () => {
-    const auth = { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: x", GIT_CONFIG_KEY_1: "credential.helper" };
-    expect(lfsAuth(auth, "http://t/g/p.git")).toEqual({ ...auth, GIT_CONFIG_KEY_0: "http.http://t/g/p.git/info/lfs.extraHeader" });
-    expect(auth.GIT_CONFIG_KEY_0).toBe("http.extraHeader");
+    const auth: Record<string, string> = { ...gitConfigEnv([["http.extraHeader", "Authorization: x"], ["credential.helper", ""]]), GIT_ASKPASS: "a" };
+    expect(lfsAuth(auth, "http://t/g/p.git")).toEqual({
+      ...auth,
+      GIT_CONFIG_PARAMETERS: "'http.http://t/g/p.git/info/lfs.extraHeader=Authorization: x' 'credential.helper='",
+    });
+    expect(auth.GIT_CONFIG_PARAMETERS).toBe("'http.extraHeader=Authorization: x' 'credential.helper='");
   });
 
   it("external_url이 접속 주소와 다를 때만 LFS href를 바꾼다", () => {
@@ -34,5 +37,16 @@ describe("lfsEndpoint", () => {
       "-c", "lfs.transfer.enablehrefrewrite=true", "-c", "url.https://tmp.x/.pushInsteadOf=https://prod.x/",
     ]);
     expect(lfsHrefRewrite("https://tmp.x/", "https://prod.x/", false)[3]).toBe("url.https://tmp.x/.insteadOf=https://prod.x/");
+  });
+});
+
+describe("diskShortage", () => {
+  const G = 1024 ** 3;
+  it("저장소 크기의 1.2배 + 5GB가 남아 있으면 받는다", () => {
+    expect(diskShortage(30 * G, 20 * G)).toBeUndefined();
+  });
+  it("모자라면 사유를 돌려준다(크기를 몰라도 여유분은 본다)", () => {
+    expect(diskShortage(28 * G, 20 * G)).toContain("건너뜀");
+    expect(diskShortage(4 * G, undefined)).toContain("크기 모름");
   });
 });

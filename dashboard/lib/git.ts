@@ -7,6 +7,17 @@ import { hostGate } from "./host-limit";
 import { progressReporter } from "./lanes";
 
 type Auth = Record<string, string>;
+
+const sq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/**
+ * `git -c`와 같은 설정을 환경변수로 넘긴다(인자로 넘기면 프로세스 목록에 토큰이 보임).
+ * GIT_CONFIG_COUNT·KEY·VALUE는 git 2.31부터라 쓰지 않는다. 2.30 이하는 이를 무시해 시스템 credential.helper에 저장된
+ * 다른 계정으로 접속하고, 그 계정이 프로젝트를 못 보면 "repository not found"로 끝난다. 'key=value' 형식은 모든 버전이 읽는다
+ */
+export const gitConfigEnv = (pairs: [string, string][]): Auth => ({
+  GIT_CONFIG_PARAMETERS: pairs.map(([k, v]) => sq(`${k}=${v}`)).join(" "),
+});
 export type PushResult = { ref: string; ok: boolean; summary: string };
 
 // 동기화 스위치를 끄면 시간 제한 없는 fetch·LFS 전송도 멈출 수 있게 도는 git 프로세스를 모아 둔다
@@ -161,7 +172,9 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
 export const authHint = (stderr: string) =>
   /could not read Username|terminal prompts disabled|Authentication failed|HTTP Basic: Access denied/i.test(stderr)
     ? " — git 인증 실패: 토큰 권한(read_repository·write_repository)과 만료를 확인하고, 연결 주소가 다른 주소(https·다른 호스트)로 리다이렉트되면 최종 주소로 등록하세요"
-    : "";
+    : /repository '.*' not found|could not be found or you don't have permission/i.test(stderr)
+      ? " — 서버가 404를 줌: 토큰 계정이 이 프로젝트를 볼 수 없거나, 이 서버의 git 설정(credential.helper·url.*.insteadOf·프록시 환경변수)이 다른 계정·주소로 요청을 보냄"
+      : "";
 
 export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string };
 
@@ -187,9 +200,39 @@ export function parseLsRemote(stdout: string): RemoteRef[] {
   return out;
 }
 
+const CACHE_ROOT = path.join(DATA_DIR, "repos");
+const originCacheDir = (cacheKey: string) => path.join(CACHE_ROOT, `${cacheKey}.git`);
+const GiB = 1024 ** 3;
+/** 받을 저장소 크기에 더해 남겨 둘 여유(통계가 늦게 갱신되거나 pack이 커지는 경우, 다른 프로세스 몫) */
+const DISK_RESERVE = 5 * GiB;
+
+/** 원본 캐시를 둘 디스크의 남은 바이트 */
+export function cacheFreeBytes(): number {
+  fs.mkdirSync(CACHE_ROOT, { recursive: true });
+  const s = fs.statfsSync(CACHE_ROOT);
+  return s.bavail * s.bsize;
+}
+
+/** 프로젝트(git + LFS, 바이트)를 받으면 디스크가 모자랄 때 그 사유. 크기를 모르면 여유분만 본다 */
+export function diskShortage(free: number, size: number | undefined): string | undefined {
+  const need = Math.ceil((size ?? 0) * 1.2) + DISK_RESERVE;
+  if (free >= need) return undefined;
+  const gb = (n: number) => `${(n / GiB).toFixed(1)}GB`;
+  return `디스크 여유 ${gb(free)} < 필요 ${gb(need)}(저장소 ${size === undefined ? "크기 모름" : gb(size)} + 여유 ${gb(DISK_RESERVE)}) → 받지 않고 건너뜀. data/ 디스크를 늘리거나 비운 뒤 다시 동기화`;
+}
+
+/** 지난 실행이 중단돼 남은 원본 캐시를 모두 지운다. GitLab 구역은 한 번에 하나만 돌아 실행 중인 캐시는 없다 */
+export function clearOriginCaches() {
+  try {
+    fs.rmSync(CACHE_ROOT, { recursive: true, force: true, maxRetries: 3 });
+  } catch (e) {
+    dlog("repos.cache-remove-failed", { cacheKey: "*", error: (e as Error).message });
+  }
+}
+
 /** 원본의 브랜치·태그를 로컬 bare 저장소로 가져온다 */
 export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Auth): Promise<string> {
-  const dir = path.join(DATA_DIR, "repos", `${cacheKey}.git`);
+  const dir = originCacheDir(cacheKey);
   if (!fs.existsSync(path.join(dir, "HEAD"))) {
     fs.mkdirSync(dir, { recursive: true });
     const init = await git(["init", "--bare", "--quiet", dir], {});
@@ -203,6 +246,18 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
   );
   if (res.code !== 0) throw new Error(`git fetch 실패: ${res.stderr.trim()}`);
   return dir;
+}
+
+/**
+ * fetchOrigin이 받은 저장소(LFS 객체 포함)를 지운다. 프로젝트 하나를 push하면 더 쓰지 않으므로 디스크를 바로 돌려준다.
+ * 다음 동기화는 처음부터 다시 받는다. 지우지 못해도 동기화 결과에는 영향이 없어 기록만 남긴다
+ */
+export function removeOriginCache(cacheKey: string) {
+  try {
+    fs.rmSync(originCacheDir(cacheKey), { recursive: true, force: true, maxRetries: 3 });
+  } catch (e) {
+    dlog("repos.cache-remove-failed", { cacheKey, error: (e as Error).message });
+  }
 }
 
 /**
@@ -296,11 +351,9 @@ export function lfsEndpoint(repoUrl: string, push = false): string[] {
  * 업로드·다운로드 요청에 Authorization이 두 번 실리고 GitLab nginx가 400으로 거부한다. 헤더는 LFS API 경로에만 붙인다
  */
 export function lfsAuth(auth: Auth, repoUrl: string): Auth {
-  const out = { ...auth };
-  for (const [k, v] of Object.entries(auth)) {
-    if (/^GIT_CONFIG_KEY_\d+$/.test(k) && v === "http.extraHeader") out[k] = `http.${repoUrl}/info/lfs.extraHeader`;
-  }
-  return out;
+  const params = auth.GIT_CONFIG_PARAMETERS;
+  if (!params) return auth;
+  return { ...auth, GIT_CONFIG_PARAMETERS: params.replace("'http.extraHeader=", sq(`http.${repoUrl}/info/lfs.extraHeader=`).slice(0, -1)) };
 }
 
 export function lfsHrefRewrite(base: string, externalBase: string | undefined, push: boolean): string[] {

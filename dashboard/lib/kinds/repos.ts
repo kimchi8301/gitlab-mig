@@ -1,7 +1,7 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
-import { diagnoseLfs, fetchOrigin, lfsHrefRewrite, lsRemote, pushLfs, pushRefs, syncLfs, usesLfs, type LfsRemote } from "../git";
+import { diagnoseLfs, fetchOrigin, lfsHrefRewrite, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
@@ -216,6 +216,7 @@ export const repos: KindModule<Payload> = {
       counted = results.length;
     };
     // 작은 프로젝트부터 쓴다(큰 저장소 하나가 나머지를 오래 붙잡지 않게). 크기를 모르면 맨 뒤
+    clearOriginCaches();
     const ordered = [...byProject].sort(([, a], [, b]) => (a[0].payload.size ?? Infinity) - (b[0].payload.size ?? Infinity));
     for (const [rel, group] of ordered) {
       report(`${rel} · 준비`);
@@ -228,6 +229,7 @@ export const repos: KindModule<Payload> = {
       const origin = pair.origin!;
       if (!Number.isInteger(origin.id)) throw new Error(`프로젝트 id가 숫자가 아닙니다: ${String(origin.id)}`);
       const title = (e: Entry<Payload>) => `${rel} · ${e.item.title}`;
+      let cacheKey: string | undefined;
       try {
         const whole = group.find((e) => !e.payload.ref);
         let created = false;
@@ -240,9 +242,17 @@ export const repos: KindModule<Payload> = {
           results.push({ key: whole.item.key, title: title(whole), ok: true, action: "빈 프로젝트 생성" });
           continue;
         }
+        // 프로젝트 하나씩 받고 → push하고 → 지운다. 받기 전에 그 프로젝트가 들어갈 자리가 있는지 본다(자동 동기화가 디스크를 채우지 않게)
+        const short = diskShortage(cacheFreeBytes(), group[0].payload.size);
+        if (short) {
+          dlog("repos.disk-short", { project: rel, detail: short });
+          for (const e of group) results.push({ key: e.item.key, title: title(e), ok: false, action: "실패", message: short });
+          continue;
+        }
         reportRun(0, `${rel} · git fetch`);
+        cacheKey = `${ctx.direction}-${origin.id}`;
         const dir = await fetchOrigin(
-          `${ctx.direction}-${origin.id}`,
+          cacheKey,
           ctx.origin.gitUrl(origin.path_with_namespace),
           ctx.origin.gitAuthEnv(),
         );
@@ -326,6 +336,8 @@ export const repos: KindModule<Payload> = {
         for (const e of group) {
           results.push({ key: e.item.key, title: title(e), ok: false, action: "실패", message: (err as Error).message });
         }
+      } finally {
+        if (cacheKey) removeOriginCache(cacheKey);
       }
     }
     report();
