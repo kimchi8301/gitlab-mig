@@ -1,7 +1,7 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
-import { fetchOrigin, lsRemote, pushLfs, pushRefs, syncLfs, usesLfs } from "../git";
+import { diagnoseLfs, fetchOrigin, lsRemote, pushLfs, pushRefs, syncLfs, usesLfs } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
@@ -280,7 +280,9 @@ export const repos: KindModule<Payload> = {
               if (one) pushed = pushed.map((p) => (p.ref === r.ref ? one : p));
             }
           }
-          const hint = lfsWarnings.length ? lfsWarnings.join(" / ") : LFS_MISSING_HINT;
+          // 그래도 거부된 ref가 있으면 대상에 없는 객체와 원본에서 받았는지를 직접 확인해 사유에 붙인다
+          const diagnosis = pushed.some(lfsRejected) ? await diagnoseLfs(dir, { url: ctx.dest.gitUrl(destPath), auth: ctx.dest.gitAuthEnv() }) : "";
+          const hint = [diagnosis, ...(lfsWarnings.length ? lfsWarnings : [LFS_MISSING_HINT])].filter(Boolean).join(" / ");
           pushed = pushed.map((r) => (lfsRejected(r) ? { ...r, summary: `${r.summary} — ${hint}` } : r));
         }
         if (created && origin.default_branch) {

@@ -143,6 +143,8 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
           killedByStop: killed.has(child) || undefined,
           timedOut: (err as { killed?: boolean } | null)?.killed && !killed.has(child) ? true : undefined,
           stderr: stderr ? tail(stderr) : undefined,
+          // 진행 줄은 stderr에서 걷어 내므로 마지막 줄(예: "Downloading LFS objects: 100% (5/5)")을 따로 남겨 받은·올린 개수를 알 수 있게 한다
+          progress,
           stdout: code !== 0 && stdout ? tail(stdout, 1000) : undefined,
         });
         resolve({ code, stdout, stderr: killed.has(child) ? "동기화 스위치를 꺼 중지함" : stderr || (err ? err.message : "") });
@@ -284,6 +286,42 @@ export async function pushLfs(dir: string, dest: { url: string; auth: Auth }, re
 export function lfsEndpoint(repoUrl: string, push = false): string[] {
   const url = `${repoUrl}/info/lfs`;
   return ["-c", `lfs.url=${url}`, ...(push ? ["-c", `lfs.pushurl=${url}`] : [])];
+}
+
+/**
+ * push가 "LFS objects are missing"으로 거부됐을 때 어디서 빠졌는지 가린다.
+ * 캐시 저장소 전체 이력의 LFS 포인터 중 대상 프로젝트에 없는 객체(대상 LFS batch API로 확인)와, 그중 원본에서 받지 못한(캐시에 없는) 객체를 센다
+ */
+export async function diagnoseLfs(dir: string, dest: { url: string; auth: Auth }): Promise<string> {
+  const ls = await git(["lfs", "ls-files", "--long", "--all"], dest.auth, dir);
+  if (ls.code !== 0) return `LFS 진단 실패: ${tail(ls.stderr, 200)}`;
+  const oids = [...new Set([...ls.stdout.matchAll(/^([0-9a-f]{64}) [*-] /gm)].map((m) => m[1]))];
+  if (!oids.length) return "LFS 진단: 이력에서 git-lfs가 인식한 포인터가 없음(대상 GitLab만 포인터로 판단) → 포인터 형식 확인 필요";
+  const local = (oid: string) => fs.existsSync(path.join(dir, "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid));
+  const basic = Buffer.from(`oauth2:${dest.auth.DX_GIT_PASSWORD ?? ""}`).toString("base64");
+  const missing: string[] = [];
+  try {
+    for (let i = 0; i < oids.length; i += 100) {
+      const res = await fetch(`${dest.url}/info/lfs/objects/batch`, {
+        method: "POST",
+        headers: { Accept: "application/vnd.git-lfs+json", "Content-Type": "application/vnd.git-lfs+json", Authorization: `Basic ${basic}` },
+        body: JSON.stringify({ operation: "download", transfers: ["basic"], objects: oids.slice(i, i + 100).map((oid) => ({ oid, size: 0 })) }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!res.ok) return `LFS 진단 실패: 대상 batch API ${res.status}`;
+      const body = (await res.json()) as { objects?: { oid: string; error?: unknown }[] };
+      for (const o of body.objects ?? []) if (o.error) missing.push(o.oid);
+    }
+  } catch (e) {
+    return `LFS 진단 실패: ${(e as Error).message}`;
+  }
+  const notFetched = missing.filter((o) => !local(o));
+  const head = (list: string[]) => list.slice(0, 3).map((o) => o.slice(0, 12)).join(", ") + (list.length > 3 ? " 외" : "");
+  dlog("lfs.diagnose", { repo: path.basename(dir), pointers: oids.length, missingOnDest: missing.length, notFetched: notFetched.length, sample: missing.slice(0, 5) });
+  if (!missing.length) return `LFS 진단: 포인터 ${oids.length}개의 객체가 대상 프로젝트에 모두 있음 → 대상 GitLab 판정 문제로 보임`;
+  if (notFetched.length === missing.length)
+    return `LFS 진단: 대상에 없는 객체 ${missing.length}개(${head(missing)})를 원본에서 받지 못함 → 원본 계정의 LFS 다운로드 권한(프로젝트 멤버·관리자 여부)이나 원본 객체 유무를 확인하세요`;
+  return `LFS 진단: 대상에 없는 객체 ${missing.length}개(${head(missing)}) 중 ${missing.length - notFetched.length}개는 원본에서 받았는데 대상에 올라가지 않음 → 대상 계정의 쓰기 권한·LFS 설정 확인 필요${notFetched.length ? `, ${notFetched.length}개는 원본에서도 받지 못함` : ""}`;
 }
 
 /** 원본 서버에 없는 객체(404)는 oid를 뽑아 알린다. 그 밖의 오류는 끝부분만 */
