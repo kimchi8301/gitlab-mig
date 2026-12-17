@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowRight, CircleCheck, Loader2, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CircleCheck, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useAppState, useOnSyncDone } from "@/components/app-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -77,6 +77,72 @@ const isTool = (k: AnyKind): k is Tool => TOOLS.includes(k as Tool);
 
 const ALL_SCOPES = "__all__";
 
+const MB = 1024 * 1024;
+/** 크기 필터 구간(저장소 크기, 바이트). 모름은 크기 통계를 읽지 못한 프로젝트 */
+const SIZE_BUCKETS = [
+  { value: "lt10", label: "10 MB 미만", match: (n?: number) => n !== undefined && n < 10 * MB },
+  { value: "10-100", label: "10~100 MB", match: (n?: number) => n !== undefined && n >= 10 * MB && n < 100 * MB },
+  { value: "100-1g", label: "100 MB~1 GB", match: (n?: number) => n !== undefined && n >= 100 * MB && n < 1024 * MB },
+  { value: "ge1g", label: "1 GB 이상", match: (n?: number) => n !== undefined && n >= 1024 * MB },
+  { value: "unknown", label: "크기 모름", match: (n?: number) => n === undefined },
+] as const;
+
+/** 소스 항목 종류(lib/kinds/repos.ts 의 제목 "브랜치 x"·"태그 x"·"프로젝트 전체"·"프로젝트") */
+const refType = (title: string) => (title.startsWith("브랜치 ") ? "브랜치" : title.startsWith("태그 ") ? "태그" : "프로젝트");
+const REF_TYPES = ["프로젝트", "브랜치", "태그"] as const;
+
+const STATUS_ORDER: Record<Status, number> = { missing: 0, different: 1, extra: 2, same: 3 };
+const CONFLICT = "conflict";
+
+type SortCol = "scope" | "size" | "title" | "status";
+const compareBy: Record<SortCol, (a: DiffItem, b: DiffItem) => number> = {
+  scope: (a, b) => a.scope.localeCompare(b.scope, "ko"),
+  // 크기를 모르는 항목은 방향과 관계없이 뒤에 둔다(아래 sort에서 처리)
+  size: (a, b) => (a.size ?? 0) - (b.size ?? 0),
+  title: (a, b) => a.title.localeCompare(b.title, "ko", { numeric: true }),
+  status: (a, b) => Number(!a.conflict) - Number(!b.conflict) || STATUS_ORDER[a.status] - STATUS_ORDER[b.status],
+};
+
+function sortItems(list: DiffItem[], sort: { col: SortCol; dir: 1 | -1 } | null) {
+  if (!sort) return list;
+  const cmp = compareBy[sort.col];
+  return [...list].sort((a, b) => {
+    if (sort.col === "size" && (a.size === undefined) !== (b.size === undefined)) return a.size === undefined ? 1 : -1;
+    // 같은 값끼리는 범위·항목 순으로 둬 순서가 흔들리지 않게 한다
+    return sort.dir * cmp(a, b) || a.scope.localeCompare(b.scope, "ko") || a.title.localeCompare(b.title, "ko", { numeric: true });
+  });
+}
+
+/** 누르면 오름차순 → 내림차순 → 정렬 해제(서버 순서) */
+function SortHead({
+  col,
+  sort,
+  onSort,
+  className,
+  children,
+}: {
+  col: SortCol;
+  sort: { col: SortCol; dir: 1 | -1 } | null;
+  onSort: (s: { col: SortCol; dir: 1 | -1 } | null) => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const on = sort?.col === col;
+  const Icon = !on ? ArrowUpDown : sort.dir === 1 ? ArrowUp : ArrowDown;
+  return (
+    <TableHead className={className} aria-sort={!on ? "none" : sort.dir === 1 ? "ascending" : "descending"}>
+      <button
+        type="button"
+        className={cn("hover:text-foreground inline-flex items-center gap-1", on && "text-foreground")}
+        onClick={() => onSort(!on ? { col, dir: 1 } : sort.dir === 1 ? { col, dir: -1 } : null)}
+      >
+        {children}
+        <Icon className={cn("size-3", !on && "opacity-40")} />
+      </button>
+    </TableHead>
+  );
+}
+
 /**
  * 그룹이나 방향을 바꾸면 선택과 최근 실행 결과를 비운다 (같은 키가 다른 방향에 체크된 채 남지 않게).
  * Jenkins·Nexus는 상단 그룹 대신 pair(연결 쌍 번호)를 쓴다.
@@ -111,6 +177,10 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   // 범위(프로젝트·그룹)와 검색어로 표를 좁혀, 대상별로 골라 선택 동기화할 수 있게 한다
   const [scopeFilter, setScopeFilter] = useState(ALL_SCOPES);
   const [query, setQuery] = useState("");
+  const [sizeFilter, setSizeFilter] = useState(ALL_SCOPES);
+  const [typeFilter, setTypeFilter] = useState(ALL_SCOPES);
+  const [statusFilter, setStatusFilter] = useState(ALL_SCOPES);
+  const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
   const [confirm, setConfirm] = useState<{ keys: string[]; all: boolean } | null>(null);
   const [running, setRunning] = useState(false);
   const [requestedAt, setRequestedAt] = useState(0);
@@ -154,14 +224,27 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const fullCount = tool && data?.truncated ? (data.summary.syncable ?? actionable.length) : actionable.length;
   const noBaseline = items.filter((i) => isSelectable(i) && i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key);
   const picked = [...selected].filter((k) => selectableKeys.has(k));
-  const listed = showSame ? items : items.filter((i) => i.status !== "same");
+  // 상태 필터로 "동일"을 고르면 스위치와 관계없이 동일 항목을 보여준다
+  const listed = showSame || statusFilter === "same" ? items : items.filter((i) => i.status !== "same");
   const scopes = [...new Set(listed.map((i) => i.scope).filter(Boolean))].sort();
   const scopeOn = scopeFilter !== ALL_SCOPES && scopes.includes(scopeFilter);
+  const repos = kind === "repos";
+  const sizeBucket = repos ? SIZE_BUCKETS.find((b) => b.value === sizeFilter) : undefined;
+  const typeOn = repos && typeFilter !== ALL_SCOPES;
+  const statusOn = statusFilter !== ALL_SCOPES;
   const q = query.trim().toLowerCase();
-  const visible = listed.filter(
-    (i) => (!scopeOn || i.scope === scopeFilter) && (!q || i.title.toLowerCase().includes(q) || i.scope.toLowerCase().includes(q)),
+  const visible = sortItems(
+    listed.filter(
+      (i) =>
+        (!scopeOn || i.scope === scopeFilter) &&
+        (!sizeBucket || sizeBucket.match(i.size)) &&
+        (!typeOn || refType(i.title) === typeFilter) &&
+        (!statusOn || (statusFilter === CONFLICT ? !!i.conflict : i.status === statusFilter)) &&
+        (!q || i.title.toLowerCase().includes(q) || i.scope.toLowerCase().includes(q)),
+    ),
+    sort,
   );
-  const filtered = visible.length !== listed.length;
+  const filtered = visible.length !== listed.length || scopeOn || !!sizeBucket || typeOn || statusOn || !!q;
   // 머리줄 체크는 보이는 항목만 고르고 푼다(필터 밖에서 고른 항목은 그대로 둔다)
   const visibleActionable = visible.filter(isActionable);
   const allPicked = visibleActionable.length > 0 && visibleActionable.every((i) => selected.has(i.key));
@@ -321,6 +404,50 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               </SelectContent>
             </Select>
           )}
+          {repos && (
+            <Select value={sizeBucket ? sizeFilter : ALL_SCOPES} onValueChange={setSizeFilter}>
+              <SelectTrigger size="sm" className="w-36" aria-label="크기 필터">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_SCOPES}>전체 크기</SelectItem>
+                {SIZE_BUCKETS.map((b) => (
+                  <SelectItem key={b.value} value={b.value}>
+                    {b.label} ({listed.filter((i) => b.match(i.size)).length})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {repos && (
+            <Select value={typeOn ? typeFilter : ALL_SCOPES} onValueChange={setTypeFilter}>
+              <SelectTrigger size="sm" className="w-32" aria-label="항목 필터">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_SCOPES}>전체 항목</SelectItem>
+                {REF_TYPES.map((t) => (
+                  <SelectItem key={t} value={t}>
+                    {t} ({listed.filter((i) => refType(i.title) === t).length})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Select value={statusOn ? statusFilter : ALL_SCOPES} onValueChange={setStatusFilter}>
+            <SelectTrigger size="sm" className="w-32" aria-label="상태 필터">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_SCOPES}>전체 상태</SelectItem>
+              {(["missing", "different", "extra", "same"] as const).map((st) => (
+                <SelectItem key={st} value={st}>
+                  {STATUS_LABELS[st]} ({items.filter((i) => i.status === st).length})
+                </SelectItem>
+              ))}
+              <SelectItem value={CONFLICT}>충돌 ({conflictKeys.size})</SelectItem>
+            </SelectContent>
+          </Select>
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -335,6 +462,9 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               </span>
               <Button variant="ghost" size="sm" onClick={() => {
                   setScopeFilter(ALL_SCOPES);
+                  setSizeFilter(ALL_SCOPES);
+                  setTypeFilter(ALL_SCOPES);
+                  setStatusFilter(ALL_SCOPES);
                   setQuery("");
                 }}>
                 필터 해제
@@ -438,10 +568,20 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                     }}
                   />
                 </TableHead>
-                <TableHead>범위</TableHead>
-                {kind === "repos" && <TableHead className="text-right">크기</TableHead>}
-                <TableHead>항목</TableHead>
-                <TableHead>상태</TableHead>
+                <SortHead col="scope" sort={sort} onSort={setSort}>
+                  범위
+                </SortHead>
+                {repos && (
+                  <SortHead col="size" sort={sort} onSort={setSort} className="text-right">
+                    크기
+                  </SortHead>
+                )}
+                <SortHead col="title" sort={sort} onSort={setSort}>
+                  항목
+                </SortHead>
+                <SortHead col="status" sort={sort} onSort={setSort}>
+                  상태
+                </SortHead>
                 <TableHead>
                   차이 ({data.origin.side} → {data.dest.side})
                 </TableHead>
