@@ -1,6 +1,6 @@
 import { eachEntry, type KindModule } from "../context";
 import { fieldChanges, pairByKey, statusOf } from "../diff-core";
-import { mapLimit, type GitLab } from "../gitlab";
+import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 
 type Identity = { provider: string; extern_uid: string; saml_provider_id?: number | null };
 type User = {
@@ -65,6 +65,32 @@ function stateAction(from: string, to: string): string | null {
   return null;
 }
 
+/**
+ * 만들기가 409(이메일·username 사용 중)로 거부됐을 때 대상에서 그 값을 쓰는 사용자를 찾는다.
+ * 비교 목록은 기본 이메일로만 짝짓으므로, 보조 이메일로 쓰이거나 목록에서 뺀 사용자(봇·root 등)가 가진 경우다
+ */
+async function takenBy(gl: GitLab, o: User): Promise<string> {
+  const [byEmail, byName] = await Promise.all([
+    o.email ? gl.get<User[]>("/users", { search: o.email }) : Promise.resolve([]),
+    gl.get<User[]>("/users", { username: o.username }),
+  ]);
+  const who = [...new Map([...byEmail, ...byName].map((u) => [u.id, u])).values()];
+  if (!who.length) return "대상에서 이 이메일을 쓰는 사용자를 찾지 못함(보조 이메일일 수 있음) → 대상 관리자 화면에서 이메일로 검색 필요";
+  return `대상 사용자 ${who.map((u) => `${u.username}(id ${u.id}, ${u.state}, 기본 이메일 ${u.email ?? "미노출"})`).join(", ")}가 이미 사용 중 → 같은 사람이면 대상 계정의 기본 이메일을 원본과 맞추고, 다른 사람이면 한쪽 이메일을 정리 필요`;
+}
+
+/** 이 이메일을 보조 이메일로 가진 대상 계정. 검색은 보조 이메일까지 찾지만 부분 일치가 섞일 수 있어 계정의 이메일 목록으로 다시 확인한다 */
+async function secondaryOwner(gl: GitLab, email: string): Promise<User | undefined> {
+  const want = email.toLowerCase();
+  const found = await gl.get<User[]>("/users", { search: email });
+  for (const u of found) {
+    if (u.email?.toLowerCase() === want) continue;
+    const emails = await gl.get<{ email: string }[]>(`/users/${u.id}/emails`);
+    if (emails.some((e) => e.email.toLowerCase() === want)) return u;
+  }
+  return undefined;
+}
+
 export const users: KindModule<Payload> = {
   async plan(ctx) {
     const [origin, dest] = await Promise.all([humans(ctx.origin), humans(ctx.dest)]);
@@ -94,6 +120,9 @@ export const users: KindModule<Payload> = {
           ? `상태 전환 미지원: ${p.dest.state} → ${p.origin.state}` +
             (p.dest.state === "ldap_blocked" ? " (LDAP에서 사용자를 다시 활성화하면 풀린다)" : "")
           : undefined;
+      // 원본 기본 이메일을 대상의 다른 계정이 보조 이메일로 갖고 있으면 새로 만들지 않는다(GitLab이 409로 거부하고, 같은 사람일 수 있음)
+      const owner = status === "missing" && p.origin?.email ? await secondaryOwner(ctx.dest, p.origin.email) : undefined;
+      const secondary = owner && `대상 계정 ${owner.username}(id ${owner.id})의 보조 이메일로 쓰임 → 새로 만들지 않음. 같은 사람이면 그대로 두고, 다른 사람이면 대상에서 보조 이메일을 정리한 뒤 다시 비교`;
       const links = p.origin ? linked(p.origin).length : 0;
       const extras = [
         status === "missing" && missingKeys.length ? `SSH 키 ${missingKeys.length}개 포함` : "",
@@ -107,8 +136,8 @@ export const users: KindModule<Payload> = {
           title: `${u.username} <${u.email ?? "이메일 미노출"}>`,
           status,
           changes,
-          syncable: status !== "extra" && !badState,
-          note: badState ?? (extras.join(", ") || undefined),
+          syncable: status !== "extra" && !badState && !secondary,
+          note: badState ?? secondary ?? (extras.join(", ") || undefined),
         },
         payload: { origin: p.origin, dest: p.dest, missingKeys },
         snap: p.origin && { origin: fields(p.origin), dest: p.dest && fields(p.dest) },
@@ -124,7 +153,8 @@ export const users: KindModule<Payload> = {
       let destState = p.dest ? stateOf(p.dest) : "active";
       if (!p.dest) {
         // 비밀번호는 서버가 임의로 만든다. LDAP 연동 사용자는 LDAP으로, 그 외에는 '비밀번호 찾기'로 로그인한다.
-        const created = await ctx.dest.post<User>("/users", {
+        const created = await ctx.dest
+          .post<User>("/users", {
           email: o.email,
           username: o.username,
           name: o.name,
@@ -133,7 +163,10 @@ export const users: KindModule<Payload> = {
           skip_confirmation: true,
           // 만들 때는 연동을 하나만 받는다. 나머지는 아래에서 붙인다
           ...(want[0] && { provider: want[0].provider, extern_uid: want[0].extern_uid }),
-        });
+          })
+          .catch(async (e) => {
+            throw e instanceof GitLabError && e.status === 409 ? new GitLabError(e.side, 409, `${e.message} — ${await takenBy(ctx.dest, o)}`) : e;
+          });
         id = created.id;
         destState = stateOf(created);
         if (want[0]) have.set(want[0].provider, want[0].extern_uid);

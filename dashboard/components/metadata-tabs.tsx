@@ -3,11 +3,22 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { DiffView } from "@/components/diff-view";
+import { useAppState } from "@/components/app-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSavedResult, type DiffResponse } from "@/lib/client";
 import { KIND_LABELS, KINDS, type Kind } from "@/lib/types";
 
 const META_KINDS: readonly Kind[] = KINDS.filter((k) => k !== "repos");
 const LAST_KIND = "dx:metadata-kind";
+
+/** 마지막 비교에서 동기화할 건수(전체 동기화 버튼의 건수와 같음). 비교한 적 없거나 0이면 표시하지 않는다 */
+function SyncCount({ kind }: { kind: Kind }) {
+  const { config, mappingIndex, direction } = useAppState();
+  // DiffView가 저장하는 비교 결과와 같은 주소
+  const url = config && (mappingIndex === "all" || config.groupMappings.length > 0) ? `/api/diff?kind=${kind}&mapping=${mappingIndex}&direction=${direction}` : null;
+  const n = useSavedResult<DiffResponse>(url)?.summary?.syncable ?? 0;
+  return n > 0 ? <span className="text-muted-foreground tabular-nums">({n})</span> : null;
+}
 
 /** fromUrl이 false면(메뉴로 들어옴) 마지막에 보던 탭을 연다 */
 export function MetadataTabs({ initial, fromUrl }: { initial: Kind; fromUrl: boolean }) {
@@ -31,6 +42,7 @@ export function MetadataTabs({ initial, fromUrl }: { initial: Kind; fromUrl: boo
         {META_KINDS.map((k) => (
           <TabsTrigger key={k} value={k}>
             {KIND_LABELS[k]}
+            <SyncCount kind={k} />
           </TabsTrigger>
         ))}
       </TabsList>

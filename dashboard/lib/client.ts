@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnyKind, DiffItem, Direction, Side, Summary } from "./types";
 
 export type DiffResponse = {
@@ -83,6 +83,8 @@ async function request<T>(url: string, init?: Init): Promise<T> {
 // 다시 가져오는 것은 reload(다시 비교 버튼, 동기화 완료 후)나 refresh 값이 바뀔 때뿐이다.
 // 저장한 결과로 동기화를 눌러도 서버가 실행 시점에 다시 비교해 쓸 항목을 정하므로 옛 결과대로 쓰지 않는다.
 const STORE_PREFIX = "dx:result:";
+/** 저장한 결과가 바뀌면 알린다(다른 탭 제목의 건수 등이 따라 바뀌게) */
+const SAVED_EVENT = "dx:saved";
 type Saved = { at: string; data: unknown };
 const saved = new Map<string, Saved>();
 const cacheKey = (url: string) => (url.startsWith("/api/diff") || url.startsWith("/api/tokens") ? url : null);
@@ -108,6 +110,7 @@ function writeSaved(ck: string, data: unknown, at: string): Saved {
   if (prev && prev.at > at) return prev;
   const v = { at, data };
   saved.set(ck, v);
+  window.dispatchEvent(new Event(SAVED_EVENT));
   try {
     localStorage.setItem(STORE_PREFIX + ck, JSON.stringify(v));
   } catch {
@@ -118,7 +121,21 @@ function writeSaved(ck: string, data: unknown, at: string): Saved {
 
 export function clearSavedResults() {
   saved.clear();
+  window.dispatchEvent(new Event(SAVED_EVENT));
   for (const k of Object.keys(localStorage)) if (k.startsWith(STORE_PREFIX)) localStorage.removeItem(k);
+}
+
+/** 저장해 둔 비교 결과(없으면 undefined). 비교를 새로 보내지 않고, 저장 결과가 바뀌면 다시 그린다 */
+export function useSavedResult<T>(url: string | null): T | undefined {
+  const subscribe = useCallback((cb: () => void) => {
+    window.addEventListener(SAVED_EVENT, cb);
+    return () => window.removeEventListener(SAVED_EVENT, cb);
+  }, []);
+  return useSyncExternalStore(
+    subscribe,
+    () => (url ? (readSaved(url)?.data as T | undefined) : undefined),
+    () => undefined,
+  );
 }
 
 /**
