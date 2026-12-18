@@ -3,7 +3,8 @@ import { noteDelta } from "../diff-core";
 import { GitLabError, type GitLab } from "../gitlab";
 import type { Change } from "../types";
 
-export type Note = { body: string; system: boolean; created_at: string; author: { username: string } };
+// internal: 내부 노트(프로젝트 멤버 일부만 봄). 대상에도 내부 노트로 만들어야 공개 댓글로 새지 않는다
+export type Note = { body: string; system: boolean; internal?: boolean; created_at: string; author: { username: string } };
 export type UserRef = { username: string };
 
 export async function userNotes(gl: GitLab, base: string): Promise<Note[]> {
@@ -48,7 +49,7 @@ export async function appendNotes(ctx: Ctx, originBase: string, destBase: string
   const notes = (await userNotes(ctx.origin, originBase)).slice(from);
   for (const n of notes) {
     await asAuthor(ctx, n.author.username, (sudo) =>
-      ctx.dest.post(`${destBase}/notes`, { body: n.body, created_at: n.created_at }, sudo),
+      ctx.dest.post(`${destBase}/notes`, { body: n.body, created_at: n.created_at, internal: n.internal }, sudo),
     );
   }
   return notes.length;
@@ -74,6 +75,29 @@ export async function destMilestoneId(ctx: Ctx, projectId: number, title: string
     include_ancestors: true,
   });
   return found[0]?.id;
+}
+
+/**
+ * 다른 필드 중 대상에 없는 사용자·마일스톤이라 apply가 빼고 보내는 필드.
+ * 이 필드만 다르면 써도 차이가 그대로 남으므로 동기화 가능으로 세지 않는다(매 주기 같은 쓰기를 반복하지 않게).
+ * users: 비교 필드 이름 → 원본 사용자 목록 (assignees·reviewers)
+ */
+export async function unsendableFields(
+  ctx: Ctx,
+  destProjectId: number,
+  changes: Change[],
+  users: Record<string, UserRef[]>,
+  milestone: string | undefined,
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const { field } of changes) {
+    if (field in users) {
+      if (!(await destUserIds(ctx, users[field]))) out.push(field);
+    } else if (field === "milestone" && (await destMilestoneId(ctx, destProjectId, milestone)) === undefined) {
+      out.push(field);
+    }
+  }
+  return out;
 }
 
 export const usernames = (users: UserRef[] | undefined) => (users ?? []).map((u) => u.username);

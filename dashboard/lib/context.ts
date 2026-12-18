@@ -47,6 +47,8 @@ export type Entry<P> = {
   after?: { origin: Record<string, unknown>; dest: Record<string, unknown> };
 };
 
+export type ScopeShare = { scopes?: Promise<{ groups: GroupPair[]; projects: ProjectPair[] }> };
+
 export type KindModule<P> = {
   plan(ctx: Ctx): Promise<Entry<P>[]>;
   apply(ctx: Ctx, entries: Entry<P>[]): Promise<SyncResult[]>;
@@ -87,9 +89,16 @@ export class Ctx {
   dest: GitLab;
   originRoot: string;
   destRoot: string;
-  /** 정하면 이 프로젝트(상대 경로)만 비교한다. 소스 선택 동기화가 전체 비교를 하지 않게 한다(lib/kinds/repos.ts) */
+  /**
+   * 정하면 이 범위만 비교한다(선택 동기화·쓰기 뒤 검증이 전체를 다시 비교하지 않게).
+   * 값은 항목 키의 첫 "::" 앞부분: 소스·이슈·MR은 프로젝트 상대 경로, 라벨·마일스톤·멤버·변수는 "group:경로"·"project:경로"
+   */
   focus?: Set<string>;
-  private scopesCache?: Promise<{ groups: GroupPair[]; projects: ProjectPair[] }>;
+  /**
+   * 그룹·프로젝트 목록. 같은 매핑의 여러 Ctx(자동 회차의 종류들, 비교와 쓰기 뒤 검증)가 같은 객체를 넘겨받아 함께 쓴다.
+   * 대상에 그룹·프로젝트를 만들 수 있는 종류(groups·repos)를 쓴 뒤에는 lib/kinds/index.ts가 비운다
+   */
+  share: ScopeShare = {};
   private userCache = new Map<string, Promise<{ id: number } | null>>();
 
   constructor(
@@ -107,7 +116,8 @@ export class Ctx {
   }
 
   scopes() {
-    this.scopesCache ??= (async () => {
+    if (this.share.scopes) return this.share.scopes;
+    const p = (async () => {
       const [o, d] = await Promise.all([listSide(this.origin, this.originRoot), listSide(this.dest, this.destRoot)]);
       if (o.groups.length === 0) {
         throw new UserError(`원본(${this.origin.side})에 그룹 '${this.originRoot}'이 없습니다. 설정의 그룹 매핑을 확인하세요.`);
@@ -118,7 +128,12 @@ export class Ctx {
         projects: pairUp(o.projects, d.projects, (p, side) => relPath(p.path_with_namespace, rootOf(side))),
       };
     })();
-    return this.scopesCache;
+    this.share.scopes = p;
+    // 실패한 조회는 남겨 두지 않는다(함께 쓰는 다음 Ctx가 다시 읽게)
+    p.catch(() => {
+      if (this.share.scopes === p) this.share.scopes = undefined;
+    });
+    return p;
   }
 
   /** 원본에 있는 그룹·프로젝트 범위 목록 */

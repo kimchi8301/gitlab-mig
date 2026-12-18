@@ -60,13 +60,25 @@ function useSyncStatus() {
   const [state, setState] = useState<{ status: SyncStatus | null; error: boolean }>({ status: null, error: false });
   const [nudge, setNudge] = useState(0);
   const busy = !!state.status && LANES.some((l) => laneBusy(state.status!, l));
+  // 마지막으로 반영한 응답. 같은 응답이면 상태를 바꾸지 않아 화면(비교 표 등)을 다시 그리지 않는다
+  const lastText = useRef("");
   useEffect(() => {
     let alive = true;
     const load = () =>
       api<SyncStatus>("/api/status").then(
-        (status) => alive && setState({ status, error: false }),
+        (status) => {
+          if (!alive) return;
+          const text = JSON.stringify(status);
+          if (text === lastText.current) return;
+          lastText.current = text;
+          setState({ status, error: false });
+        },
         // 실패하면 마지막 값을 "대기 중"으로 보여주지 않도록 비운다
-        () => alive && setState({ status: null, error: true }),
+        () => {
+          if (!alive) return;
+          lastText.current = "";
+          setState((s) => (s.error && !s.status ? s : { status: null, error: true }));
+        },
       );
     load();
     const timer = setInterval(load, busy ? STATUS_POLL_BUSY_MS : STATUS_POLL_MS);

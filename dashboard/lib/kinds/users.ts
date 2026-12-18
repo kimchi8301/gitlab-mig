@@ -28,8 +28,9 @@ async function humans(gl: GitLab) {
 const keyId = (k: SshKey) => k.key.trim().split(/\s+/).slice(0, 2).join(" ");
 
 // SSH 키 조회는 사용자마다 한 번씩 불러야 하고 GitLab이 분당 120회로 제한한다(사용자가 많으면 비교가 분 단위로 걸린다).
-// 화면을 다시 열거나 동기화 직후 다시 읽을 때 같은 조회를 반복하지 않도록 1분 동안 결과를 재사용한다.
-const KEYS_TTL_MS = 60_000;
+// 화면을 다시 열거나 동기화 직후, 다음 자동 회차에서 같은 조회를 반복하지 않도록 10분 동안 결과를 재사용한다.
+// 이 도구가 대상에 키를 넣으면 그 사용자 캐시만 지운다(apply). 서버에서 직접 바꾼 키는 최대 10분 늦게 보인다
+const KEYS_TTL_MS = 10 * 60_000;
 const keyStore = globalThis as typeof globalThis & { __dxUserKeys?: Map<string, { at: number; keys: Promise<SshKey[]> }> };
 const keyCache = (keyStore.__dxUserKeys ??= new Map());
 
@@ -106,8 +107,8 @@ export const users: KindModule<Payload> = {
       const changes = p.origin && p.dest ? fieldChanges(fields(p.origin), fields(p.dest)) : [];
       let missingKeys: SshKey[] = [];
       if (p.origin) {
-        const oKeys = await keysOf(ctx.origin, p.origin.id);
-        const dKeys = p.dest ? await keysOf(ctx.dest, p.dest.id) : [];
+        // 양쪽은 서로 다른 서버라 함께 읽는다
+        const [oKeys, dKeys] = await Promise.all([keysOf(ctx.origin, p.origin.id), p.dest ? keysOf(ctx.dest, p.dest.id) : []]);
         const have = new Set(dKeys.map(keyId));
         missingKeys = oKeys.filter((k) => !have.has(keyId(k)));
         if (p.dest && missingKeys.length) {
@@ -182,9 +183,13 @@ export const users: KindModule<Payload> = {
         const action = stateAction(destState, stateOf(o));
         if (action) await ctx.dest.post(`/users/${id}/${action}`);
       }
-      if (p.missingKeys.length) forgetKeys(ctx.dest, id!);
-      for (const k of p.missingKeys) {
-        await ctx.dest.post(`/users/${id}/keys`, { title: k.title, key: k.key, expires_at: k.expires_at ?? undefined });
+      try {
+        for (const k of p.missingKeys) {
+          await ctx.dest.post(`/users/${id}/keys`, { title: k.title, key: k.key, expires_at: k.expires_at ?? undefined });
+        }
+      } finally {
+        // 넣은 뒤에 지운다(넣는 도중 다른 비교가 옛 목록을 다시 캐시하지 않게). 일부만 넣고 실패해도 지운다
+        if (p.missingKeys.length) forgetKeys(ctx.dest, id!);
       }
       const keys = p.missingKeys.length ? ` + SSH 키 ${p.missingKeys.length}개` : "";
       const ids = (p.dest ? changed : want).length;

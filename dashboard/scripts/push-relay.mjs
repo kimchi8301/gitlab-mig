@@ -108,7 +108,8 @@ async function flush() {
         const r = await dashboard("/api/sync", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ kind: "repos", mapping, direction: "forward", keys }),
+          // auto: 사람이 고른 요청이 아니므로 대시보드가 충돌 항목(분기된 브랜치 등)과 강제 push를 건너뛴다
+          body: JSON.stringify({ kind: "repos", mapping, direction: "forward", keys, auto: true }),
           signal: AbortSignal.timeout(15 * 60_000),
         });
         log(`동기화 mapping=${mapping} 요청 ${keys.length} 성공 ${r.ok} 실패 ${r.failed} 건너뜀 ${r.skipped}`);

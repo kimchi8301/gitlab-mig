@@ -1,6 +1,6 @@
 import { ALL_MAPPING, INSTANCE_KINDS } from "./all-groups";
 import { loadConfig, type Config } from "./config";
-import { Ctx, readyConfig } from "./context";
+import { Ctx, readyConfig, type ScopeShare } from "./context";
 import { appendHistory } from "./history";
 import { execute } from "./kinds";
 import { topLevelMappings } from "./kinds/all";
@@ -48,6 +48,8 @@ async function runGitLab() {
   }
   const { mappings, all } = plan;
   for (let i = 0; i < mappings.length; i++) {
+    // 한 매핑의 종류들은 그룹·프로젝트 목록을 함께 쓴다(groups·repos를 쓰면 실행기가 비워 다시 읽는다)
+    const share: ScopeShare = {};
     // 한 종류가 통째로 실패하면 그 매핑의 나머지는 건너뛴다 (뒤 단계는 앞 단계에 의존한다)
     for (const kind of SYNC_ORDER) {
       // 실행 도중 끄면 다음 종류부터 멈춘다
@@ -61,6 +63,7 @@ async function runGitLab() {
       const mapping = instance ? ALL_MAPPING : mappings[i];
       try {
         const ctx = new Ctx(readyConfig(), AUTO_DIRECTION, mapping);
+        if (!instance) ctx.share = share;
         // 분기된 브랜치·태그를 덮어쓰는 강제 push는 사람이 확인하고 실행할 때만 한다
         ctx.cfg.options.allowForcePush = false;
         const label = all ? (instance ? "전체 그룹" : `전체 ${i + 1}/${mappings.length} · ${mapping.source}`) : undefined;
@@ -69,6 +72,8 @@ async function runGitLab() {
         total.failed += entry.failed;
         if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
       } catch (e) {
+        // 차례를 기다리거나 도는 동안 스위치를 껐으면 실패로 세지 않고 멈춘다
+        if (!loadConfig().options.syncEnabled) return total;
         total.failed += 1;
         appendHistory({
           direction: AUTO_DIRECTION,

@@ -4,6 +4,7 @@ import { loadConfig, type Config } from "../config";
 import { STOPPED, UserError, type Entry } from "../context";
 import { appendHistory, markWrite } from "../history";
 import { isStopped, runInLane, setBudget, setPhase } from "../lanes";
+import { syncStatus } from "../status";
 import { TOOLS, type DiffItem, type Direction, type HistoryEntry, type Tool } from "../types";
 import { ToolCtx, type ToolModule } from "./context";
 import { jenkins } from "./jenkins";
@@ -62,9 +63,13 @@ const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 
 export const NO_BASELINE = "기준선 없음";
 
+/** 쓰면 함께 다시 만들게 되는 "대상에서 삭제됨" 상위 항목 키. 그 상위를 keys 로 함께 고른 경우에만 쓴다 */
+const deletedParents = new WeakMap<Entry<unknown>, string[]>();
+
 async function plan(ctx: ToolCtx, only?: ReadonlySet<string>) {
   const observedAt = Date.now();
-  const entries = await MODULES[ctx.tool].plan(ctx, only);
+  const mod = MODULES[ctx.tool];
+  const entries = await mod.plan(ctx, only);
   const { origin, dest } = ctx.sides();
   const fresh: [string, Baseline][] = [];
   let n = 0;
@@ -75,6 +80,12 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>) {
     if (e.item.status === "missing") {
       // 맞춘 적이 있는데 대상에 없으면 대상에서 지운 것이다. 다시 만들지 않도록 충돌로 둔다
       if (base?.[dest]) e.item.conflict = "대상에서 삭제됨(마지막 동기화 이후): 동기화하면 다시 생김";
+      // 대상에서 지운 상위 폴더 아래의 새 항목도 쓰면 그 폴더를 다시 만들게 되므로 같은 충돌로 둔다
+      const parents = (mod.createsWith?.(e.payload) ?? []).filter((k) => getBaseline(baselineKey(ctx, k), ctx.tool)?.[dest]);
+      if (parents.length) {
+        deletedParents.set(e, parents);
+        e.item.conflict ??= `상위 '${parents[0].replace(/^job:/, "")}'이(가) 대상에서 삭제됨(마지막 동기화 이후): 동기화하면 다시 생김(그 폴더를 함께 골라야 씀)`;
+      }
       continue;
     }
     const snap = snapshot(ctx, e);
@@ -120,7 +131,35 @@ export function adoptBaseline(ctx: ToolCtx, keys?: string[]): Promise<{ adopted:
   });
 }
 
+/**
+ * Nexus 전체 동기화 직후의 비교 결과: 실행 시작 때 읽은 목록에 이번에 쓴 결과(성공 = 동일)를 반영한 것.
+ * 동기화가 끝나면 화면이 바로 다시 비교하는데, 수십만 건 목록(3.18은 페이지당 10건, 측면당 약 16분)을 또 읽지 않게 한다.
+ * 실행이 끝난 뒤 같은 도구의 다른 실행이 없었고(완료 횟수 그대로) AFTER_SYNC_TTL_MS 안인 첫 비교 요청 한 번에만 쓴다.
+ * 그다음 비교(다시 비교 버튼 등)는 목록을 새로 읽는다. 쓰기 직전 재확인·기준선은 이와 관계없이 그대로다.
+ */
+const AFTER_SYNC_TTL_MS = 2 * 60_000;
+type AfterSync = { done: number; at: number; items: DiffItem[] };
+const ga = globalThis as typeof globalThis & { __dxToolAfterSync?: Map<string, AfterSync> };
+const afterSync = (ga.__dxToolAfterSync ??= new Map());
+const viewKey = (ctx: ToolCtx) => `${ctx.tool}|${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}|${ctx.direction}`;
+
+function keepAfterSync(ctx: ToolCtx, planned: Entry<unknown>[], ok: ReadonlySet<string>) {
+  const key = viewKey(ctx);
+  const items = planned.map((e): DiffItem => (ok.has(e.item.key) ? { ...e.item, status: "same", changes: [], conflict: undefined, note: undefined } : e.item));
+  // 이 실행이 끝날 때 완료 횟수가 하나 오른다(lib/lanes.ts). 그 값 그대로일 때만 쓴다
+  const saved: AfterSync = { done: (syncStatus.done[ctx.tool] ?? 0) + 1, at: Date.now(), items };
+  afterSync.set(key, saved);
+  // 아무도 비교하지 않으면 큰 목록을 붙잡고 있지 않게 지운다
+  setTimeout(() => afterSync.get(key) === saved && afterSync.delete(key), AFTER_SYNC_TTL_MS).unref?.();
+}
+
 export async function runToolDiff(ctx: ToolCtx): Promise<DiffItem[]> {
+  const key = viewKey(ctx);
+  const saved = afterSync.get(key);
+  if (saved) {
+    afterSync.delete(key);
+    if (saved.done === (syncStatus.done[ctx.tool] ?? 0) && Date.now() - saved.at < AFTER_SYNC_TTL_MS) return saved.items;
+  }
   return (await plan(ctx)).map((e) => e.item);
 }
 
@@ -172,9 +211,12 @@ export function executeTool(ctx: ToolCtx, keys?: string[], trigger: "manual" | "
         if (!isStopped()) throw e;
         return { ...summary, total: 0, ok: 0, failed: 0, skipped: 0, stopped: 1, results: [{ key: "compare", title: "비교", ok: false, action: STOPPED, message: "비교 도중 동기화 스위치를 꺼 중지함" }] };
       }
-      const all = planned.filter((e) => writable(e.item) && (wanted ? wanted.has(e.item.key) : !e.item.conflict));
+      // 고른 항목이라도 "대상에서 삭제됨" 상위를 함께 고르지 않았으면 쓰지 않는다(상위를 다시 만들게 되므로)
+      const parentsChosen = (e: Entry<unknown>) => (deletedParents.get(e) ?? []).every((k) => wanted!.has(k));
+      const all = planned.filter((e) => writable(e.item) && (wanted ? wanted.has(e.item.key) && parentsChosen(e) : !e.item.conflict));
       const limit = wanted ? all.length : MAX_ITEMS_PER_RUN[ctx.tool];
-      const chosen = all.slice(0, limit);
+      // 상한으로 잘린 뒤 쓰지 않는 항목에 기대는 항목(메타데이터)은 다음 실행으로 미룬다
+      const chosen = mod.hold ? mod.hold(all.slice(0, limit), planned) : all.slice(0, limit);
       setPhase(run, "write", chosen.length);
       setBudget(MAX_MINUTES_PER_RUN[ctx.tool]);
       const results = await mod.apply(ctx, chosen);
@@ -190,6 +232,8 @@ export function executeTool(ctx: ToolCtx, keys?: string[], trigger: "manual" | "
         updates.push([baselineKey(ctx, key), { [origin]: toSnap(ctx.tool, after.origin), [dest]: toSnap(ctx.tool, after.dest) }]);
       }
       setBaselines(updates, ctx.tool, run.startedAt ? Date.parse(run.startedAt) : Date.now());
+      // 전체 목록으로 비교한 실행(Nexus 전체·자동 동기화)만 직후 비교에 결과를 넘긴다. 선택 동기화는 고른 항목만 읽었다
+      if (!wanted && ctx.tool === "nexus") keepAfterSync(ctx, planned, ok);
       return {
         direction: ctx.direction,
         mapping: { source: ctx.pair.name, target: ctx.pair.name },

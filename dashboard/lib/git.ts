@@ -230,22 +230,48 @@ export function clearOriginCaches() {
   }
 }
 
-/** 원본의 브랜치·태그를 로컬 bare 저장소로 가져온다 */
-export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Auth): Promise<string> {
+/**
+ * 대소문자를 무시하는 파일시스템에서 한 파일·폴더로 겹치는 ref 전체 이름(Feature/feature, Foo/x/foo/y, Foo/foo/x).
+ * 이런 ref는 캐시에 함께 받을 수 없고, 받더라도 한쪽 이름으로 다른 쪽 SHA를 읽을 수 있다
+ */
+export function caseCollisions(names: string[]): string[] {
+  const prefixes = (n: string) => n.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  const seen = new Map<string, Set<string>>();
+  for (const n of names) {
+    for (const p of prefixes(n)) seen.set(p.toLowerCase(), (seen.get(p.toLowerCase()) ?? new Set()).add(p));
+  }
+  return names.filter((n) => prefixes(n).some((p) => seen.get(p.toLowerCase())!.size > 1));
+}
+
+/**
+ * 원본의 브랜치·태그를 로컬 bare 저장소로 가져온다.
+ * 캐시가 대소문자를 무시하면(core.ignorecase, Windows·macOS) 겹치는 ref는 받지 않고 skipped로 돌려준다(push하지 않음)
+ */
+/** 원본 캐시 자리에 빈 bare 저장소를 만든다(있으면 그대로). 대상 ref 삭제만 할 때는 받지 않고 이것만 쓴다 */
+export async function initOriginCache(cacheKey: string): Promise<string> {
   const dir = originCacheDir(cacheKey);
   if (!fs.existsSync(path.join(dir, "HEAD"))) {
     fs.mkdirSync(dir, { recursive: true });
     const init = await git(["init", "--bare", "--quiet", dir], {});
     if (init.code !== 0) throw new Error(`git init 실패: ${init.stderr}`);
   }
+  return dir;
+}
+
+export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Auth): Promise<{ dir: string; skipped: string[] }> {
+  const dir = await initOriginCache(cacheKey);
+  const ignoreCase = (await git(["config", "--bool", "core.ignorecase"], {}, dir)).stdout.trim() === "true";
+  const skipped = ignoreCase ? caseCollisions((await lsRemote(originUrl, auth)).map((r) => `refs/${r.kind === "branch" ? "heads" : "tags"}/${r.name}`)) : [];
+  if (skipped.length) dlog("git.case-collision", { repo: cacheKey, skipped });
   const res = await git(
-    ["fetch", "--prune", "--force", "--progress", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
+    // 제외 refspec(^…)은 git 2.29부터
+    ["fetch", "--prune", "--force", "--progress", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", ...skipped.map((r) => `^${r}`)],
     auth,
     dir,
     0,
   );
   if (res.code !== 0) throw new Error(`git fetch 실패: ${res.stderr.trim()}`);
-  return dir;
+  return { dir, skipped };
 }
 
 /** 캐시 저장소에 있는 브랜치·태그의 전체 이름(refs/heads/…, refs/tags/…) */

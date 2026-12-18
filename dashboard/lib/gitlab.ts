@@ -64,6 +64,8 @@ export class GitLab {
           body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
           signal: AbortSignal.timeout(60_000),
           cache: "no-store",
+          // 리다이렉트를 따라가면 PRIVATE-TOKEN이 다른 출처로 전송될 수 있어 따라가지 않는다
+          redirect: "manual",
         }),
         "gitlab",
       );
@@ -74,6 +76,11 @@ export class GitLab {
     }
     const ms = Date.now() - started;
     if (!res.ok || ms > 5000) dlog(res.ok ? "gitlab.slow" : "gitlab.http", { ...where, status: res.status, ms, retryAfter: res.headers.get("retry-after") ?? undefined });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
+      const location = res.headers.get("location") ?? "?";
+      throw new GitLabError(this.side, res.status, `${this.side} ${method} ${path} → ${res.status} 리다이렉트(${location})는 따라가지 않습니다. 연결 설정의 URL을 최종 주소(https 등)로 고치세요.`);
+    }
     if (res.status === 429 && retriesLeft > 0) {
       // 인스턴스에서 제한을 낮춰 둔 경우. 서버가 알려준 시간(없으면 한 창)만큼 기다렸다 다시 보낸다.
       await res.body?.cancel();
@@ -143,6 +150,8 @@ export class GitLab {
       GCM_INTERACTIVE: "never",
       // 리다이렉트로 헤더가 빠져 git이 사용자·비밀번호를 물을 때 답한다(lib/askpass.ts)
       GIT_ASKPASS: askpassPath(),
+      // askpass는 프롬프트의 호스트가 이 값과 같을 때만 답한다
+      DX_GIT_HOST: new URL(this.url).hostname,
       DX_GIT_USERNAME: "oauth2",
       DX_GIT_PASSWORD: this.token,
     };

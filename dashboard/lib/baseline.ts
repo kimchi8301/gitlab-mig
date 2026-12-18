@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./config";
 import type { Snap } from "./conflict";
-import type { Side } from "./types";
+import type { Kind, Side } from "./types";
+
+/** GitLab 종류의 기준선 키. 매핑(source|target)으로 묶어 방향과 무관하게 같은 키를 쓴다 */
+export const baselineKey = (mapping: { source: string; target: string }, kind: Kind, itemKey: string) =>
+  `${kind}|${mapping.source}|${mapping.target}|${itemKey}`;
 
 /**
  * 기준선: 항목을 마지막으로 맞췄을 때(또는 처음 같다고 확인했을 때) 양쪽의 필드 해시.

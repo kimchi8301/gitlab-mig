@@ -109,7 +109,10 @@ function checkOptions(o: Options): Options {
 
 function write(next: Config) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2), { mode: 0o600 });
+  // 쓰는 도중 멈춰도 설정 파일이 잘린 채 남지 않게 임시 파일에 쓴 뒤 바꿔 끼운다
+  const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, CONFIG_FILE);
 }
 
 /**
@@ -124,12 +127,11 @@ export function saveConfig(input: ConfigInput): Config {
     const url = input[s].url.trim().replace(/\/+$/, "");
     const token = input[s].token?.trim();
     if (url && !/^https?:\/\//.test(url)) throw new Error(`${s} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
-    if (url !== prev[s].url && !token) {
-      if (process.env[ENV[s].token] !== undefined) {
-        throw new Error(`${s} 토큰을 환경변수로 쓰는 동안에는 URL도 환경변수(${ENV[s].url})로 바꿔야 합니다.`);
-      }
-      if (prev[s].token) throw new Error(`${s} URL을 바꾸려면 토큰을 다시 입력해야 합니다.`);
+    // 환경변수 토큰이 화면 입력보다 우선하므로, 토큰을 입력해도 환경변수 토큰이 새 URL로 전송된다
+    if (url !== prev[s].url && process.env[ENV[s].token] !== undefined) {
+      throw new Error(`${s} 토큰을 환경변수로 쓰는 동안에는 URL도 환경변수(${ENV[s].url})로 바꿔야 합니다.`);
     }
+    if (url !== prev[s].url && !token && prev[s].token) throw new Error(`${s} URL을 바꾸려면 토큰을 다시 입력해야 합니다.`);
     return { url, token: token || prev[s].token };
   };
   const next: Config = {

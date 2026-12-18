@@ -83,6 +83,20 @@ describe("matchMrs", () => {
     const { pairs } = matchMrs([mr(3, "A"), mr(4, "A")], [mr(9, "A")]);
     expect(pairs.filter(([, d]) => d).length).toBe(1);
   });
+  it("원본 제목이 바뀌어도 knownPair로 확인된 같은 브랜치 쌍의 MR과 짝을 맞춘다", () => {
+    const known = (o: { iid: number }, d: { title: string }) => o.iid === 5 && d.title === "old";
+    const { pairs, extras } = matchMrs([mr(5, "new")], [mr(2, "old"), mr(3, "other")], known);
+    expect(pairs[0][1]?.iid).toBe(2);
+    expect(extras.map((e) => e.iid)).toEqual([3]);
+  });
+  it("knownPair가 없거나 거짓이면 제목이 다른 MR과 짝을 맞추지 않는다", () => {
+    expect(matchMrs([mr(5, "new")], [mr(2, "old")]).pairs[0][1]).toBeUndefined();
+    expect(matchMrs([mr(5, "new")], [mr(2, "old")], () => false).pairs[0][1]).toBeUndefined();
+  });
+  it("knownPair라도 브랜치 쌍이 다르거나 후보가 여럿이면 맞추지 않는다", () => {
+    expect(matchMrs([mr(5, "new", "f")], [mr(2, "old", "g")], () => true).pairs[0][1]).toBeUndefined();
+    expect(matchMrs([mr(5, "new")], [mr(2, "old"), mr(3, "old2")], () => true).pairs[0][1]).toBeUndefined();
+  });
 });
 
 describe("noteDelta", () => {

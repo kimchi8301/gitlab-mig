@@ -17,8 +17,11 @@ import { stopOnAuthError, ToolError, type ToolHttp } from "./http";
 
 type Repo = { name: string; format: string; type: string };
 type Asset = { path: string; sha1?: string; md5?: string; size?: number };
-/** plannedDest: 비교 때 본 대상 체크섬(없으면 null). 메타데이터는 쓰기 직전에 다시 확인한다 */
-type Payload = { repo: string; path: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean } };
+/**
+ * plannedDest: 비교 때 본 대상 체크섬(없으면 null). 쓰기 직전에 다시 확인한다.
+ * 메타데이터는 작은 파일이라 내려받아 비교하고, 내용 파일은 HEAD(있는지)와 검색 API 체크섬(다름일 때만)으로 비교한다(큰 파일을 내려받지 않게)
+ */
+type Payload = { repo: string; format?: string; path: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean } };
 
 /** 경로에 PUT 해서 올릴 수 있는 형식 */
 export const PUT_FORMATS = new Set(["maven2", "raw"]);
@@ -64,33 +67,66 @@ const toAsset = (a: AssetPage["items"][number]): Asset => ({
 });
 
 /**
- * 경로 하나의 파일을 검색 API로 찾는다(선택 동기화가 저장소 전체 목록을 읽지 않게. 3.18은 목록이 페이지당 10건이라 큰 저장소는 수 분 걸린다).
- * raw는 이름이 경로(3.98은 앞에 /), maven2는 경로에서 groupId·artifactId·버전을 뽑아 찾는다.
- * 찾을 방법이 없는 형식·경로(메타데이터 등)는 undefined → 호출자가 목록 전체를 읽는다. 없으면 null
+ * 경로 하나를 찾을 검색 질의(앞의 것부터 시도). raw는 이름이 경로(3.98은 앞에 /), maven2는 경로에서 groupId·artifactId·버전을 뽑는다.
+ * 찾을 방법이 없는 형식·경로(메타데이터 등)는 undefined
  */
-export async function findAsset(http: ToolHttp, repo: string, format: string, path: string): Promise<Asset | null | undefined> {
-  let queries: string[];
-  if (format === "raw") queries = [`name=${encodeURIComponent(path)}`, `name=${encodeURIComponent(`/${path}`)}`];
-  else if (format === "maven2") {
-    const parts = path.split("/");
-    if (parts.length < 4 || isMetadata(path)) return undefined;
-    const q = (k: string, v: string) => `maven.${k}=${encodeURIComponent(v)}`;
-    queries = [[q("groupId", parts.slice(0, -3).join(".")), q("artifactId", parts.at(-3)!), q("baseVersion", parts.at(-2)!)].join("&")];
-  } else return undefined;
-  for (const query of queries) {
-    let token: string | null = null;
-    do {
-      const more: string = token ? `&continuationToken=${encodeURIComponent(token)}` : "";
-      const page: AssetPage = await http.json<AssetPage>(`/service/rest/v1/search/assets?repository=${encodeURIComponent(repo)}&${query}${more}`);
-      const hit = page.items.map(toAsset).find((a) => a.path === path);
-      if (hit) return hit;
-      token = page.continuationToken;
-    } while (token);
+function searchQueries(format: string, path: string): string[] | undefined {
+  if (format === "raw") return [`name=${encodeURIComponent(path)}`, `name=${encodeURIComponent(`/${path}`)}`];
+  if (format !== "maven2") return undefined;
+  const parts = path.split("/");
+  if (parts.length < 4 || isMetadata(path)) return undefined;
+  const q = (k: string, v: string) => `maven.${k}=${encodeURIComponent(v)}`;
+  return [[q("groupId", parts.slice(0, -3).join(".")), q("artifactId", parts.at(-3)!), q("baseVersion", parts.at(-2)!)].join("&")];
+}
+
+/** 검색 질의 하나의 결과를 모든 페이지에 걸쳐 읽는다 */
+async function searchAll(http: ToolHttp, repo: string, query: string): Promise<Asset[]> {
+  const out: Asset[] = [];
+  let token: string | null = null;
+  do {
+    const more: string = token ? `&continuationToken=${encodeURIComponent(token)}` : "";
+    const page: AssetPage = await http.json<AssetPage>(`/service/rest/v1/search/assets?repository=${encodeURIComponent(repo)}&${query}${more}`);
+    out.push(...page.items.map(toAsset));
+    token = page.continuationToken;
+  } while (token);
+  return out;
+}
+
+const SEARCH_PARALLEL = 6;
+
+/**
+ * 여러 경로의 파일을 검색 API로 찾는다(선택 동기화가 저장소 전체 목록을 읽지 않게. 3.18은 목록이 페이지당 10건이라 큰 저장소는 수 분 걸린다).
+ * 같은 질의(maven2의 같은 버전 jar·pom·sources 등)는 한 번만 보내고 결과를 경로별로 나눠 쓴다. 다음 질의는 앞 질의로 못 찾은 경로만 보낸다.
+ * 경로마다: 찾을 방법이 없으면 undefined → 호출자가 목록 전체를 읽는다. 없으면 null
+ */
+async function findMany(http: ToolHttp, repo: string, format: string, paths: string[]): Promise<(Asset | null | undefined)[]> {
+  const queries = paths.map((p) => searchQueries(format, p));
+  const out = new Array<Asset | null | undefined>(paths.length).fill(undefined);
+  let pending = paths.map((_, i) => i).filter((i) => queries[i]);
+  for (let round = 0; pending.length; round++) {
+    const asked = pending.filter((i) => queries[i]![round] !== undefined);
+    if (!asked.length) break;
+    const unique = [...new Set(asked.map((i) => queries[i]![round]))];
+    const found = await mapLimit(unique, SEARCH_PARALLEL, (q) => searchAll(http, repo, q));
+    const byQuery = new Map(unique.map((q, k) => [q, found[k]]));
+    for (const i of asked) {
+      const hit = byQuery.get(queries[i]![round])!.find((a) => a.path === paths[i]);
+      if (hit) out[i] = hit;
+    }
+    pending = pending.filter((i) => !out[i]);
   }
   // 검색 색인은 늦게 반영된다(방금 쓴 파일이 안 나옴). 파일이 실제로 없을 때만 없음으로 보고, 있으면 목록 전체로 다시 비교한다
   // (없는 것으로 잘못 보면 같은 파일을 다시 올리다 재배포 금지 저장소에서 실패한다)
-  const head = await http.request("HEAD", assetUrl(repo, path), { allow404: true });
-  return head ? undefined : null;
+  await mapLimit(pending, SEARCH_PARALLEL, async (i) => {
+    const head = await http.request("HEAD", assetUrl(repo, paths[i]), { allow404: true });
+    out[i] = head ? undefined : null;
+  });
+  return out;
+}
+
+/** 경로 하나의 파일을 검색 API로 찾는다. 찾을 방법이 없거나 색인에 아직 없으면 undefined, 없으면 null */
+export async function findAsset(http: ToolHttp, repo: string, format: string, path: string): Promise<Asset | null | undefined> {
+  return (await findMany(http, repo, format, [path]))[0];
 }
 
 /**
@@ -98,18 +134,14 @@ export async function findAsset(http: ToolHttp, repo: string, format: string, pa
  * 원본에 없는 경로도 목록으로 다시 확인한다
  */
 async function findAssets(ctx: ToolCtx, repo: Repo, destUsable: boolean, paths: string[]): Promise<{ origin: Asset[]; dest: Asset[] } | undefined> {
-  const origin: Asset[] = [];
-  const dest: Asset[] = [];
-  for (const path of paths) {
-    const [o, d] = await Promise.all([
-      findAsset(ctx.origin, repo.name, repo.format, path),
-      destUsable ? findAsset(ctx.dest, repo.name, repo.format, path) : Promise.resolve(null),
-    ]);
-    if (!o || d === undefined) return undefined;
-    origin.push(o);
-    if (d) dest.push(d);
-  }
-  return { origin, dest };
+  // 찾을 방법이 없는 경로가 하나라도 있으면 검색을 보내지 않고 바로 목록 전체로 넘어간다
+  if (paths.some((p) => !searchQueries(repo.format, p))) return undefined;
+  const [o, d] = await Promise.all([
+    findMany(ctx.origin, repo.name, repo.format, paths),
+    destUsable ? findMany(ctx.dest, repo.name, repo.format, paths) : Promise.resolve(paths.map(() => null)),
+  ]);
+  if (o.some((a) => !a) || d.some((a) => a === undefined)) return undefined;
+  return { origin: o as Asset[], dest: d.filter((a): a is Asset => !!a) };
 }
 
 /** 두 파일의 체크섬 비교. 같은 종류가 양쪽에 없으면 비교할 수 없다(null) */
@@ -216,6 +248,7 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
           },
           payload: {
             repo: repo.name,
+            format: repo.format,
             path: p.key,
             plannedDest: p.dest ?? null,
             has: { sha1: !!p.origin?.sha1, md5: !!p.origin?.md5 },
@@ -273,6 +306,18 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
         const planned = p.plannedDest;
         const changed = planned ? !now || checksumDiff(planned, now) !== null : now !== null;
         if (changed) throw new Error("비교 이후 대상 메타데이터가 바뀌어 쓰지 않음(다시 비교 후 실행)");
+      } else {
+        // 비교와 쓰기 사이(차례 대기·앞 파일 전송 시간)에 대상에서 생기거나 바뀐 파일은 덮어쓰지 않는다. 다음 비교에서 다시 판단한다
+        const exists = await ctx.dest.request("HEAD", url, { allow404: true });
+        if (item.status === "missing" && exists) throw new Error("비교 이후 대상에 생겨 쓰지 않음(다시 비교 후 실행)");
+        if (item.status === "different") {
+          if (!exists) throw new Error("비교 이후 대상에서 사라져 쓰지 않음(다시 비교 후 실행)");
+          // 검색 색인에 없어 확인할 수 없으면(undefined) 비교 때 값을 믿고 쓴다
+          const now = await findAsset(ctx.dest, p.repo, p.format ?? "", p.path);
+          if (now !== undefined && (!now || !p.plannedDest || checksumDiff(p.plannedDest, now) !== null)) {
+            throw new Error("비교 이후 대상 파일이 바뀌어 쓰지 않음(다시 비교 후 실행)");
+          }
+        }
       }
       let sums: { sha1: string; md5: string };
       // 받은 바이트가 IDLE_MS 동안 없을 때만 끊는다. 보낸 크기는 상단 상태 줄에 보여 준다
@@ -332,7 +377,28 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   );
 }
 
-export const nexus: ToolModule<Payload> = { plan, apply };
+/**
+ * 이번에 쓰지 않는 내용 파일(건수 상한 밖·충돌·쓸 수 없음)이 대상에 없는 디렉터리(과 그 상위)의 메타데이터는 다음 실행으로 미룬다.
+ * 먼저 올리면 대상에 없는 버전을 가리키게 된다. 이미 대상에 있는 파일(다름)은 그 버전이 있으므로 막지 않는다
+ */
+function hold(chosen: Entry<Payload>[], planned: Entry<Payload>[]): Entry<Payload>[] {
+  const picked = new Set(chosen);
+  const scope = (repo: string, dir: string) => (dir ? `${repo}/${dir}` : repo);
+  const pending = new Set<string>();
+  for (const e of planned) {
+    if (picked.has(e) || e.item.status !== "missing" || !e.payload.path || isMetadata(e.payload.path)) continue;
+    // 디렉터리와 그 상위를 모두 넣어, 메타데이터 디렉터리 아래 어디든 남은 파일이 있는지 한 번에 찾는다
+    for (let d = dirOf(e.payload.path); ; d = dirOf(d)) {
+      const k = scope(e.payload.repo, d);
+      if (pending.has(k)) break;
+      pending.add(k);
+      if (!d) break;
+    }
+  }
+  return chosen.filter((e) => !isMetadata(e.payload.path) || !pending.has(scope(e.payload.repo, dirOf(e.payload.path))));
+}
+
+export const nexus: ToolModule<Payload> = { plan, apply, hold };
 
 /** 설정 화면의 연결 테스트 */
 export async function testNexus(http: ToolHttp) {

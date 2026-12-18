@@ -1,7 +1,16 @@
 import { eachEntry, type Entry, type KindModule, type ProjectPair } from "../context";
 import { fieldChanges, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
-import { appendNotes, asAuthor, destMilestoneId, destUserIds, planNotes, usernames, type UserRef } from "./shared";
+import {
+  appendNotes,
+  asAuthor,
+  destMilestoneId,
+  destUserIds,
+  planNotes,
+  unsendableFields,
+  usernames,
+  type UserRef,
+} from "./shared";
 
 type Issue = {
   iid: number;
@@ -37,7 +46,7 @@ export const issues: KindModule<Payload> = {
   async plan(ctx) {
     const { projects } = await ctx.scopes();
     const perProject = await mapLimit(
-      projects.filter((p) => p.origin),
+      projects.filter((p) => p.origin && (!ctx.focus || ctx.focus.has(p.rel))),
       4,
       async (pair) => {
         const list = (gl: typeof ctx.origin, id: number) =>
@@ -51,10 +60,14 @@ export const issues: KindModule<Payload> = {
           const d = destByIid.get(o.iid);
           destByIid.delete(o.iid);
           const changes = d ? fieldChanges(fields(o), fields(d)) : [];
-          const fieldDiffs = changes.length;
+          const unsendable = d
+            ? await unsendableFields(ctx, pair.dest!.id, changes, { assignees: o.assignees }, o.milestone?.title)
+            : [];
+          const fieldDiffs = changes.length - unsendable.length;
           let appendFrom: number | undefined;
           let note: string | undefined;
           if (!pair.dest) note = "대상에 프로젝트 없음: 소스 싱크 먼저";
+          if (unsendable.length) note = `대상에 없는 사용자·마일스톤이라 보낼 수 없음 (${unsendable.join(", ")})`;
           if (d) {
             const base = (id: number) => `/projects/${id}/issues/${o.iid}`;
             const notes = await planNotes(ctx, base(pair.origin!.id), base(pair.dest!.id), o.user_notes_count, d.user_notes_count);
@@ -70,7 +83,7 @@ export const issues: KindModule<Payload> = {
               title: `#${o.iid} ${o.title}`,
               status,
               changes,
-              // 댓글만 어긋난 경우는 고칠 수 있는 것이 없다
+              // 댓글만 어긋났거나 보낼 수 없는 값만 다른 경우는 고칠 수 있는 것이 없다
               syncable: !!pair.dest && (!d || fieldDiffs > 0 || appendFrom !== undefined),
               note,
             },
@@ -117,8 +130,6 @@ export const issues: KindModule<Payload> = {
         confidential: o.confidential,
         due_date: o.due_date ?? "",
       };
-      let action: string;
-      let notesFrom = p.appendFrom;
       if (!p.dest) {
         await asAuthor(ctx, o.author.username, (sudo) =>
           ctx.dest.post(
@@ -127,16 +138,25 @@ export const issues: KindModule<Payload> = {
             sudo,
           ),
         );
-        if (o.state === "closed") await ctx.dest.put(destBase, { state_event: "close" });
-        action = "생성";
-        notesFrom = o.user_notes_count > 0 ? 0 : undefined;
-      } else {
-        const stateEvent = o.state === p.dest.state ? undefined : o.state === "closed" ? "close" : "reopen";
-        await ctx.dest.put(destBase, { ...body, state_event: stateEvent });
-        action = "갱신";
+        let action = "생성";
+        // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌려 기준선을 남긴다(실패로 두면 다음 비교에서 거짓 충돌로 자동 동기화에서 빠진다).
+        // 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
+        try {
+          if (o.state === "closed") await ctx.dest.put(destBase, { state_event: "close" });
+          if (o.user_notes_count > 0) {
+            const n = await appendNotes(ctx, originBase, destBase, 0);
+            if (n) action += ` + 댓글 ${n}개`;
+          }
+        } catch (e) {
+          action += ` (이후 단계 실패, 다음 실행에서 다시 시도: ${(e as Error).message})`;
+        }
+        return action;
       }
-      if (notesFrom !== undefined) {
-        const n = await appendNotes(ctx, originBase, destBase, notesFrom);
+      const stateEvent = o.state === p.dest.state ? undefined : o.state === "closed" ? "close" : "reopen";
+      await ctx.dest.put(destBase, { ...body, state_event: stateEvent });
+      let action = "갱신";
+      if (p.appendFrom !== undefined) {
+        const n = await appendNotes(ctx, originBase, destBase, p.appendFrom);
         if (n) action += ` + 댓글 ${n}개`;
       }
       return action;

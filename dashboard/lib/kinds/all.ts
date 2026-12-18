@@ -74,7 +74,7 @@ export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, 
   } else {
     jobs = (await topLevelMappings(cfg, direction, false)).mappings.map((m) => [m, undefined]);
   }
-  const sum = { total: 0, ok: 0, failed: 0, skipped: 0, results: [] as SyncResult[] };
+  const sum = { total: 0, ok: 0, failed: 0, skipped: 0, stopped: 0, results: [] as SyncResult[] };
   for (let i = 0; i < jobs.length; i++) {
     const [m, ks] = jobs[i];
     try {
@@ -85,14 +85,16 @@ export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, 
       sum.ok += entry.ok;
       sum.failed += entry.failed;
       sum.skipped += entry.skipped;
+      sum.stopped += entry.stopped ?? 0;
       sum.results.push(...entry.results.map((r) => scopeResult(m.source, r)));
     } catch (e) {
+      // 차례를 기다리거나 도는 동안 스위치를 껐으면 실패로 세지 않고 남은 그룹은 실행하지 않는다
+      if (!loadConfig().options.syncEnabled) break;
       sum.total++;
       sum.failed++;
       sum.results.push({ key: prefixKey(m.source, "run"), title: m.source, ok: false, action: "실행 실패", message: (e as Error).message });
-      // 도중에 스위치를 끄면 남은 그룹은 실행하지 않는다
-      if (!loadConfig().options.syncEnabled) break;
     }
   }
-  return { id: randomUUID(), at: new Date().toISOString(), direction, mapping: ALL_MAPPING, kind, ...sum };
+  const { stopped, ...rest } = sum;
+  return { id: randomUUID(), at: new Date().toISOString(), direction, mapping: ALL_MAPPING, kind, ...rest, stopped: stopped || undefined };
 }

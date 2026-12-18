@@ -1,7 +1,18 @@
+import { baselineKey, getBaseline } from "../baseline";
+import { hashSnap } from "../conflict";
 import { eachEntry, type Entry, type KindModule, type ProjectPair } from "../context";
 import { fieldChanges, matchMrs } from "../diff-core";
 import { mapLimit, type GitLab } from "../gitlab";
-import { appendNotes, asAuthor, destMilestoneId, destUserIds, planNotes, usernames, type UserRef } from "./shared";
+import {
+  appendNotes,
+  asAuthor,
+  destMilestoneId,
+  destUserIds,
+  planNotes,
+  unsendableFields,
+  usernames,
+  type UserRef,
+} from "./shared";
 
 type Mr = {
   iid: number;
@@ -46,14 +57,20 @@ export const mrs: KindModule<Payload> = {
   async plan(ctx) {
     const { projects } = await ctx.scopes();
     const perProject = await mapLimit(
-      projects.filter((p) => p.origin),
+      projects.filter((p) => p.origin && (!ctx.focus || ctx.focus.has(p.rel))),
       4,
       async (pair) => {
         const [origin, dest] = await Promise.all([
           listMrs(ctx.origin, pair.origin!.id),
           pair.dest ? listMrs(ctx.dest, pair.dest.id) : [],
         ]);
-        const { pairs, extras } = matchMrs(origin, dest);
+        // 원본 제목이 바뀌어 iid·제목으로 못 맞춘 MR은, 마지막으로 맞춘 때(기준선)의 대상 제목이 지금 대상 제목과 같으면 같은 MR로 본다.
+        const destSide = ctx.direction === "forward" ? "target" : "source";
+        const knownPair = (o: Mr, d: Mr) => {
+          const prev = getBaseline(baselineKey(ctx.mapping, "mrs", `${pair.rel}::!${o.iid}`))?.[destSide]?.title;
+          return !!prev && prev === hashSnap({ title: d.title }).title;
+        };
+        const { pairs, extras } = matchMrs(origin, dest, knownPair);
         // 브랜치 목록 API는 캐시로 늦게 갱신될 수 있어 브랜치를 하나씩 직접 조회한다
         const destHasBranch = async (name: string) =>
           !!(await ctx.dest.getOrNull(`/projects/${pair.dest!.id}/repository/branches/${encodeURIComponent(name)}`));
@@ -72,8 +89,16 @@ export const mrs: KindModule<Payload> = {
             };
           }
           const changes = fieldChanges(fields(o), fields(d));
-          let fixable = changes.length > 0;
-          let note: string | undefined;
+          const unsendable = await unsendableFields(
+            ctx,
+            pair.dest!.id,
+            changes,
+            { assignees: o.assignees, reviewers: o.reviewers ?? [] },
+            o.milestone?.title,
+          );
+          // 보낼 수 없는 값만 다르면 써도 차이가 남으므로 동기화 대상으로 세지 않는다
+          let fixable = changes.length > unsendable.length;
+          let note = unsendable.length ? `대상에 없는 사용자·마일스톤이라 보낼 수 없음 (${unsendable.join(", ")})` : undefined;
           let stateEvent: Payload["stateEvent"];
           if (o.state !== d.state) {
             changes.push({ field: "state", from: o.state, to: d.state });
@@ -136,24 +161,30 @@ export const mrs: KindModule<Payload> = {
         reviewer_ids: await destUserIds(ctx, o.reviewers ?? []),
         milestone_id: await destMilestoneId(ctx, projectId, o.milestone?.title),
       };
-      let action: string;
-      let destIid: number;
-      let notesFrom = p.appendFrom;
       if (!p.dest) {
         const created = await asAuthor(ctx, o.author.username, (sudo) =>
           ctx.dest.post<Mr>(list, { ...body, source_branch: o.source_branch, target_branch: o.target_branch }, sudo),
         );
-        destIid = created.iid;
-        if (o.state === "closed") await ctx.dest.put(`${list}/${destIid}`, { state_event: "close" });
-        action = destIid === o.iid ? "생성" : `생성 (대상 번호 !${destIid})`;
-        notesFrom = o.user_notes_count > 0 ? 0 : undefined;
-      } else {
-        destIid = p.dest.iid;
-        await ctx.dest.put(`${list}/${destIid}`, { ...body, state_event: p.stateEvent });
-        action = "갱신";
+        const destIid = created.iid;
+        let action = destIid === o.iid ? "생성" : `생성 (대상 번호 !${destIid})`;
+        // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌려 기준선을 남긴다(실패로 두면 다음 비교에서 거짓 충돌로 자동 동기화에서 빠진다).
+        // 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
+        try {
+          if (o.state === "closed") await ctx.dest.put(`${list}/${destIid}`, { state_event: "close" });
+          if (o.user_notes_count > 0) {
+            const n = await appendNotes(ctx, originBase, `${list}/${destIid}`, 0);
+            if (n) action += ` + 댓글 ${n}개`;
+          }
+        } catch (e) {
+          action += ` (이후 단계 실패, 다음 실행에서 다시 시도: ${(e as Error).message})`;
+        }
+        return action;
       }
-      if (notesFrom !== undefined) {
-        const n = await appendNotes(ctx, originBase, `${list}/${destIid}`, notesFrom);
+      const destIid = p.dest.iid;
+      await ctx.dest.put(`${list}/${destIid}`, { ...body, state_event: p.stateEvent });
+      let action = "갱신";
+      if (p.appendFrom !== undefined) {
+        const n = await appendNotes(ctx, originBase, `${list}/${destIid}`, p.appendFrom);
         if (n) action += ` + 댓글 ${n}개`;
       }
       return action;

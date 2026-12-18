@@ -67,8 +67,16 @@ export function refRelation(
 
 export type MrLike = { iid: number; title: string; source_branch: string; target_branch: string };
 
-/** MR 짝 맞춤: iid와 브랜치가 같으면 우선, 남은 것은 (브랜치, 제목)으로 맞춘다. */
-export function matchMrs<T extends MrLike>(origin: T[], dest: T[]): { pairs: [T, T | undefined][]; extras: T[] } {
+/**
+ * MR 짝 맞춤: iid와 브랜치가 같으면 우선, 남은 것은 (브랜치, 제목)으로 맞춘다.
+ * 그래도 못 맞춘 것은 같은 브랜치 쌍 중 knownPair(기준선 등으로 같은 MR임이 확인됨)를 만족하는 대상이 하나뿐일 때만 맞춘다
+ * (원본 제목만 바뀐 MR이 missing+extra로 갈라져 새로 만들어지지 않게).
+ */
+export function matchMrs<T extends MrLike>(
+  origin: T[],
+  dest: T[],
+  knownPair?: (o: T, d: T) => boolean,
+): { pairs: [T, T | undefined][]; extras: T[] } {
   const sig = (m: MrLike) => `${m.source_branch}\n${m.target_branch}`;
   const free = new Map(dest.map((d) => [d.iid, d]));
   const result = new Map<T, T | undefined>();
@@ -84,6 +92,15 @@ export function matchMrs<T extends MrLike>(origin: T[], dest: T[]): { pairs: [T,
     const d = [...free.values()].find((x) => sig(x) === sig(o) && x.title === o.title);
     if (d) free.delete(d.iid);
     result.set(o, d);
+  }
+  if (knownPair) {
+    for (const o of origin) {
+      if (result.get(o)) continue;
+      const found = [...free.values()].filter((x) => sig(x) === sig(o) && knownPair(o, x));
+      if (found.length !== 1) continue;
+      free.delete(found[0].iid);
+      result.set(o, found[0]);
+    }
   }
   return { pairs: origin.map((o) => [o, result.get(o)]), extras: [...free.values()] };
 }
@@ -103,9 +120,12 @@ export function isActionable(i: DiffItem) {
   return i.syncable && !i.conflict && (i.status === "missing" || i.status === "different");
 }
 
-/** 충돌 항목까지 포함해, 사람이 직접 골라 동기화할 수 있는 항목 */
+/**
+ * 충돌 항목까지 포함해, 사람이 직접 골라 동기화할 수 있는 항목.
+ * 대상에만 있는 항목은 충돌로 표시된 경우(강제 push를 켠 저장소 ref: 대상에서 삭제·되감기)만 고를 수 있다
+ */
 export function isSelectable(i: DiffItem) {
-  return i.syncable && (i.status === "missing" || i.status === "different");
+  return i.syncable && (i.status === "missing" || i.status === "different" || (i.status === "extra" && !!i.conflict));
 }
 
 export function summarize(items: DiffItem[]): Summary {

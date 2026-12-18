@@ -1,7 +1,7 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
-import { diagnoseLfs, fetchOrigin, lfsHrefRewrite, localRefs, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
+import { diagnoseLfs, fetchOrigin, initOriginCache, lfsHrefRewrite, localRefs, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
@@ -12,10 +12,12 @@ type Ref = { kind: RefKind; name: string; sha: string };
 type Payload = {
   pair: ProjectPair;
   /** destSha: 비교할 때 본 대상 커밋. 강제 push는 대상이 그대로일 때만 한다 */
-  ref?: { kind: RefKind; name: string; force: boolean; destSha?: string };
+  ref?: { kind: RefKind; name: string; force: boolean; destSha?: string; remove?: boolean };
   refCount?: number;
-  /** 원본 저장소 크기(바이트). 쓰기는 작은 프로젝트부터 한다 */
+  /** 원본 저장소 크기(바이트). 쓰기는 작은 프로젝트부터 한다. 쓸 항목이 있는 프로젝트만 읽는다 */
   size?: number;
+  /** 원본 LFS 객체 크기(바이트). size와 같은 응답에서 읽어 쓰기 단계의 LFS 판정에 다시 쓴다 */
+  lfsSize?: number;
 };
 
 const short = (sha: string) => sha.slice(0, 10);
@@ -47,10 +49,14 @@ const commitInfo = (gl: GitLab, projectId: number, ref: string) =>
 const fmtCommit = (c?: CommitInfo) =>
   c ? `${short(c.id)} ${c.title} (${c.author_name}, ${new Date(c.committed_date).toLocaleString("ko-KR", { hour12: false })})` : "(읽지 못함)";
 
-/** 저장소 크기(git + LFS, 바이트). 그룹 프로젝트 목록 API는 statistics를 주지 않아 프로젝트마다 읽는다 */
-async function projectSize(gl: GitLab, id: number): Promise<number | undefined> {
+/**
+ * 저장소 크기(git + LFS, 바이트)와 LFS 크기. 그룹 프로젝트 목록 API는 statistics를 주지 않아 프로젝트마다 읽는다.
+ * statistics가 없으면(권한 등) 크기는 모름, LFS는 0으로 둔다
+ */
+async function projectStats(gl: GitLab, id: number): Promise<{ size?: number; lfsSize: number }> {
   const p = await gl.get<{ statistics?: { repository_size?: number; lfs_objects_size?: number } }>(`/projects/${id}?statistics=true`);
-  return p?.statistics ? (p.statistics.repository_size ?? 0) + (p.statistics.lfs_objects_size ?? 0) : undefined;
+  const s = p?.statistics;
+  return { size: s ? (s.repository_size ?? 0) + (s.lfs_objects_size ?? 0) : undefined, lfsSize: s?.lfs_objects_size ?? 0 };
 }
 
 const listRefs = (gl: GitLab, project: ProjectInfo): Promise<Ref[]> =>
@@ -128,12 +134,13 @@ export const repos: KindModule<Payload> = {
         ];
       }
       // 양쪽은 서로 다른 서버라 함께 읽는다
-      const [originRefs, destRefs, size] = await Promise.all([
+      const [originRefs, destRefs] = await Promise.all([
         listRefs(ctx.origin, pair.origin),
         pair.dest ? listRefs(ctx.dest, pair.dest) : Promise.resolve([]),
-        projectSize(ctx.origin, pair.origin.id),
       ]);
       if (!pair.dest) {
+        // 없는 프로젝트는 통째로 쓸 항목이라 크기를 읽는다
+        const { size, lfsSize } = await projectStats(ctx.origin, pair.origin.id);
         const count = (k: RefKind) => originRefs.filter((r) => r.kind === k).length;
         return [
           {
@@ -147,12 +154,12 @@ export const repos: KindModule<Payload> = {
               syncable: true,
               size,
             },
-            payload: { pair, refCount: originRefs.length, size },
+            payload: { pair, refCount: originRefs.length, size, lfsSize },
           },
         ];
       }
       const pairs = pairByKey(originRefs, destRefs, (r) => `${r.kind}::${r.name}`);
-      return mapLimit(pairs, 6, async (p): Promise<Entry<Payload>> => {
+      const entries = await mapLimit(pairs, 6, async (p): Promise<Entry<Payload>> => {
         const r = (p.origin ?? p.dest)!;
         const item: DiffItem = {
           key: `${pair.rel}::${p.key}`,
@@ -162,11 +169,23 @@ export const repos: KindModule<Payload> = {
           status: "same",
           changes: [],
           syncable: false,
-          size,
         };
         let needForce = false;
+        let remove = false;
         if (!p.origin) {
+          // 원본에서 지운 브랜치·태그. 강제 push를 켜면 직접 골라 대상에서도 지울 수 있다(전체·자동 동기화에서는 충돌로 빠짐)
           item.status = "extra";
+          item.changes = [{ field: "commit", from: "없음", to: short(p.dest!.sha) }];
+          if (r.kind === "branch" && r.name === pair.dest!.default_branch) {
+            item.note = "원본에 없음: 대상 기본 브랜치라 삭제할 수 없음";
+          } else if (force) {
+            remove = true;
+            item.syncable = true;
+            item.conflict = `원본에 없는 ${KIND_LABEL[r.kind]} → 고르면 대상에서 삭제됨`;
+            item.note = "원본에 없음: 골라서 동기화하면 대상에서 삭제";
+          } else {
+            item.note = "원본에 없음: 설정에서 강제 push 허용 시 골라서 삭제 가능";
+          }
         } else if (!p.dest) {
           item.status = "missing";
           item.syncable = true;
@@ -181,8 +200,12 @@ export const repos: KindModule<Payload> = {
             item.syncable = true;
             item.note = "빨리감기 가능";
           } else if (relation === "dest-ahead") {
+            // 원본에서 되돌린 브랜치일 수 있다. 강제 push를 켜면 직접 골라 원본 커밋으로 되감을 수 있다
             item.status = "extra";
-            item.note = "대상이 앞섬";
+            needForce = true;
+            item.syncable = force;
+            if (force) item.conflict = "되감으면 대상에만 있는 커밋이 사라짐";
+            item.note = force ? "대상이 앞섬: 골라서 동기화하면 원본 커밋으로 되감음" : "대상이 앞섬: 설정에서 강제 push 허용 시 골라서 되감기 가능";
           } else {
             needForce = true;
             item.status = "different";
@@ -195,8 +218,18 @@ export const repos: KindModule<Payload> = {
             item.conflictDetail = await explainConflict(ctx, pair, r, p.origin.sha, p.dest.sha, baseInOrigin, baseInDest);
           }
         }
-        return { item, payload: { pair, size, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha } } };
+        return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha, ...(remove && { remove }) } } };
       });
+      // 크기(쓰기 순서·디스크 확인·LFS 판정용)는 쓸 항목이 있는 프로젝트만 읽는다. 모두 같은 프로젝트는 화면에 크기를 비워 둔다
+      if (entries.some((e) => e.item.syncable && (e.item.status === "missing" || e.item.status === "different"))) {
+        const { size, lfsSize } = await projectStats(ctx.origin, pair.origin.id);
+        for (const e of entries) {
+          e.item.size = size;
+          e.payload.size = size;
+          e.payload.lfsSize = lfsSize;
+        }
+      }
+      return entries;
     });
     return perProject.flat();
   },
@@ -249,37 +282,52 @@ export const repos: KindModule<Payload> = {
           for (const e of group) results.push({ key: e.item.key, title: title(e), ok: false, action: "실패", message: short });
           continue;
         }
-        reportRun(0, `${rel} · git fetch`);
         cacheKey = `${ctx.direction}-${origin.id}`;
-        const dir = await fetchOrigin(
-          cacheKey,
-          ctx.origin.gitUrl(origin.path_with_namespace),
-          ctx.origin.gitAuthEnv(),
-        );
+        // 대상 ref 삭제만 하면 원본을 받을 필요가 없다(큰 저장소를 받지 않게)
+        const removeOnly = !whole && group.every((e) => e.payload.ref!.remove);
+        if (!removeOnly) reportRun(0, `${rel} · git fetch`);
+        const { dir, skipped } = removeOnly
+          ? { dir: await initOriginCache(cacheKey), skipped: [] as string[] }
+          : await fetchOrigin(cacheKey, ctx.origin.gitUrl(origin.path_with_namespace), ctx.origin.gitAuthEnv());
+        const caseMsg = (refs: string[]) => `대소문자만 다른 ref와 겹쳐 이 서버(대소문자 무시 파일시스템)에서 받을 수 없음 → push하지 않음: ${refs.join(", ")}`;
         // 비교한 뒤 원본에서 지워진 ref(병합 후 삭제된 hotfix 브랜치 등)는 받은 저장소에 없다.
         // 하나라도 섞이면 git push가 "src refspec ... does not match any"로 나머지 ref까지 통째로 거부하므로 빼고 올린다
-        const have = whole ? undefined : await localRefs(dir);
-        const live = whole ? group : group.filter((e) => have!.has(fullRef(e.payload.ref!.kind, e.payload.ref!.name)));
+        const have = await localRefs(dir);
+        const live = whole ? group : group.filter((e) => e.payload.ref!.remove || have.has(fullRef(e.payload.ref!.kind, e.payload.ref!.name)));
         for (const e of group) {
-          if (!live.includes(e)) results.push({ key: e.item.key, title: title(e), ok: false, action: "건너뜀", message: "비교 후 원본에서 없어짐(삭제·이름 변경) → push하지 않음. 다시 비교 필요" });
+          if (live.includes(e)) continue;
+          const full = fullRef(e.payload.ref!.kind, e.payload.ref!.name);
+          results.push({ key: e.item.key, title: title(e), ok: false, action: "건너뜀", message: skipped.includes(full) ? caseMsg([full]) : "비교 후 원본에서 없어짐(삭제·이름 변경) → push하지 않음. 다시 비교 필요" });
         }
         if (!live.length) continue;
+        // 받은 ref가 없으면 glob push가 "No refs in common"으로 실패하므로 push하지 않는다
+        if (whole && !have.size) {
+          results.push({
+            key: whole.item.key,
+            title: title(whole),
+            ok: !skipped.length,
+            action: created ? "프로젝트 생성(ref 없음)" : "건너뜀",
+            message: skipped.length ? caseMsg(skipped) : "비교 후 원본의 브랜치·태그가 모두 없어짐 → push하지 않음",
+          });
+          continue;
+        }
         const refs = whole ? [] : live.map((e) => ({ ...e.payload.ref!, full: fullRef(e.payload.ref!.kind, e.payload.ref!.name) }));
-        const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => `${r.full}:${r.full}`);
-        // 강제 push는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
-        const leases = refs.filter((r) => r.force && r.destSha).map((r) => `${r.full}:${r.destSha}`);
+        // 삭제는 ":<ref>" refspec. 원본 커밋이 필요 없어 LFS 판정·전송 대상에서도 뺀다
+        const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => (r.remove ? `:${r.full}` : `${r.full}:${r.full}`));
+        const sent = refs.filter((r) => !r.remove).map((r) => r.full);
+        // 강제 push·삭제는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
+        const leases = refs.filter((r) => (r.force || r.remove) && r.destSha).map((r) => `${r.full}:${r.destSha}`);
         // LFS를 쓰는 프로젝트는 객체를 먼저 올린다(없으면 대상이 push를 거부함).
-        // 통계는 늦게 갱신되어 0일 수 있으므로 .gitattributes로 먼저 판단하고, 거기 없을 때(LFS를 끈 뒤 이력에만 남은 경우)만 통계를 본다
-        const lfs =
-          (await usesLfs(dir, refs.map((r) => r.full))) ||
-          ((await ctx.origin.get<{ statistics?: { lfs_objects_size?: number } }>(`/projects/${origin.id}?statistics=true`))?.statistics?.lfs_objects_size ?? 0) > 0;
+        // 통계는 늦게 갱신되어 0일 수 있으므로 .gitattributes로 먼저 판단하고, 거기 없을 때(LFS를 끈 뒤 이력에만 남은 경우)만 비교 때 읽은 통계를 본다.
+        // 통계가 틀려도 대상이 LFS 객체 없음으로 거부하면 아래에서 전체 LFS를 보내고 다시 push한다
+        const lfs = !removeOnly && ((await usesLfs(dir, whole ? [] : sent)) || (group[0].payload.lfsSize ?? 0) > 0);
         const lfsWarnings: string[] = [];
         let remotes: Promise<[LfsRemote, LfsRemote]> | undefined;
         const lfsRemotes = () =>
           (remotes ??= Promise.all([lfsRemote(ctx.origin, origin.path_with_namespace, false), lfsRemote(ctx.dest, destPath, true)]));
         const sendLfs = async (all: boolean) => {
           const [o, d] = await lfsRemotes();
-          const w = await syncLfs(dir, o, d, all ? [] : refs.map((r) => r.full));
+          const w = await syncLfs(dir, o, d, all || whole ? [] : sent);
           if (w) lfsWarnings.push(w);
         };
         if (lfs) {
@@ -305,10 +353,15 @@ export const repos: KindModule<Payload> = {
             for (const r of rejected) {
               if (isStopped()) break;
               reportRun(0, `${rel} · ref 하나씩 push ${++i}/${rejected.length}`);
-              // 묶어 올릴 때 빠진 객체 하나로 LFS 전송이 통째로 실패했을 수 있어, 이 ref의 LFS 객체를 먼저 올린다
-              await pushLfs(dir, (await lfsRemotes())[1], [r.ref]);
-              const [one] = await push([`${r.ref}:${r.ref}`], leases.filter((l) => l.startsWith(`${r.ref}:`)));
-              if (one) pushed = pushed.map((p) => (p.ref === r.ref ? one : p));
+              // 이미 성공한 ref 결과를 잃지 않게 이 ref의 오류는 이 ref 결과에만 붙인다
+              try {
+                // 묶어 올릴 때 빠진 객체 하나로 LFS 전송이 통째로 실패했을 수 있어, 이 ref의 LFS 객체를 먼저 올린다
+                await pushLfs(dir, (await lfsRemotes())[1], [r.ref]);
+                const [one] = await push([`${r.ref}:${r.ref}`], leases.filter((l) => l.startsWith(`${r.ref}:`)));
+                if (one) pushed = pushed.map((p) => (p.ref === r.ref ? one : p));
+              } catch (e) {
+                pushed = pushed.map((p) => (p.ref === r.ref ? { ...p, summary: `${p.summary} — 하나씩 다시 push 실패: ${(e as Error).message}` } : p));
+              }
             }
           }
           // 그래도 거부된 ref가 있으면 대상에 없는 객체와 원본에서 받았는지를 직접 확인해 사유에 붙인다
@@ -316,17 +369,29 @@ export const repos: KindModule<Payload> = {
           const hint = [diagnosis, ...(lfsWarnings.length ? lfsWarnings : [LFS_MISSING_HINT])].filter(Boolean).join(" / ");
           pushed = pushed.map((r) => (lfsRejected(r) ? { ...r, summary: `${r.summary} — ${hint}` } : r));
         }
-        if (created && origin.default_branch) {
-          await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: origin.default_branch });
+        // 대상 기본 브랜치를 원본에 맞춘다. 생성한 실행에서 push 전에 실패했어도 다음 실행에서 맞추도록 created가 아니라 현재 값으로 판단한다.
+        // 실패해도 이미 push한 ref 결과는 그대로 두고 문구만 붙인다
+        let defaultWarn: string | undefined;
+        const db = origin.default_branch;
+        if (db && (created || pair.dest!.default_branch !== db)) {
+          try {
+            const onDest =
+              pushed.some((r) => r.ok && r.ref === fullRef("branch", db)) ||
+              (!created && !!(await ctx.dest.getOrNull(`/projects/${encodeURIComponent(destPath)}/repository/branches/${encodeURIComponent(db)}`)));
+            if (onDest) await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: db });
+          } catch (e) {
+            defaultWarn = `기본 브랜치(${db}) 설정 실패: ${(e as Error).message}`;
+          }
         }
+        const withWarn = (m?: string) => [m, defaultWarn].filter(Boolean).join(" / ") || undefined;
         if (whole) {
           const failed = pushed.filter((r) => !r.ok);
           results.push({
             key: whole.item.key,
             title: title(whole),
-            ok: failed.length === 0,
+            ok: failed.length === 0 && !skipped.length,
             action: `${created ? "프로젝트 생성 + " : ""}ref ${pushed.length - failed.length}개 push`,
-            message: failed.length ? failed.map((f) => `${f.ref} ${f.summary}`).join("; ") : undefined,
+            message: withWarn([...failed.map((f) => `${f.ref} ${f.summary}`), ...(skipped.length ? [caseMsg(skipped)] : [])].join("; ")),
           });
           continue;
         }
@@ -336,8 +401,8 @@ export const repos: KindModule<Payload> = {
             key: e.item.key,
             title: title(e),
             ok: !!r?.ok,
-            action: r?.ok ? "push" : "실패",
-            message: r ? r.summary : "push 결과에 없음",
+            action: r?.ok ? (e.payload.ref!.remove ? "삭제" : "push") : "실패",
+            message: withWarn(r ? r.summary : "push 결과에 없음"),
           });
         }
       } catch (err) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CircleCheck, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useAppState, useOnSyncDone } from "@/components/app-state";
@@ -150,6 +150,86 @@ export function DiffView({ kind, pair = 0 }: { kind: AnyKind; pair?: number }) {
   return <DiffTable key={`${scope}:${direction}`} kind={kind} pair={pair} />;
 }
 
+/** 비교 표의 한 행. props가 같으면 다시 그리지 않는다(상태 폴링마다 수천 행을 다시 그리지 않게) */
+const DiffRow = memo(function DiffRow({
+  item,
+  data,
+  kind,
+  sized,
+  selectable,
+  checked,
+  now,
+  onToggle,
+  onDetail,
+}: {
+  item: DiffItem;
+  data: DiffResponse;
+  kind: AnyKind;
+  sized: boolean;
+  selectable: boolean;
+  checked: boolean;
+  now?: { badge: string; title?: string };
+  onToggle: (key: string, on: boolean) => void;
+  onDetail: (item: DiffItem) => void;
+}) {
+  return (
+    <TableRow
+      data-status={item.status}
+      data-active={!!now || undefined}
+      className={cn(now && "bg-sky-50 dark:bg-sky-950/40")}
+    >
+      <TableCell>
+        <Checkbox
+          aria-label={`${item.title} 선택`}
+          checked={checked && selectable}
+          disabled={!selectable}
+          onCheckedChange={(on) => onToggle(item.key, on === true)}
+        />
+      </TableCell>
+      <TableCell className="text-muted-foreground font-mono text-xs">
+        <ScopeLinks item={item} data={data} />
+      </TableCell>
+      {sized && (
+        <TableCell
+          className="text-muted-foreground text-right font-mono text-xs whitespace-nowrap"
+          title={kind === "repos" ? "원본 저장소 크기(git + LFS)" : "파일 크기"}
+        >
+          {fmtSize(item.size)}
+        </TableCell>
+      )}
+      <TableCell className="max-w-72 truncate font-medium" title={item.title}>
+        {item.title}
+      </TableCell>
+      <TableCell>
+        <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>{" "}
+        {item.conflict && (
+          <button type="button" title="충돌 내용 보기" onClick={() => onDetail(item)}>
+            <Badge className={cn(CONFLICT_STYLE, "cursor-pointer underline-offset-2 hover:underline")}>충돌 ⓘ</Badge>
+          </button>
+        )}
+        {now && (
+          <Badge variant="outline" className="gap-1" title={now.title}>
+            <Loader2 className="size-3 animate-spin" />
+            {now.badge}
+          </Badge>
+        )}
+      </TableCell>
+      <TableCell className="text-xs whitespace-normal">
+        {item.changes.map((c) => (
+          <div key={c.field} title={`${c.from}\n→\n${c.to}`}>
+            <span className="text-muted-foreground">{c.field}:</span> {clip(c.from)}{" "}
+            <span className="text-muted-foreground">→</span> {clip(c.to)}
+          </div>
+        ))}
+      </TableCell>
+      <TableCell className="text-muted-foreground text-xs whitespace-normal">
+        {item.conflict && <div className="text-red-700 dark:text-red-300">{item.conflict}</div>}
+        {item.note}
+      </TableCell>
+    </TableRow>
+  );
+});
+
 function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const { config, configError, mappingIndex: groupChoice, direction, status, refreshStatus } = useAppState();
   const tool = isTool(kind);
@@ -195,6 +275,80 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     if (staleSaved) reload();
   }, [staleSaved, reload]);
 
+  // 상태 폴링(1~3초)마다 다시 그려지므로, 수천 행의 필터·정렬·집계는 입력이 바뀔 때만 다시 계산한다
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const base = useMemo(() => {
+    const selectable = items.filter(isSelectable);
+    return {
+      actionable: items.filter(isActionable),
+      // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
+      selectableKeys: new Set(selectable.map((i) => i.key)),
+      conflictKeys: new Set(items.filter((i) => i.conflict).map((i) => i.key)),
+      noBaseline: selectable.filter((i) => i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key),
+      statusCounts: Object.fromEntries((["missing", "different", "extra", "same"] as const).map((st) => [st, items.filter((i) => i.status === st).length])),
+    };
+  }, [items]);
+  // 상태 필터로 "동일"을 고르면 스위치와 관계없이 동일 항목을 보여준다
+  const withSame = showSame || statusFilter === "same";
+  const facets = useMemo(() => {
+    const listed = withSame ? items : items.filter((i) => i.status !== "same");
+    const count = (key: (i: DiffItem) => string | undefined) => {
+      const m = new Map<string, number>();
+      for (const i of listed) {
+        const k = key(i);
+        if (k) m.set(k, (m.get(k) ?? 0) + 1);
+      }
+      return m;
+    };
+    const scopeCounts = count((i) => i.scope);
+    const typeCounts = count((i) => i.type);
+    return {
+      listed,
+      scopeCounts,
+      typeCounts,
+      scopes: [...scopeCounts.keys()].sort(),
+      types: [...typeCounts.keys()].sort((a, b) => a.localeCompare(b, "ko")),
+      sizeCounts: SIZE_BUCKETS.map((b) => listed.filter((i) => b.match(i.size)).length),
+    };
+  }, [items, withSame]);
+  const { listed, scopes, types } = facets;
+  const scopeOn = scopeFilter !== ALL_SCOPES && facets.scopeCounts.has(scopeFilter);
+  // 크기는 소스(저장소)와 Nexus(파일)만 있다. 항목 종류는 서버가 준 type(소스: 프로젝트·브랜치·태그, Jenkins: job 클래스, Nexus: 확장자)
+  const sized = kind === "repos" || kind === "nexus";
+  const sizeBucket = sized ? SIZE_BUCKETS.find((b) => b.value === sizeFilter) : undefined;
+  const typeOn = typeFilter !== ALL_SCOPES && facets.typeCounts.has(typeFilter);
+  const statusOn = statusFilter !== ALL_SCOPES;
+  const q = query.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      sortItems(
+        listed.filter(
+          (i) =>
+            (!scopeOn || i.scope === scopeFilter) &&
+            (!sizeBucket || sizeBucket.match(i.size)) &&
+            (!typeOn || i.type === typeFilter) &&
+            (!statusOn || (statusFilter === CONFLICT ? !!i.conflict : i.status === statusFilter)) &&
+            (!q || i.title.toLowerCase().includes(q) || i.scope.toLowerCase().includes(q)),
+        ),
+        sort,
+      ),
+    [listed, scopeOn, scopeFilter, sizeBucket, typeOn, typeFilter, statusOn, statusFilter, q, sort],
+  );
+  // 머리줄 체크는 보이는 항목만 고르고 푼다(필터 밖에서 고른 항목은 그대로 둔다)
+  const visibleActionable = useMemo(() => visible.filter(isActionable), [visible]);
+  const visibleKeys = useMemo(() => new Set(visible.map((i) => i.key)), [visible]);
+  const { selectableKeys } = base;
+  const picked = useMemo(() => [...selected].filter((k) => selectableKeys.has(k)), [selected, selectableKeys]);
+  // 행의 체크·충돌 보기 콜백은 참조를 고정해 바뀌지 않은 행을 다시 그리지 않게 한다
+  const toggle = useCallback((key: string, on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
   if (configError) return null; // 사유는 상단에 표시된다
   if (config && !ready) {
     if (tool) {
@@ -213,42 +367,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     );
   }
 
-  const items = data?.items ?? [];
-  const actionable = items.filter(isActionable);
-  // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
-  const selectableKeys = new Set(items.filter(isSelectable).map((i) => i.key));
-  const conflictKeys = new Set(items.filter((i) => i.conflict).map((i) => i.key));
+  const { actionable, conflictKeys, noBaseline } = base;
   // 표가 잘려 있으면(도구) 전체 동기화 건수는 서버 요약의 값을 쓴다
   const fullCount = tool && data?.truncated ? (data.summary.syncable ?? actionable.length) : actionable.length;
-  const noBaseline = items.filter((i) => isSelectable(i) && i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key);
-  const picked = [...selected].filter((k) => selectableKeys.has(k));
-  // 상태 필터로 "동일"을 고르면 스위치와 관계없이 동일 항목을 보여준다
-  const listed = showSame || statusFilter === "same" ? items : items.filter((i) => i.status !== "same");
-  const scopes = [...new Set(listed.map((i) => i.scope).filter(Boolean))].sort();
-  const scopeOn = scopeFilter !== ALL_SCOPES && scopes.includes(scopeFilter);
-  // 크기는 소스(저장소)와 Nexus(파일)만 있다. 항목 종류는 서버가 준 type(소스: 프로젝트·브랜치·태그, Jenkins: job 클래스, Nexus: 확장자)
-  const sized = kind === "repos" || kind === "nexus";
-  const sizeBucket = sized ? SIZE_BUCKETS.find((b) => b.value === sizeFilter) : undefined;
-  const types = [...new Set(listed.map((i) => i.type).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b, "ko"));
-  const typeOn = typeFilter !== ALL_SCOPES && types.includes(typeFilter);
-  const statusOn = statusFilter !== ALL_SCOPES;
-  const q = query.trim().toLowerCase();
-  const visible = sortItems(
-    listed.filter(
-      (i) =>
-        (!scopeOn || i.scope === scopeFilter) &&
-        (!sizeBucket || sizeBucket.match(i.size)) &&
-        (!typeOn || i.type === typeFilter) &&
-        (!statusOn || (statusFilter === CONFLICT ? !!i.conflict : i.status === statusFilter)) &&
-        (!q || i.title.toLowerCase().includes(q) || i.scope.toLowerCase().includes(q)),
-    ),
-    sort,
-  );
   const filtered = visible.length !== listed.length || scopeOn || !!sizeBucket || typeOn || statusOn || !!q;
-  // 머리줄 체크는 보이는 항목만 고르고 푼다(필터 밖에서 고른 항목은 그대로 둔다)
-  const visibleActionable = visible.filter(isActionable);
   const allPicked = visibleActionable.length > 0 && visibleActionable.every((i) => selected.has(i.key));
-  const visibleKeys = new Set(visible.map((i) => i.key));
   const hiddenPicked = picked.filter((k) => !visibleKeys.has(k)).length;
   const blocked = !config?.options.syncEnabled;
   // 서버는 구역(GitLab·Jenkins·Nexus)마다 따로 실행한다. 이 표와 같은 구역(도구는 같은 연결)의 실행만 이 화면을 잠근다.
@@ -268,6 +391,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const nowScope = writing && !writing.current ? writing.detail?.split(" · ")[0] : undefined;
   const isNow = (i: DiffItem) => (writing?.current ? i.key === writing.current : i.scope === nowScope);
   const nowText = writing?.detail ? `지금: ${writing.detail}${writing.transfer ? ` · ${writing.transfer}` : ""}` : null;
+  const nowBadge = writing?.current ? (writing.transfer ?? "쓰는 중") : (writing?.detail?.split(" · ")[1] ?? "처리 중");
   // 다시 비교하는 동안의 표는 옛 상태라서, 그 건수로 동기화를 다시 누르지 못하게 한다
   const locked = running || loading || !!serverRun;
   const hint = running
@@ -279,13 +403,6 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
         : serverRun
           ? `${KIND_LABELS[serverRun.kind]} 동기화(${serverRun.trigger === "auto" ? "자동" : "수동"}, ${serverRun.group})가 서버에서 실행 중입니다. 끝나면 표를 다시 비교하고 버튼이 풀립니다.${writing ? ` (${writing.progress}/${writing.items}건${nowText ? ` · ${nowText}` : ""})` : ""}`
           : null;
-
-  const toggle = (key: string, on: boolean) => {
-    const next = new Set(selected);
-    if (on) next.add(key);
-    else next.delete(key);
-    setSelected(next);
-  };
 
   const run = async (keys: string[] | undefined) => {
     setConfirm(null);
@@ -398,7 +515,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                 <SelectItem value={ALL_SCOPES}>전체 범위 ({scopes.length})</SelectItem>
                 {scopes.map((sc) => (
                   <SelectItem key={sc} value={sc}>
-                    {sc} ({listed.filter((i) => i.scope === sc).length})
+                    {sc} ({facets.scopeCounts.get(sc)})
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -411,9 +528,9 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL_SCOPES}>전체 크기</SelectItem>
-                {SIZE_BUCKETS.map((b) => (
+                {SIZE_BUCKETS.map((b, n) => (
                   <SelectItem key={b.value} value={b.value}>
-                    {b.label} ({listed.filter((i) => b.match(i.size)).length})
+                    {b.label} ({facets.sizeCounts[n]})
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -428,7 +545,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                 <SelectItem value={ALL_SCOPES}>전체 항목</SelectItem>
                 {types.map((t) => (
                   <SelectItem key={t} value={t}>
-                    {t} ({listed.filter((i) => i.type === t).length})
+                    {t} ({facets.typeCounts.get(t)})
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -442,7 +559,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               <SelectItem value={ALL_SCOPES}>전체 상태</SelectItem>
               {(["missing", "different", "extra", "same"] as const).map((st) => (
                 <SelectItem key={st} value={st}>
-                  {STATUS_LABELS[st]} ({items.filter((i) => i.status === st).length})
+                  {STATUS_LABELS[st]} ({base.statusCounts[st]})
                 </SelectItem>
               ))}
               <SelectItem value={CONFLICT}>충돌 ({conflictKeys.size})</SelectItem>
@@ -589,63 +706,24 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((item) => (
-                <TableRow
-                  key={item.key}
-                  data-status={item.status}
-                  data-active={isNow(item) || undefined}
-                  className={cn(isNow(item) && "bg-sky-50 dark:bg-sky-950/40")}
-                >
-                  <TableCell>
-                    <Checkbox
-                      aria-label={`${item.title} 선택`}
-                      checked={selected.has(item.key) && selectableKeys.has(item.key)}
-                      disabled={!selectableKeys.has(item.key)}
-                      onCheckedChange={(on) => toggle(item.key, on === true)}
-                    />
-                  </TableCell>
-                  <TableCell className="text-muted-foreground font-mono text-xs">
-                    <ScopeLinks item={item} data={data} />
-                  </TableCell>
-                  {sized && (
-                    <TableCell
-                      className="text-muted-foreground text-right font-mono text-xs whitespace-nowrap"
-                      title={kind === "repos" ? "원본 저장소 크기(git + LFS)" : "파일 크기"}
-                    >
-                      {fmtSize(item.size)}
-                    </TableCell>
-                  )}
-                  <TableCell className="max-w-72 truncate font-medium" title={item.title}>
-                    {item.title}
-                  </TableCell>
-                  <TableCell>
-                    <Badge className={STATUS_STYLE[item.status]}>{STATUS_LABELS[item.status]}</Badge>{" "}
-                    {item.conflict && (
-                      <button type="button" title="충돌 내용 보기" onClick={() => setDetail(item)}>
-                        <Badge className={cn(CONFLICT_STYLE, "cursor-pointer underline-offset-2 hover:underline")}>충돌 ⓘ</Badge>
-                      </button>
-                    )}
-                    {isNow(item) && (
-                      <Badge variant="outline" className="gap-1" title={nowText ?? undefined}>
-                        <Loader2 className="size-3 animate-spin" />
-                        {writing?.current ? (writing.transfer ?? "쓰는 중") : (writing?.detail?.split(" · ")[1] ?? "처리 중")}
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs whitespace-normal">
-                    {item.changes.map((c) => (
-                      <div key={c.field} title={`${c.from}\n→\n${c.to}`}>
-                        <span className="text-muted-foreground">{c.field}:</span> {clip(c.from)}{" "}
-                        <span className="text-muted-foreground">→</span> {clip(c.to)}
-                      </div>
-                    ))}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-xs whitespace-normal">
-                    {item.conflict && <div className="text-red-700 dark:text-red-300">{item.conflict}</div>}
-                    {item.note}
-                  </TableCell>
-                </TableRow>
-              ))}
+              {visible.map((item) => {
+                const now = isNow(item);
+                return (
+                  <DiffRow
+                    key={item.key}
+                    item={item}
+                    data={data}
+                    kind={kind}
+                    sized={sized}
+                    selectable={selectableKeys.has(item.key)}
+                    checked={selected.has(item.key)}
+                    // 지금 쓰는 행에만 진행 문구를 넘겨, 진행이 바뀔 때 그 행만 다시 그린다
+                    now={now ? { badge: nowBadge, title: nowText ?? undefined } : undefined}
+                    onToggle={toggle}
+                    onDetail={setDetail}
+                  />
+                );
+              })}
             </TableBody>
           </Table>
         </div>

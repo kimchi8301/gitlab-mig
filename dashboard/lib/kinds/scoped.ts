@@ -21,7 +21,8 @@ const baseOf = (s: Scope, id: number) => `/${s.type}s/${id}`;
 function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
   return {
     async plan(ctx) {
-      const scopes = await ctx.originScopes();
+      // focus는 항목 키의 범위 부분("group:경로"·"project:경로")
+      const scopes = (await ctx.originScopes()).filter((s) => !ctx.focus || ctx.focus.has(`${s.type}:${s.rel}`));
       const perScope = await mapLimit(scopes, 6, async (s) => {
         // 양쪽은 서로 다른 서버라 함께 읽는다
         const [origin, dest] = await Promise.all([
