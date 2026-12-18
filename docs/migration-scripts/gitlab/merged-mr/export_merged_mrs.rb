@@ -26,11 +26,18 @@ uname = ->(u) { u&.username }
 time = ->(t) { t&.utc&.iso8601(3) }
 
 rows = []
+gone_mrs = 0
 scope.find_each do |mr|
   path = mr.target_project.full_path
   next if group.present? && !(path == group || path.start_with?("#{group}/"))
 
   diff = mr.merge_request_diff
+  # SHA는 DB 기록이라 원본 저장소에 커밋이 남아 있는지는 따로 본다(읽기만 함).
+  # 브랜치 force push·삭제 뒤 GC로 지워졌으면 원본에도 없어 소스 싱크로 옮길 수 없다
+  repo = mr.target_project.repository
+  shas = [mr.merge_commit_sha, mr.squash_commit_sha, diff&.base_commit_sha, diff&.start_commit_sha, diff&.head_commit_sha].compact.uniq
+  missing_on_source = shas.reject { |sha| repo.commit(sha) }
+  gone_mrs += 1 if missing_on_source.any?
   notes = mr.notes.where(system: false).order(:created_at, :id).map do |n|
     pos = n.respond_to?(:position) && n.position ? n.position : nil
     {
@@ -65,6 +72,7 @@ scope.find_each do |mr|
     base_commit_sha: diff&.base_commit_sha,
     start_commit_sha: diff&.start_commit_sha,
     head_commit_sha: diff&.head_commit_sha,
+    missing_on_source: missing_on_source,
     labels: mr.labels.map(&:title),
     assignees: mr.assignees.map(&:username),
     reviewers: mr.reviewers.map(&:username),
@@ -77,4 +85,5 @@ end
 File.write(out, JSON.pretty_generate(rows))
 File.chmod(0o600, out)
 puts "병합 MR #{rows.size}건 → #{out} (SINCE=#{since.iso8601}#{group.present? ? ", GROUP=#{group}" : ''})"
+puts "원본 저장소에도 커밋이 없는 MR #{gone_mrs}건(missing_on_source): 대상에서는 변경 내용(diff) 없이 들어감" if gone_mrs.positive?
 puts "제외: 포크에서 온 병합 MR #{forks}건(대상에 포크 프로젝트가 없어 옮기지 않음)" if forks.positive?

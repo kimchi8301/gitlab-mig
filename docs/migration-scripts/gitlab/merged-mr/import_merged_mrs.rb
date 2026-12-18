@@ -65,8 +65,11 @@ data.each do |m|
     missing = []
     problems << "#{tag}: 원래 커밋이 대상에 없어 squash 커밋 #{sq.id[0, 12]} 기준으로 변경 내용 생성(커밋 목록 1개)"
   end
-  problems << "#{tag}: 대상 저장소에 없는 커밋 #{missing.map { |s| s[0, 12] }.join(', ')} → 변경 내용(diff) 없이 넣음" if missing.any?
-  problems << "#{tag}: 병합 커밋 #{merge_sha[0, 12]}이 대상에 없음 → 소스 싱크 먼저 확인" if merge_missing
+  # 원본에서도 지워진 커밋(export의 missing_on_source)은 소스 싱크로 생기지 않는다 → 사유를 나눠 적는다
+  gone = m['missing_on_source'].to_a
+  why = ->(list) { (list - gone).empty? ? '원본에도 없음(지워진 커밋)' : '소스 싱크·archiveMrRefs 먼저 확인' }
+  problems << "#{tag}: 대상 저장소에 없는 커밋 #{missing.map { |s| s[0, 12] }.join(', ')} → 변경 내용(diff) 없이 넣음, #{why.(missing)}" if missing.any?
+  problems << "#{tag}: 병합 커밋 #{merge_sha[0, 12]}이 대상에 없음 → #{why.([merge_sha])}" if merge_missing
 
   if dry
     stats[:would_create] += 1

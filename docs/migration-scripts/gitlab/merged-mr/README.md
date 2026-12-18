@@ -38,6 +38,8 @@
    sudo IN=/tmp/merged_mrs.json SKIP_PROJECTS=grp/app1,old-group gitlab-rails runner /path/import_merged_mrs.rb  # 특정 프로젝트·그룹 제외
    ```
 5. 결과 줄의 `created`·`exists`·`failed`와 경고 목록 확인. 대시보드 MR 탭을 다시 비교해 "동일"인지 확인
+   - export의 SHA는 DB 기록이라 원본 저장소에 커밋이 없어도 JSON에 들어감(브랜치 force push·삭제 뒤 GC로 지워진 경우). export가 MR마다 원본에 없는 SHA를 `missing_on_source`로 적고 건수를 출력함
+   - import 경고가 "원본에도 없음(지워진 커밋)"이면 되살릴 방법이 없음 → MR은 변경 내용(diff) 없이 들어감(정상). "소스 싱크·archiveMrRefs 먼저 확인"이면 대시보드에서 먼저 맞춤
 6. 끝나면 양쪽 `/tmp/merged_mrs.json` 삭제
 
 ## 로컬 검증 (2026-12-17, 원본 CE 17.1.2 → 대상 EE 19.5.4 docker)
