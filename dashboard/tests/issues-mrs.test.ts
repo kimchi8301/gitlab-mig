@@ -344,13 +344,15 @@ describe("병합 MR의 커밋이 원본에 없을 때", () => {
       ),
     );
 
-  it("head·병합 커밋이 모두 원본에 없으면 불필요로 표시한다", async () => {
-    const [e] = await plan({});
-    expect(e.item).toMatchObject({ syncable: false, note: expect.stringMatching(/^불필요\(원본에도 커밋 없음\)/) });
+  it("병합 커밋이 원본에 없거나 어느 브랜치·태그에도 없으면 불필요로 표시한다", async () => {
+    for (const data of [{}, { "/projects/1/repository/commits/bbb/refs": [] }]) {
+      const [e] = await plan(data);
+      expect(e.item).toMatchObject({ syncable: false, note: expect.stringMatching(/^불필요\(원본 브랜치에 커밋 없음\)/) });
+    }
   });
 
-  it("하나라도 남아 있으면 스크립트 안내를 그대로 둔다", async () => {
-    const [e] = await plan({ "/projects/1/repository/commits/bbb": { id: "bbb" } });
+  it("병합 커밋이 브랜치에 남아 있으면 스크립트 안내를 그대로 둔다", async () => {
+    const [e] = await plan({ "/projects/1/repository/commits/bbb/refs": [{ type: "branch", name: "main" }] });
     expect(e.item.note).toMatch(/^병합된 MR은 API로 만들 수 없음/);
   });
 });

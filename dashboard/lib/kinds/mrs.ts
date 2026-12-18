@@ -102,12 +102,13 @@ export const mrs: KindModule<Payload> = {
         const hasBranch = async (client: typeof ctx.dest, id: number, name: string) =>
           (await client.getAll<{ name: string }>(`/projects/${id}/repository/branches`, { search: `^${name}` })).some((b) => b.name === name);
         const destHasBranch = (name: string) => hasBranch(ctx.dest, pair.dest!.id, name);
-        // 병합 MR의 커밋(head·병합·squash)이 원본에 하나도 남아 있지 않으면(force push·브랜치 삭제 뒤 GC) 옮겨도 변경 내용이 없다
-        const commitsGoneAtOrigin = async (o: Mr) => {
-          const shas = [...new Set([o.sha, o.merge_commit_sha, o.squash_commit_sha].filter((x): x is string => !!x))];
-          if (!shas.length) return false;
-          for (const sha of shas) if (await ctx.origin.getOrNull(`/projects/${pair.origin!.id}/repository/commits/${sha}`)) return false;
-          return true;
+        // 병합 결과 커밋(병합 → squash → fast-forward면 head)이 원본의 어느 브랜치·태그에도 없으면 병합 내용이 이력에서 사라진 MR이다
+        // (대상 브랜치 삭제·force push). 커밋은 MR 전용 ref로 서버에 남아 있을 수 있어 존재가 아니라 브랜치·태그 포함 여부로 본다
+        const mergedGoneAtOrigin = async (o: Mr) => {
+          const sha = o.merge_commit_sha || o.squash_commit_sha || o.sha;
+          if (!sha) return false;
+          const refs = await ctx.origin.getOrNull<unknown[]>(`/projects/${pair.origin!.id}/repository/commits/${sha}/refs`, { type: "all" });
+          return !refs?.length;
         };
         const entries = await mapLimit(pairs, 6, async ([o, d]): Promise<Entry<Payload>> => {
           const item = { key: keyOf(o, d), scope: pair.rel, title: `!${o.iid} ${o.title}` };
@@ -115,8 +116,8 @@ export const mrs: KindModule<Payload> = {
             let note: string | undefined;
             if (!pair.dest) note = "대상에 프로젝트 없음: 소스 싱크 먼저";
             else if (o.state === "merged" || o.state === "locked") {
-              note = (await commitsGoneAtOrigin(o))
-                ? "불필요(원본에도 커밋 없음): MR 커밋이 원본에서 지워져 옮겨도 변경 내용이 없음. 기록만 필요하면 merged-mr 스크립트로 옮김"
+              note = (await mergedGoneAtOrigin(o))
+                ? "불필요(원본 브랜치에 커밋 없음): 병합 커밋이 원본의 어느 브랜치·태그에도 없음(대상 브랜치 삭제·force push). 기록만 필요하면 merged-mr 스크립트로 옮김"
                 : "병합된 MR은 API로 만들 수 없음: docs/migration-scripts/gitlab/merged-mr 스크립트로 옮김";
             }
             else if (o.source_project_id !== o.target_project_id) note = "포크에서 온 MR: 수동 처리";
