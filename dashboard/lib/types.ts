@@ -108,6 +108,8 @@ export type Options = {
 export type ToolEndpoint = { url: string; user: string; token: string };
 /** Nexus docker hosted 저장소 하나의 레지스트리 주소(docker 커넥터, 예: http://host:8083). 인증은 연결 쌍의 Nexus 계정을 쓴다 */
 export type DockerRegistry = { repo: string; source: string; target: string };
+/** from: 원본(source) proxy 저장소, to: 대상(target) hosted 저장소 */
+export type ProxyCopy = { from: string; to: string };
 
 /** 도구 연결 쌍. Jenkins는 환경별(dev·stg·prod)로 여러 개를 둘 수 있다 */
 export type ToolPair = {
@@ -118,6 +120,8 @@ export type ToolPair = {
   repositories: string[];
   /** Nexus 전용: docker 저장소별 레지스트리 주소. 없는 저장소는 동기화 불가 안내 항목으로 보인다 */
   dockerRegistries?: DockerRegistry[];
+  /** Nexus 전용: 원본 proxy 저장소의 캐시 파일을 대상 hosted 저장소로 올릴 짝(정방향만). 대상이 외부망에 못 나갈 때 씀 */
+  proxyCopies?: ProxyCopy[];
   /** Nexus 전용: 대상에 새로 만드는 로컬 사용자의 초기 비밀번호(비밀번호는 옮길 수 없음). 저장만 하고 응답에 내려주지 않는다 */
   newUserPassword?: string;
 };
@@ -129,6 +133,7 @@ export type ToolPairPublic = {
   target: ToolEndpointPublic;
   repositories: string[];
   dockerRegistries: DockerRegistry[];
+  proxyCopies: ProxyCopy[];
   /** Nexus 신규 사용자 초기 비밀번호가 저장돼 있는지(값은 내려주지 않음) */
   newUserPasswordSet: boolean;
 };

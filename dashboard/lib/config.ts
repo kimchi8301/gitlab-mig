@@ -6,6 +6,7 @@ import {
   MAX_INTERVAL_MINUTES,
   TOOLS,
   type DockerRegistry,
+  type ProxyCopy,
   type GroupMapping,
   type Options,
   type PublicConfig,
@@ -163,6 +164,7 @@ export type ToolPairInput = {
   target: { url: string; user: string; token?: string };
   repositories?: string[];
   dockerRegistries?: { repo: string; source: string; target: string }[];
+  proxyCopies?: { from: string; to: string }[];
   /** Nexus 신규 사용자 초기 비밀번호. 비우면 기존 값을 유지한다(target URL을 바꾸면 지운다) */
   newUserPassword?: string;
 };
@@ -216,6 +218,8 @@ export function saveToolPairs(tool: Tool, input: ToolPairInput[]): Config {
     const repositories = tool === "nexus" ? [...new Set((p.repositories ?? []).map((r) => String(r).trim()).filter(Boolean))] : [];
     const pair: ToolPair = { name, source: side("source"), target: side("target"), repositories };
     if (dockerRegistries.length) pair.dockerRegistries = dockerRegistries;
+    const proxyCopies = tool === "nexus" ? checkProxyCopies(name, p.proxyCopies) : [];
+    if (proxyCopies.length) pair.proxyCopies = proxyCopies;
     if (tool === "nexus") {
       // 저장된 초기 비밀번호가 다른 대상 서버로 가지 않게, target URL이 바뀌면 다시 입력받는다
       const pw = typeof p.newUserPassword === "string" && p.newUserPassword ? p.newUserPassword : old?.target.url === pair.target.url ? old?.newUserPassword : undefined;
@@ -240,6 +244,21 @@ function checkDockerRegistries(name: string, input: ToolPairInput["dockerRegistr
       repos.add(repo);
       return { repo, source: checkToolUrl(r.source, `${name} ${repo} source 레지스트리`), target: checkToolUrl(r.target, `${name} ${repo} target 레지스트리`) };
     });
+}
+
+/** proxy 캐시 복사 짝 검사. 양쪽 이름이 있어야 하고, 같은 원본 proxy는 한 번만 쓴다(항목 키가 원본 저장소 이름이라) */
+function checkProxyCopies(name: string, input: ToolPairInput["proxyCopies"]): ProxyCopy[] {
+  if (input !== undefined && !Array.isArray(input)) throw new Error(`${name} proxy 캐시 복사 목록은 배열이어야 합니다.`);
+  const seen = new Set<string>();
+  return (input ?? []).map((c) => {
+    const from = String(c?.from ?? "").trim();
+    const to = String(c?.to ?? "").trim();
+    if (!from || !to) throw new Error(`${name} proxy 캐시 복사는 "원본proxy=대상hosted" 형식으로 입력하세요.`);
+    if (/[/:]/.test(from + to)) throw new Error(`${name} 저장소 이름에 / 나 : 를 쓸 수 없습니다: ${from}=${to}`);
+    if (seen.has(from)) throw new Error(`${name} proxy 캐시 복사의 원본 저장소가 겹칩니다: ${from}`);
+    seen.add(from);
+    return { from, to };
+  });
 }
 
 export function publicConfig(cfg: Config): PublicConfig {
@@ -268,5 +287,6 @@ const publicPair = (p: ToolPair) => ({
   target: publicEndpoint(p.target),
   repositories: p.repositories,
   dockerRegistries: p.dockerRegistries ?? [],
+  proxyCopies: p.proxyCopies ?? [],
   newUserPasswordSet: !!p.newUserPassword,
 });

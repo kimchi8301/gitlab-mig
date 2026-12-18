@@ -60,7 +60,7 @@ DX_SOURCE_URL  DX_SOURCE_TOKEN  DX_TARGET_URL  DX_TARGET_TOKEN
 | 계정 | 관리자 계정 + API 토큰 | 원본 읽기·대상 쓰기 권한 계정 + 비밀번호(사용자 토큰) |
 | 비교 단위 | job·폴더의 config.xml (폴더는 하위까지), 플러그인 버전, 고정 에이전트 노드·최상위 뷰의 config.xml | 같은 이름 hosted 저장소의 파일 SHA-1, docker는 이미지:태그의 매니페스트 digest |
 | 동기화 | 없으면 생성(상위 폴더 포함), 다르면 config.xml 갱신. 플러그인은 대상 업데이트 센터로 설치 요청 | 원본 파일을 대상 같은 경로에 PUT (maven2·raw), npm·pypi는 components API, docker는 레지스트리 API로 blob·매니페스트 복사. 저장소 정의·privilege·역할·로컬 사용자·realm·익명 접근은 설정 항목으로 생성·갱신 |
-| 옮기지 않음 | 사용자·API 토큰·자격증명, 전역 설정, 기본 노드·클라우드 노드, All 뷰·폴더 안 뷰 | 비밀번호·토큰, LDAP 등 외부 사용자, nuget·rubygems·helm·r 등 업로드 미지원 형식, proxy·group 저장소의 파일, docker OCI 형식, blob store·콘텐츠 셀렉터·cleanup 정책·태스크 |
+| 옮기지 않음 | 사용자·API 토큰·자격증명, 전역 설정, 기본 노드·클라우드 노드, All 뷰·폴더 안 뷰 | 비밀번호·토큰, LDAP 등 외부 사용자, nuget·rubygems·helm·r 등 업로드 미지원 형식, group 저장소의 파일, proxy 캐시(복사 짝을 적지 않은 것), docker OCI 형식, blob store·콘텐츠 셀렉터·cleanup 정책·태스크 |
 
 - 대상에만 있는 job·파일은 지우지 않습니다. 동기화 스위치·충돌 제외는 GitLab과 같고, 실행은 도구별 구역에서 따로 돕니다(아래 "실행 구역과 부하 제한")(기준선 파일 `data/baseline-jenkins.json`·`baseline-nexus.json`).
 - **기준선이 없는 "다름"은 충돌**로 둡니다. 어느 쪽이 바뀐 것인지 알 수 없어서입니다. 확인한 뒤 "기준선 없음 N건 선택"으로 골라 쓰거나, 아래 절차로 기준선을 잡습니다.
@@ -77,7 +77,8 @@ DX_SOURCE_URL  DX_SOURCE_TOKEN  DX_TARGET_URL  DX_TARGET_TOKEN
 - **pypi 저장소**: `packages/` 아래 배포 파일(`.whl`·`.tar.gz`·`.tgz`·`.tar.bz2`·`.zip`·`.egg`)만 비교합니다. `simple/` 인덱스 등은 Nexus가 만들어 비교하지 않습니다. 원본에서 받아 대상 `POST /service/rest/v1/components?repository=<저장소>`(`pypi.asset`, 원본 파일 이름 그대로)로 올리고, 대상 같은 경로의 SHA-1이 원본과 같은지 다시 확인합니다. 패키지 메타데이터의 이름·버전으로 대상 경로가 달라지면 실패로 표시됩니다.
 - hosted 저장소에서 원본에 비교할 파일이 하나도 없으면 저장소 안내 한 줄("같음", 동일 항목 표시를 켜면 보임)로 사유를 남깁니다: "원본 저장소에 파일 없음"(group은 묶어 보여 주기만 하고 proxy 캐시는 옮기지 않음) 또는 "원본 파일 N건이 모두 패키지 파일 경로가 아니라 제외됨(예: 경로)".
 - npm·pypi 파일은 대시보드 서버의 임시 폴더에 받아(메모리에 올리지 않음) 크기를 붙여 스트림으로 올리고 바로 지웁니다. 그래서 가장 큰 파일만큼 임시 폴더 여유 공간이 필요합니다. 내려받기는 10분 무전송이면 끊고, 업로드는 10분 + 초당 100KB 기준 시간을 넘으면 끊습니다.
-- proxy·group 저장소의 파일은 비교·동기화하지 않습니다(캐시·묶음이라 대상이 원격·구성원에서 다시 받음). 저장소 정의만 설정 항목으로 옮기고, 연결 설정 저장소 목록에 적으면 "hosted 저장소가 아님" 안내 항목만 나옵니다.
+- proxy·group 저장소의 파일은 기본으로 비교·동기화하지 않습니다(캐시·묶음이라 대상이 원격·구성원에서 다시 받음). 저장소 정의만 설정 항목으로 옮기고, 연결 설정 저장소 목록에 적으면 "hosted 저장소가 아님" 안내 항목만 나옵니다.
+- **proxy 캐시 복사**: 대상이 외부망(pypi.org 등)에 못 나가면 연결 설정 "proxy 캐시 → 대상 hosted 복사"에 `원본proxy=대상hosted`(예: `pypi-proxy=pypi-hosted`)를 적습니다. 정방향 비교에서 원본 proxy에 받아 둔 파일을 `<proxy> → <hosted>` 범위로 보여 주고, 위 hosted 규칙(maven2·raw PUT, npm·pypi components API)으로 대상 hosted에 올립니다. pypi는 proxy·hosted 경로 규칙이 다를 수 있어 파일 이름으로 짝짓고, 올린 뒤 대상 경로가 원본과 다르면 다음 비교에서 확인합니다. maven 메타데이터는 옮기지 않습니다. 대상 hosted는 미리 있어야 하며, 대상 group 멤버에 그 hosted를 넣어야 빌드가 group으로 받습니다. 대상 hosted 쪽만 있는 파일은 이 범위에 보이지 않습니다.
 - **maven SNAPSHOT**: 경로 PUT으로 올리고 원본 `maven-metadata.xml`도 함께 옮깁니다. 같은 실행에서 SNAPSHOT 파일을 올렸는데 그 버전의 메타데이터를 옮기지 못했고(충돌·실패·미룸·원본에 없음) 대상 메타데이터가 원본과 다르면, 실행 끝에 그 GAV 범위로 `Repair - Rebuild Maven repository metadata` 태스크를 만들어 실행·완료 대기 후 지웁니다(결과에 "메타데이터 재빌드" 줄). 대상에 태스크 생성 REST가 없으면(3.70 미만) 수동 실행 안내로 실패 처리합니다. 재빌드한 메타데이터는 원본과 글자가 달라 다음 비교에서 "다름"(기준선 없음 충돌)으로 보일 수 있습니다.
 - **Nexus 설정 항목**(범위 `(설정)`, 항목 종류 필터 `설정·저장소`·`설정·privilege`·`설정·역할`·`설정·사용자`·`설정·realm`·`설정·익명 접근`): 파일과 함께 기본 비교에 들어갑니다.
   - 읽기: 공개 REST를 먼저 쓰고, 3.18.1처럼 없으면(404) UI 조회 RPC(`POST /service/extdirect`, `coreui_Repository`·`coreui_Privilege`·`coreui_Role`·`coreui_RealmSettings`·`coreui_AnonymousSettings`의 read만)로 읽습니다. 사용자는 `GET /service/rest/beta/security/users`. 원본에는 GET·HEAD·ExtDirect read만 보냅니다.

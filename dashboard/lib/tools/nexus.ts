@@ -25,6 +25,8 @@ import { rebuildSnapshots, type Written } from "./nexus-rebuild";
  * - docker 저장소는 레지스트리 API로 태그 단위 비교·복사한다(nexus-docker.ts)
  * - 저장소 정의·privilege·역할·로컬 사용자·realm·익명 접근은 설정 항목으로 비교·생성·갱신한다(nexus-config.ts). 토큰은 옮기지 않는다
  * - 대상에만 있는 파일·설정은 건드리지 않는다
+ * - proxy 캐시 복사(`proxyCopies`, 정방향만): 원본 proxy 저장소에 받아 둔 파일을 대상 hosted 저장소에 올린다(대상이 외부망에 못 나갈 때).
+ *   pypi는 proxy와 hosted의 경로 규칙이 다를 수 있어 파일 이름으로 짝짓는다. maven 메타데이터는 proxy가 원격에서 받은 것이라 옮기지 않는다
  * - maven2 의 체크섬 파일(.md5·.sha1 등)은 Nexus가 만들어 주므로 비교하지 않는다(raw 는 올린 파일이라 비교한다)
  */
 
@@ -34,7 +36,8 @@ type Asset = { path: string; sha1?: string; md5?: string; size?: number };
  * plannedDest: 비교 때 본 대상 체크섬(없으면 null). 쓰기 직전에 다시 확인한다.
  * 메타데이터는 작은 파일이라 내려받아 비교하고, 내용 파일은 HEAD(있는지)와 검색 API 체크섬(다름일 때만)으로 비교한다(큰 파일을 내려받지 않게)
  */
-type Payload = { repo: string; format?: string; path: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean }; docker?: DockerInfo; config?: ConfigInfo };
+/** repo: 쓸 대상 저장소, path: 원본 경로. from·destPath: proxy 캐시 복사일 때 원본 저장소와(다르면) 대상 경로 */
+type Payload = { repo: string; format?: string; path: string; from?: string; destPath?: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean }; docker?: DockerInfo; config?: ConfigInfo };
 
 /** 경로에 PUT 해서 올릴 수 있는 형식 */
 export const PUT_FORMATS = new Set(["maven2", "raw"]);
@@ -176,12 +179,12 @@ export async function findAsset(http: ToolHttp, repo: string, format: string, pa
  * 고른 경로들만 양쪽에서 찾는다. 어느 쪽이든 판단할 수 없는 경로가 있으면(검색 색인 지연, 찾을 수 없는 형식) undefined → 목록 전체를 읽는다.
  * 원본에 없는 경로도 목록으로 다시 확인한다
  */
-async function findAssets(ctx: ToolCtx, repo: Repo, destUsable: boolean, paths: string[]): Promise<{ origin: Asset[]; dest: Asset[] } | undefined> {
+async function findAssets(ctx: ToolCtx, repo: Repo, destName: string, destUsable: boolean, paths: string[]): Promise<{ origin: Asset[]; dest: Asset[] } | undefined> {
   // 찾을 방법이 없는 경로가 하나라도 있으면 검색을 보내지 않고 바로 목록 전체로 넘어간다
   if (paths.some((p) => !searchQueries(repo.format, p))) return undefined;
   const [o, d] = await Promise.all([
     findMany(ctx.origin, repo.name, repo.format, paths),
-    destUsable ? findMany(ctx.dest, repo.name, repo.format, paths) : Promise.resolve(paths.map(() => null)),
+    destUsable ? findMany(ctx.dest, destName, repo.format, paths) : Promise.resolve(paths.map(() => null)),
   ]);
   if (o.some((a) => !a) || d.some((a) => a === undefined)) return undefined;
   return { origin: o as Asset[], dest: d.filter((a): a is Asset => !!a) };
@@ -245,22 +248,36 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
   for (const name of wanted) {
     const o = originByName.get(name);
     if (!o) notes.push(repoItem(name, destByName.has(name) ? "extra" : "missing", `원본(${ctx.origin.side})에 저장소 없음`));
-    else if (o.type !== "hosted") notes.push(repoItem(name, "missing", `hosted 저장소가 아님(${o.type}): 파일은 비교·동기화하지 않음(proxy·group은 저장소 정의만 설정 항목으로 동기화)`));
+    else if (o.type !== "hosted" && !ctx.pair.proxyCopies?.some((c) => c.from === name)) {
+      notes.push(repoItem(name, "missing", `hosted 저장소가 아님(${o.type}): 파일은 비교·동기화하지 않음(proxy 캐시는 연결 설정의 proxy 캐시 복사로 대상 hosted에 올림)`));
+    }
   }
-  const repos = originRepos
+  // 비교 작업: hosted 저장소는 같은 이름끼리, proxy 캐시 복사는 원본 proxy → 대상 hosted
+  type Job = { repo: Repo; dest: string; copy: boolean };
+  const jobs: Job[] = originRepos
     .filter((r) => r.type === "hosted" && (!wanted.size || wanted.has(r.name)) && (!onlyRepos || onlyRepos.has(r.name)))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((repo) => ({ repo, dest: repo.name, copy: false }));
+  for (const c of ctx.pair.proxyCopies ?? []) {
+    if (onlyRepos && !onlyRepos.has(c.from)) continue;
+    const o = originByName.get(c.from);
+    if (ctx.direction !== "forward") notes.push(repoItem(c.from, "same", `proxy 캐시 복사(→ ${c.to})는 정방향에서만 함`));
+    else if (!o) notes.push(repoItem(c.from, "missing", `proxy 캐시 복사: 원본(${ctx.origin.side})에 저장소 없음`));
+    else if (o.type !== "proxy") notes.push(repoItem(c.from, "missing", `proxy 캐시 복사: proxy 저장소가 아님(${o.type})`));
+    else if (o.format === "docker") notes.push(repoItem(c.from, "missing", "proxy 캐시 복사: docker는 지원하지 않음(docker hosted 저장소로 옮김)"));
+    else jobs.push({ repo: o, dest: c.to, copy: true });
+  }
 
-  const perRepo = await mapLimit(repos, REPO_PARALLEL, async (repo) => {
-    const destRepo = destByName.get(repo.name);
+  const perRepo = await mapLimit(jobs, REPO_PARALLEL, async ({ repo, dest: destName, copy }) => {
+    const destRepo = destByName.get(destName);
     const destUsable = destRepo?.type === "hosted" && destRepo.format === repo.format;
     const onlyPaths = only ? [...only].filter((k) => k.startsWith("asset:") && repoOfKey(k) === repo.name).map((k) => k.slice(`asset:${repo.name}/`.length)) : null;
     // 고른 메타데이터의 디렉터리(와 하위 버전 디렉터리) 항목은 고르지 않았어도 남긴다. 실행기의 hold가 대상에 없는 내용 파일을 보고 메타데이터를 미룬다
     const metaDirs = (onlyPaths ?? []).filter(isMetadata).map(dirOf);
     const keep = (path: string) => only?.has(keyOf(repo.name, path)) || metaDirs.some((d) => !d || path.startsWith(`${d}/`));
     let blocked: string | undefined;
-    if (!destRepo) blocked = "대상에 같은 이름의 저장소 없음: 저장소 정의(설정·저장소) 항목을 먼저 동기화하세요";
-    else if (!destUsable) blocked = `대상 저장소 유형이 다름: ${destRepo.format}/${destRepo.type}`;
+    if (!destRepo) blocked = copy ? `대상에 hosted 저장소 ${destName} 없음: 먼저 만드세요` : "대상에 같은 이름의 저장소 없음: 저장소 정의(설정·저장소) 항목을 먼저 동기화하세요";
+    else if (!destUsable) blocked = `대상 저장소${copy ? ` ${destName}` : ""} 유형이 다름: ${destRepo.format}/${destRepo.type}`;
     else if (!UPLOAD_FORMATS.has(repo.format) && repo.format !== "docker") blocked = `${repo.format} 형식은 자동 업로드를 지원하지 않음(수동 이관)`;
     if (repo.format === "docker") {
       // docker는 파일 목록 대신 레지스트리 API(docker 커넥터 주소)로 태그를 비교한다
@@ -276,13 +293,15 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
     let dest: Asset[];
     const originStats: AssetStats = { total: 0, excluded: 0 };
     try {
-      const found = onlyPaths ? await findAssets(ctx, repo, destUsable, onlyPaths) : undefined;
+      // pypi 복사는 키가 파일 이름이라 검색으로 찾지 않고 목록을 읽는다
+      const found = onlyPaths && !(copy && repo.format === "pypi") ? await findAssets(ctx, repo, destName, destUsable, onlyPaths) : undefined;
       [origin, dest] = found
         ? [found.origin, found.dest]
         : await Promise.all([
             listAssets(ctx.origin, repo.name, repo.format, originStats),
-            destUsable ? listAssets(ctx.dest, repo.name, repo.format) : Promise.resolve([]),
+            destUsable ? listAssets(ctx.dest, destName, repo.format) : Promise.resolve([]),
           ]);
+      if (copy) origin = origin.filter((a) => !isMetadata(a.path));
     } catch (e) {
       // 저장소 하나의 목록을 못 읽었다고 비교 전체를 멈추지 않는다. 동기화 스위치를 꺼 끊긴 것은 그대로 올린다
       if (e instanceof ToolError && e.status === STOP_STATUS) throw e;
@@ -292,13 +311,18 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
     const emptyNote: Entry<Payload>[] = [];
     if (!only && !origin.length) {
       const why = !originStats.total
-        ? "원본 저장소에 파일 없음(group은 묶어 보여 주기만 하고, proxy 캐시의 파일은 옮기지 않음)"
+        ? copy
+          ? "원본 proxy 캐시에 파일 없음"
+          : "원본 저장소에 파일 없음(group은 묶어 보여 주기만 함. proxy 캐시는 연결 설정의 proxy 캐시 복사로 옮김)"
         : `원본 파일 ${originStats.total}건이 모두 패키지 파일 경로가 아니라 제외됨(예: ${originStats.sample})`;
       // 할 일이 없는 안내라 "같음"으로 둔다(대상에 없음 건수를 부풀리지 않게). "동일 항목 표시"를 켜면 보인다
       emptyNote.push(repoItem(repo.name, "same", why));
     }
-    return [...emptyNote, ...pairByKey(origin, dest, (a) => a.path)
-      .filter((p) => !only || keep(p.key))
+    // pypi 복사는 파일 이름(배포 파일 이름은 PyPI 전체에서 하나뿐)으로, 나머지는 경로로 짝짓는다
+    const pairKey = copy && repo.format === "pypi" ? (a: Asset) => a.path.slice(a.path.lastIndexOf("/") + 1) : (a: Asset) => a.path;
+    return [...emptyNote, ...pairByKey(origin, dest, pairKey)
+      // 복사는 대상 hosted 의 다른 파일(원본 hosted 에서 온 것 등)을 보이지 않는다
+      .filter((p) => (!copy || p.origin) && (!only || keep(p.key)))
       .map((p): Entry<Payload> => {
         const changes: Change[] = [];
         let note = p.origin ? blocked : undefined;
@@ -320,10 +344,10 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
         return {
           item: {
             key: keyOf(repo.name, p.key),
-            scope: repo.name,
+            scope: copy ? `${repo.name} → ${destName}` : repo.name,
             // 화면에서 Nexus 저장소 탐색 화면으로 연다
             scopeRel: `#browse/browse:${repo.name}`,
-            title: p.key,
+            title: p.origin?.path ?? p.key,
             size: p.origin?.size ?? p.dest?.size,
             type: extOf(p.key),
             status: statusOf(p, changes),
@@ -332,9 +356,10 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
             note,
           },
           payload: {
-            repo: repo.name,
+            repo: destName,
             format: repo.format,
-            path: p.key,
+            path: p.origin?.path ?? p.key,
+            ...(copy ? { from: repo.name, ...(p.dest && p.dest.path !== p.origin?.path ? { destPath: p.dest.path } : {}) } : {}),
             plannedDest: p.dest ?? null,
             has: { sha1: !!p.origin?.sha1, md5: !!p.origin?.md5 },
           },
@@ -424,7 +449,7 @@ const uploadTimeoutMs = (size: number) => SMALL_FILE_TIMEOUT_MS + Math.ceil(size
  * 패키지 파일(npm·pypi)을 원본에서 받아 대상 components API로 올리고, 대상 같은 경로의 체크섬이 원본과 같은지 확인한다.
  * 큰 파일이 메모리에 올라가지 않게 임시 파일로 받은 뒤 파일 기반 Blob(크기를 알아 Content-Length를 붙여 스트림으로 보냄)으로 올리고 지운다
  */
-async function uploadComponent(ctx: ToolCtx, format: string, repo: string, path: string, url: string): Promise<{ sha1: string; md5: string }> {
+async function uploadComponent(ctx: ToolCtx, format: string, repo: string, path: string, url: string, destUrl: string, copy: boolean): Promise<{ sha1: string; md5: string; unchecked?: boolean }> {
   const spec = COMPONENT_UPLOAD[format];
   const dir = await mkdtemp(join(tmpdir(), "dx-nexus-"));
   const w = transferWatch();
@@ -446,7 +471,9 @@ async function uploadComponent(ctx: ToolCtx, format: string, repo: string, path:
     w.stop();
     await rm(dir, { recursive: true, force: true });
   }
-  const now = await checksumOf(ctx, url);
+  const now = await checksumOf(ctx, destUrl);
+  // proxy 캐시 복사는 hosted 경로 규칙이 proxy와 다를 수 있다. 다음 비교가 파일 이름으로 다시 확인한다
+  if (!now && copy) return { ...sums, unchecked: true };
   if (!now) throw new Error(`업로드 후 대상 같은 경로에 파일이 없음(${spec.hint})`);
   if (now.sha1 !== sums.sha1) throw new Error(`업로드 후 대상 체크섬(${now.sha1!.slice(0, 12)})이 원본(${sums.sha1.slice(0, 12)})과 다름`);
   return sums;
@@ -464,7 +491,9 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     if (p.docker) return writeDocker(ctx, entry as Entry<Payload & { format: string; docker: DockerInfo }>);
     // 화면 상단과 표에 지금 쓰는 파일을 보여 준다
     reportRun(0, `${p.repo} · ${p.path}`, item.key);
-    const url = assetUrl(p.repo, p.path);
+    // url: 대상 경로(메타데이터·쓰기 전 확인·PUT), srcUrl: 원본 경로(proxy 캐시 복사면 원본 proxy 저장소)
+    const url = assetUrl(p.repo, p.destPath ?? p.path);
+    const srcUrl = assetUrl(p.from ?? p.repo, p.path);
     if (isMetadata(p.path)) {
       // 저장소 루트 메타데이터(dir "")는 범위가 저장소 이름이라 그 저장소의 모든 하위 실패에 막힌다
       const dir = scopeOf(p.repo, dirOf(p.path));
@@ -483,7 +512,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       if (item.status === "different") {
         if (!exists) throw new Error("비교 이후 대상에서 사라져 쓰지 않음(다시 비교 후 실행)");
         // 검색으로 판단할 수 없으면(찾을 수 없는 경로·색인 지연) 내려받아 체크섬을 본다(상한을 넘으면 쓰지 않음)
-        const found = await findAsset(ctx.dest, p.repo, p.format ?? "", p.path);
+        const found = await findAsset(ctx.dest, p.repo, p.format ?? "", p.destPath ?? p.path);
         const now = found === undefined ? await checksumOf(ctx, url, RECHECK_MAX_BYTES) : found;
         if (!now || !p.plannedDest || checksumDiff(p.plannedDest, now) !== null) {
           throw new Error("비교 이후 대상 파일이 바뀌어 쓰지 않음(다시 비교 후 실행)");
@@ -493,7 +522,12 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     let sums: { sha1: string; md5: string };
     if (p.format && COMPONENT_UPLOAD[p.format]) {
       try {
-        sums = await uploadComponent(ctx, p.format, p.repo, p.path, url);
+        const up = await uploadComponent(ctx, p.format, p.repo, p.path, srcUrl, url, !!p.from);
+        sums = up;
+        if (up.unchecked) {
+          entry.after = undefined;
+          return "업로드(대상 경로가 원본 proxy와 달라 다음 비교에서 확인)";
+        }
       } catch (e) {
         if (e instanceof ToolError && e.status === 400 && item.status === "different") {
           e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
@@ -506,7 +540,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     }
     const w = transferWatch();
     try {
-      const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: w.signal }))!;
+      const src = (await ctx.origin.request("GET", srcUrl, { timeoutMs: 0, signal: w.signal }))!;
       w.touch();
       const total = Number(src.headers.get("content-length")) || 0;
       const h = hashing(src.body, (n) => w.progress(n, total));

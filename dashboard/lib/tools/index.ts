@@ -148,8 +148,8 @@ const afterSync = (ga.__dxToolAfterSync ??= new Map());
  * 토큰 원문이 키(메모리의 Map 키)에 남지 않게 설정 전체를 해시한 지문을 쓴다
  */
 const viewKey = (ctx: ToolCtx) => {
-  const { source, target, repositories, dockerRegistries } = ctx.pair;
-  const print = createHash("sha256").update(JSON.stringify([source, target, repositories, dockerRegistries ?? []])).digest("hex");
+  const { source, target, repositories, dockerRegistries, proxyCopies } = ctx.pair;
+  const print = createHash("sha256").update(JSON.stringify([source, target, repositories, dockerRegistries ?? [], proxyCopies ?? []])).digest("hex");
   return `${ctx.tool}|${ctx.pair.name}|${ctx.direction}|${print}`;
 };
 

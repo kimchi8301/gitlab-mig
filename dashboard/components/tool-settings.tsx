@@ -16,6 +16,8 @@ type Draft = {
   target: { url: string; user: string; token: string };
   repositories: string;
   dockerRegistries: DockerRegistry[];
+  /** "원본proxy=대상hosted" 쉼표 구분 */
+  proxyCopies: string;
   /** Nexus 신규 사용자 초기 비밀번호. 비우면 저장된 값 유지 */
   newUserPassword: string;
 };
@@ -41,6 +43,7 @@ const toDraft = (p: ToolPairPublic): Draft => ({
   target: { url: p.target.url, user: p.target.user, token: "" },
   repositories: p.repositories.join(", "),
   dockerRegistries: p.dockerRegistries,
+  proxyCopies: p.proxyCopies.map((c) => `${c.from}=${c.to}`).join(", "),
   newUserPassword: "",
 });
 
@@ -66,6 +69,10 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
             target: d.target,
             repositories: d.repositories.split(/[,\s]+/).filter(Boolean),
             dockerRegistries: d.dockerRegistries,
+            proxyCopies: d.proxyCopies
+              .split(/[,\s]+/)
+              .filter(Boolean)
+              .map((s) => ({ from: s.split("=")[0] ?? "", to: s.split("=")[1] ?? "" })),
             ...(tool === "nexus" ? { newUserPassword: d.newUserPassword } : {}),
           })),
         },
@@ -157,6 +164,15 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
                   value={d.repositories}
                   onChange={(e) => update(i, (x) => ({ ...x, repositories: e.target.value }))}
                 />
+                <Label htmlFor={`${tool}-${i}-proxycopy`} className="mt-2 text-xs">
+                  proxy 캐시 → 대상 hosted 복사 (원본proxy=대상hosted, 쉼표 구분. 원본 proxy에 받아 둔 파일을 대상 hosted에 올림, 정방향만)
+                </Label>
+                <Input
+                  id={`${tool}-${i}-proxycopy`}
+                  placeholder="pypi-proxy=pypi-hosted, npm-proxy=npm-private"
+                  value={d.proxyCopies}
+                  onChange={(e) => update(i, (x) => ({ ...x, proxyCopies: e.target.value }))}
+                />
                 <span className="mt-2 text-xs">docker 저장소 레지스트리 주소 (docker 커넥터, 계정은 위 Nexus 계정을 씀. 추가·변경하면 비밀번호 다시 입력)</span>
                 {d.dockerRegistries.map((r, k) => {
                   const setReg = (patch: Partial<DockerRegistry>) =>
@@ -222,7 +238,7 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
             onClick={() =>
               setDrafts([
                 ...drafts,
-                { name: "", source: { url: "", user: "", token: "" }, target: { url: "", user: "", token: "" }, repositories: "", dockerRegistries: [], newUserPassword: "" },
+                { name: "", source: { url: "", user: "", token: "" }, target: { url: "", user: "", token: "" }, repositories: "", dockerRegistries: [], proxyCopies: "", newUserPassword: "" },
               ])
             }
           >

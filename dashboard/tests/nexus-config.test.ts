@@ -432,6 +432,55 @@ describe("Nexus pypi", () => {
     expect(tgt.uploads).toEqual([]);
   });
 
+  describe("proxy 캐시 복사", () => {
+    const copySetup = async (direction: "forward" | "reverse" = "forward") => {
+      const s = await setup({ repositories: ["pypi-hosted"], proxyCopies: [{ from: "pypi-proxy", to: "pypi-hosted" }] }, direction);
+      s.src.repos = [xo("pypi-proxy", "pypi", "proxy", {}), xo("pypi-hosted", "pypi", "hosted", {})];
+      s.tgt.repos = [{ name: "pypi-hosted", format: "pypi", type: "hosted" }];
+      return s;
+    };
+
+    it("원본 proxy 캐시 파일을 파일 이름으로 대상 hosted와 짝지어 비교하고 대상 hosted에 올린다", async () => {
+      const { src, tgt, ctx } = await copySetup();
+      // proxy 경로 규칙이 hosted와 달라도 파일 이름으로 짝짓는다
+      src.files.set("pypi-proxy/packages/ab/cd/fastapi-0.1-py3-none-any.whl", Buffer.from("fastapi/0.1|휠"));
+      src.files.set("pypi-proxy/packages/anyio/4.0/anyio-4.0.tar.gz", Buffer.from("anyio/4.0|sdist"));
+      tgt.files.set("pypi-hosted/packages/anyio/4.0/anyio-4.0.tar.gz", Buffer.from("anyio/4.0|sdist"));
+      tgt.files.set("pypi-hosted/packages/other/1.0/other-1.0.tar.gz", Buffer.from("대상 hosted 의 다른 파일"));
+      const { items } = await runToolDiff(ctx());
+      const files = items.filter((i) => i.key.startsWith("asset:pypi-proxy/"));
+      expect(files.map((i) => [i.title, i.scope, i.status, i.syncable])).toEqual([
+        ["packages/ab/cd/fastapi-0.1-py3-none-any.whl", "pypi-proxy → pypi-hosted", "missing", true],
+        ["packages/anyio/4.0/anyio-4.0.tar.gz", "pypi-proxy → pypi-hosted", "same", true],
+      ]);
+      const res = await executeTool(ctx(), files.filter((i) => i.status === "missing").map((i) => i.key));
+      expect(res).toMatchObject({ ok: 1, failed: 0 });
+      expect(src.log).toContain("GET /repository/pypi-proxy/packages/ab/cd/fastapi-0.1-py3-none-any.whl");
+      expect(tgt.log).toContain("POST /service/rest/v1/components?repository=pypi-hosted");
+      expect(tgt.files.get("pypi-hosted/packages/fastapi/0.1/fastapi-0.1-py3-none-any.whl")).toEqual(Buffer.from("fastapi/0.1|휠"));
+      const again = await runToolDiff(ctx());
+      expect(again.items.find((i) => i.key.startsWith("asset:pypi-proxy/") && i.key.endsWith("fastapi-0.1-py3-none-any.whl"))?.status).toBe("same");
+    });
+
+    it("역방향에서는 복사하지 않고 안내만 한다", async () => {
+      const { src, ctx } = await copySetup("reverse");
+      src.files.set("pypi-proxy/packages/a/1/a-1.tar.gz", Buffer.from("a/1|x"));
+      const { items } = await runToolDiff(ctx());
+      expect(items.some((i) => i.key.startsWith("asset:pypi-proxy/"))).toBe(false);
+    });
+
+    it("원본이 proxy가 아니거나 대상 hosted가 없으면 쓸 수 없음으로 둔다", async () => {
+      const { src, tgt, ctx } = await copySetup();
+      src.files.set("pypi-proxy/packages/a/1/a-1.tar.gz", Buffer.from("a/1|x"));
+      tgt.repos = [];
+      const { items } = await runToolDiff(ctx());
+      expect(items.find((i) => i.key.startsWith("asset:pypi-proxy/"))).toMatchObject({ syncable: false, note: expect.stringContaining("pypi-hosted 없음") });
+      src.repos = [xo("pypi-proxy", "pypi", "group", {})];
+      const r2 = await runToolDiff(ctx());
+      expect(r2.items.find((i) => i.key === "repo:pypi-proxy")?.note).toContain("proxy 저장소가 아님");
+    });
+  });
+
   it("proxy·group 저장소는 파일을 비교하지 않고 안내 항목만 낸다", async () => {
     const { src, ctx } = await setup({ repositories: ["pypi-proxy", "pypi-group"] });
     src.repos = [xo("pypi-proxy", "pypi", "proxy", {}), xo("pypi-group", "pypi", "group", {})];
@@ -440,7 +489,7 @@ describe("Nexus pypi", () => {
     expect(items.filter((i) => i.key.startsWith("asset:"))).toEqual([]);
     const notes = items.filter((i) => i.key.startsWith("repo:"));
     expect(notes.map((i) => i.key).sort()).toEqual(["repo:pypi-group", "repo:pypi-proxy"]);
-    for (const n of notes) expect(n.note).toContain("proxy·group은 저장소 정의만");
+    for (const n of notes) expect(n.note).toContain("hosted 저장소가 아님");
   });
 });
 

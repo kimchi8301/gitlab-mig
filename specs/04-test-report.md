@@ -353,3 +353,10 @@
 - 단위 테스트 `tests/nexus-config.test.ts` 추가분 5건(가짜 Nexus http 서버): `simple/` 인덱스 제외·배포 파일만 비교, `pypi.asset` 필드·원본 파일 이름·Content-Length 붙은 업로드와 재확인·재비교 동일, 업로드 후 같은 경로에 없으면 실패, 비교 이후 대상에 생긴 파일은 올리지 않음(쓰기 직전 재확인), proxy·group은 파일 비교 없이 안내 항목만
 - 전체: vitest 38파일 346건 통과, `tsc --noEmit` 통과, `npm run lint` 통과
 - 확인하지 못한 것: 실 Nexus(3.18.1 원본·3.98 대상)에서 pypi 경로 형식·이름 정규화·HEAD 응답·재배포 거부 상태 코드, 브라우저 화면, e2e 미실행
+
+## Nexus proxy 캐시 → 대상 hosted 복사 (2026-12-19)
+- 배경: 원본 pypi-group 화면에는 패키지가 보이나 대상은 비어 있음. 원본 pypi-hosted에는 `simple/` 인덱스뿐이고 패키지는 원본 pypi-proxy 캐시에 있음. 대상은 외부망에 못 나가 proxy가 채워지지 않음
+- 수정: 연결 설정 `proxyCopies`(`원본proxy=대상hosted`) 추가. 정방향에서 원본 proxy 캐시 파일을 대상 hosted에 기존 업로드 규칙으로 올림. pypi는 파일 이름으로 짝지음, maven 메타데이터 제외, 역방향·proxy 아님·docker는 안내 항목
+- 단위 테스트 `tests/nexus-config.test.ts` 추가분 3건: 파일 이름 짝짓기·원본 proxy에서 받아 대상 hosted 업로드·재비교 같음, 역방향 미복사, 대상 hosted 없음·proxy 아님 안내
+- 전체: vitest 38파일 351건 통과, `tsc --noEmit` 통과, `npm run lint` 통과
+- 확인하지 못한 것: 실 Nexus 3.18.1 proxy 캐시 경로 형식, 브라우저 화면, e2e 미실행

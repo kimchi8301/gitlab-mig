@@ -308,7 +308,7 @@ type DiffItem = {
 - 화면: `/jenkins`·`/nexus`는 기존 비교 표(`DiffView kind=도구 pair=번호`)를 그대로 쓰고, 상단의 그룹 선택은 숨긴다. 범위 링크는 Jenkins 폴더 URL(`job/a/job/b`), Nexus 저장소 탐색(`#browse/browse:<저장소>`).
 - 한계
   - Nexus 전체 비교는 해당 저장소 asset 목록을 양쪽 모두 끝까지 읽는다(3100건 약 10초, 3.18 기준). 쓴 뒤에는 목록을 다시 읽지 않는다(13장 정확성). 대형 저장소는 `repositories`로 좁힌다.
-  - nuget·rubygems·helm·r 등 업로드 미지원 형식과 docker OCI 형식 이미지는 비교만 하고 수동 이관한다. proxy·group 저장소의 파일은 비교·동기화하지 않는다(저장소 정의만 설정 항목, 저장소 목록에 적으면 `repo:<이름>` "hosted 저장소가 아님" 안내). Nexus blob store·콘텐츠 셀렉터·cleanup 정책·LDAP·태스크는 옮기지 않는다. Jenkins 전역 설정·자격증명·기본 노드·클라우드 노드·All 뷰·폴더 안 뷰는 대상이 아니다.
+  - nuget·rubygems·helm·r 등 업로드 미지원 형식과 docker OCI 형식 이미지는 비교만 하고 수동 이관한다. proxy·group 저장소의 파일은 비교·동기화하지 않는다(저장소 정의만 설정 항목, 저장소 목록에 적으면 `repo:<이름>` "hosted 저장소가 아님" 안내). 예외: `ToolPair.proxyCopies`(`{from: 원본 proxy, to: 대상 hosted}`)에 적은 proxy는 정방향에서만 캐시 파일을 대상 hosted로 올린다. 키는 `asset:<from>/<원본 경로>`, payload는 `repo`=대상 hosted·`from`=원본 proxy·`destPath`(대상 경로가 다를 때), pypi는 파일 이름으로 짝짓고 maven 메타데이터는 뺀다. 대상 hosted 전용 파일은 내지 않는다. 업로드 후 대상 같은 경로에 없으면(pypi 경로 규칙 차이) 실패 대신 기준선 없이 성공으로 두고 다음 비교가 파일 이름으로 확인한다. Nexus blob store·콘텐츠 셀렉터·cleanup 정책·LDAP·태스크는 옮기지 않는다. Jenkins 전역 설정·자격증명·기본 노드·클라우드 노드·All 뷰·폴더 안 뷰는 대상이 아니다.
   - 연결 이름을 바꾸면 기준선 키가 달라져 기준선을 다시 잡아야 한다.
 
 ## 13. 실행 구역과 부하 제한 (`lib/lanes.ts`, `lib/host-limit.ts`)
