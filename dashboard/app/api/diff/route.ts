@@ -18,6 +18,15 @@ const MAX_DIFF_ITEMS = 2000;
  */
 const flightKey = (kind: string, scope: string, direction: string) => `diff|${kind}|${scope}|${direction}|${syncStatus.done[kind as keyof typeof syncStatus.done] ?? 0}`;
 
+/**
+ * 비교를 시작한 서버 시각을 함께 돌려준다. 화면은 저장해 둔 결과가 마지막 동기화(서버 이력 시각)보다
+ * 먼저 시작한 비교면 다시 비교한다. 브라우저 시계로 재면 PC 시계가 빠를 때 동기화 전 결과가 남는다
+ */
+async function stamped<T>(run: () => Promise<T>): Promise<{ at: string; items: T }> {
+  const at = new Date().toISOString();
+  return { at, items: await run() };
+}
+
 export const dynamic = "force-dynamic";
 
 export const GET = handle(async (req) => {
@@ -31,7 +40,9 @@ export const GET = handle(async (req) => {
   });
   if (t.tool) {
     const ctx = t.tool;
-    const all = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () => withProgress(view, () => runToolDiff(ctx)));
+    const { at, items: all } = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
+      stamped(() => withProgress(view, () => runToolDiff(ctx))),
+    );
     const summary = summarize(all);
     const sameOmitted = summary.same > MAX_SAME_ITEMS;
     const shown = sameOmitted ? all.filter((i) => i.status !== "same") : all;
@@ -39,6 +50,7 @@ export const GET = handle(async (req) => {
       kind: t.kind,
       direction: ctx.direction,
       pair: ctx.pair.name,
+      comparedAt: at,
       origin: { side: ctx.origin.side, url: ctx.origin.url, root: "" },
       dest: { side: ctx.dest.side, url: ctx.dest.url, root: "" },
       summary,
@@ -50,16 +62,22 @@ export const GET = handle(async (req) => {
   }
   if (t.all) {
     // 루트가 그룹마다 달라 root는 비우고, 항목의 scopeRel에 루트 포함 경로를 담는다
-    const { items, groups } = await singleFlight(flightKey(t.kind, `all|${t.all.source.url}|${t.all.target.url}`, t.direction), () => withProgress(view, () => runDiffAll(t.all, t.direction, t.kind)));
+    const { at, items: res } = await singleFlight(flightKey(t.kind, `all|${t.all.source.url}|${t.all.target.url}`, t.direction), () =>
+      stamped(() => withProgress(view, () => runDiffAll(t.all, t.direction, t.kind))),
+    );
+    const { items, groups } = res;
     const side = (s: "source" | "target") => ({ side: s, url: t.all[s].url, root: "" });
     const [origin, dest] = t.direction === "forward" ? [side("source"), side("target")] : [side("target"), side("source")];
-    return { kind: t.kind, direction: t.direction, all: true, groups, origin, dest, summary: summarize(items), items };
+    return { kind: t.kind, direction: t.direction, all: true, groups, comparedAt: at, origin, dest, summary: summarize(items), items };
   }
   const { ctx } = t;
-  const items = await singleFlight(flightKey(t.kind, `${ctx.mapping.source}|${ctx.mapping.target}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () => withProgress(view, () => runDiff(ctx, t.kind)));
+  const { at, items } = await singleFlight(flightKey(t.kind, `${ctx.mapping.source}|${ctx.mapping.target}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
+    stamped(() => withProgress(view, () => runDiff(ctx, t.kind))),
+  );
   return {
     kind: t.kind,
     direction: ctx.direction,
+    comparedAt: at,
     origin: { side: ctx.origin.side, url: ctx.origin.url, root: ctx.originRoot },
     dest: { side: ctx.dest.side, url: ctx.dest.url, root: ctx.destRoot },
     summary: summarize(items),

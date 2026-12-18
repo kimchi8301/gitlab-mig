@@ -22,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api, useApi, type DiffResponse } from "@/lib/client";
+import { api, isStaleDiff, useApi, type DiffResponse } from "@/lib/client";
 import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, TOOLS, type AnyKind, type DiffItem, type HistoryEntry, type Status, type Tool } from "@/lib/types";
@@ -285,7 +285,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   useOnSyncDone(() => !loading && reload(), { kind, whenIdle: true, group: tool ? config?.[kind]?.[pair]?.name : undefined });
   // 저장해 둔 비교가 마지막 동기화보다 먼저 보낸 것이면 다시 비교한다(실행이 끝날 때 이 화면이 없었거나 서버를 다시 시작한 경우)
   const lastWrite = status?.lastWrite?.[kind];
-  const staleSaved = !!lastWrite && !!savedAt && savedAt < lastWrite && !(status && laneBusy(status, laneOf(kind))) && !loading && !running;
+  const staleSaved = isStaleDiff(data, savedAt, lastWrite) && !(status && laneBusy(status, laneOf(kind))) && !loading && !running;
   useEffect(() => {
     if (staleSaved) reload();
   }, [staleSaved, reload]);

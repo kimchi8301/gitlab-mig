@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useAppState, useOnSyncDone, type MappingChoice } from "@/components/app-state";
 import { ConnectionCards } from "@/components/connection-cards";
@@ -11,14 +11,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { mappingLabel } from "@/lib/all-groups";
-import { useApi, type DiffResponse } from "@/lib/client";
+import { isStaleDiff, useApi, type DiffResponse } from "@/lib/client";
+import { laneBusy, laneOf } from "@/lib/status";
 import { KIND_LABELS, KINDS, type ConnectionTest, type Kind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: MappingChoice; direction: string; round: number }) {
   // 저장한 비교 결과를 보여주고, round가 바뀔 때(전체 다시 비교·동기화 완료)만 다시 비교한다
-  const { data, error, loading } = useApi<DiffResponse>(`/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}`, "GET", round);
+  const { data, savedAt, error, loading, reload } = useApi<DiffResponse>(`/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}`, "GET", round);
   const { status } = useAppState();
+  // 저장한 결과가 마지막 동기화보다 먼저 시작한 비교면 다시 비교한다(동기화 직후 비교가 끊겼거나 서버를 다시 시작한 경우 옛 건수가 남지 않게)
+  const stale = isStaleDiff(data, savedAt, status?.lastWrite?.[kind]) && !(status && laneBusy(status, laneOf(kind))) && !loading;
+  useEffect(() => {
+    if (stale) reload();
+  }, [stale, reload]);
   const pct = loading ? status?.compares?.[`${kind}|${mapping}|${direction}`] : undefined;
   const href = kind === "repos" ? "/repos" : `/metadata?kind=${kind}`;
   const s = data?.summary;

@@ -8,6 +8,8 @@ export type DiffResponse = {
   direction: Direction;
   /** Jenkins·Nexus 응답: 연결 쌍 이름 */
   pair?: string;
+  /** 서버가 이 비교를 시작한 시각(ISO). 마지막 동기화 시각과 비교해 저장한 결과가 낡았는지 가린다 */
+  comparedAt?: string;
   /** 동일 항목이 많아 items에서 뺐으면 true (건수는 summary.same) */
   sameOmitted?: boolean;
   /** 차이 항목이 많아 items에서 잘라낸 건수(도구) */
@@ -126,6 +128,15 @@ export function clearSavedResults() {
 }
 
 /** 저장해 둔 비교 결과(없으면 undefined). 비교를 새로 보내지 않고, 저장 결과가 바뀌면 다시 그린다 */
+/**
+ * 보여 주는 비교 결과가 마지막 동기화보다 먼저 시작한 것인지. 서버가 준 비교 시작 시각으로 재고,
+ * 그 값이 없는 옛 저장 결과만 받은 시각(브라우저 시계)으로 잰다
+ */
+export function isStaleDiff(data: DiffResponse | undefined, savedAt: string | undefined, lastWrite: string | undefined) {
+  const at = data?.comparedAt ?? savedAt;
+  return !!lastWrite && !!at && at < lastWrite;
+}
+
 export function useSavedResult<T>(url: string | null): T | undefined {
   const subscribe = useCallback((cb: () => void) => {
     window.addEventListener(SAVED_EVENT, cb);
