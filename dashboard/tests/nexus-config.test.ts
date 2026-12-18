@@ -394,9 +394,9 @@ describe("Nexus pypi", () => {
     const { src, ctx } = await pypiSetup();
     let { items } = await runToolDiff(ctx());
     expect(items.find((i) => i.key === "repo:pypi-hosted")?.note).toContain("원본 저장소에 파일 없음");
-    src.files.set("pypi-hosted/other/demo.whl", Buffer.from("x"));
+    src.files.set("pypi-hosted/simple/demo/", Buffer.from("x"));
     ({ items } = await runToolDiff(ctx()));
-    expect(items.find((i) => i.key === "repo:pypi-hosted")?.note).toContain("예: other/demo.whl");
+    expect(items.find((i) => i.key === "repo:pypi-hosted")?.note).toContain("예: simple/demo/");
   });
 
   it("components API(pypi.asset, 원본 파일 이름, Content-Length)로 올리고 대상 체크섬을 확인한다", async () => {

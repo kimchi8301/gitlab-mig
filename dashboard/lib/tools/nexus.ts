@@ -45,12 +45,13 @@ export const PUT_FORMATS = new Set(["maven2", "raw"]);
  * components API(`POST /v1/components`)로 올리는 형식. 패키지 파일만 비교·전송하고, 인덱스·메타데이터는 Nexus가 업로드로 만든다.
  * - field: multipart 필드 이름(Nexus Upload API 공식 문서). filename: 보낼 파일 이름. hint: 올린 뒤 같은 경로에 없을 때 덧붙이는 사유
  * - npm: `.tgz`만(패키지 메타데이터는 package.json 경로). 파일 이름은 .tgz 로 끝나야 받는다(05-copy.sh 와 같음)
- * - pypi: `packages/` 아래 배포 파일만(`simple/` 인덱스 등 생성물 제외). 파일 이름은 원본 그대로 보낸다(wheel 태그가 이름에 있음)
+ * - pypi: 배포 파일 확장자만(`simple/` 인덱스 등 생성물 제외). 파일 이름은 원본 그대로 보낸다(wheel 태그가 이름에 있음)
  */
 const COMPONENT_UPLOAD: Record<string, { isPackage: (path: string) => boolean; field: string; filename: (path: string) => string; hint: string }> = {
   npm: { isPackage: (p) => p.endsWith(".tgz"), field: "npm.asset", filename: () => "package.tgz", hint: "tgz 안 package.json 의 이름·버전이 경로와 다를 수 있음" },
   pypi: {
-    isPackage: (p) => p.startsWith("packages/") && /\.(whl|tar\.gz|tgz|tar\.bz2|zip|egg)$/i.test(p),
+    // proxy 캐시는 버전·원격 URL에 따라 packages/ 밖 경로에 둘 수 있어 확장자로 고르고 simple/ 인덱스만 뺀다
+    isPackage: (p) => !p.startsWith("simple/") && /\.(whl|tar\.gz|tgz|tar\.bz2|zip|egg)$/i.test(p),
     field: "pypi.asset",
     filename: (p) => p.slice(p.lastIndexOf("/") + 1),
     hint: "패키지 메타데이터의 이름·버전이 경로와 다를 수 있음",
