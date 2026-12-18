@@ -62,14 +62,24 @@ export function joinPath(root: string, rel: string) {
   return rel ? `${root}/${rel}` : root;
 }
 
+/** GitLab 지연 삭제 표시(EE 17.x, 18.0부터 모든 등급). marked_for_deletion_at은 옛 이름 */
+type DeletionMark = { marked_for_deletion_on?: string | null; marked_for_deletion_at?: string | null };
+const scheduledForDeletion = (x: DeletionMark) => !!(x.marked_for_deletion_on ?? x.marked_for_deletion_at);
+
 async function listSide(gl: GitLab, root: string) {
   const rootGroup = await gl.getOrNull<GroupInfo>(`/groups/${enc(root)}`, { with_projects: false });
   if (!rootGroup) return { groups: [] as GroupInfo[], projects: [] as ProjectInfo[] };
   const [descendants, projects] = await Promise.all([
-    gl.getAll<GroupInfo>(`/groups/${rootGroup.id}/descendant_groups`),
-    gl.getAll<ProjectInfo>(`/groups/${rootGroup.id}/projects`, { include_subgroups: true, with_shared: false }),
+    gl.getAll<GroupInfo & DeletionMark>(`/groups/${rootGroup.id}/descendant_groups`),
+    gl.getAll<ProjectInfo & DeletionMark>(`/groups/${rootGroup.id}/projects`, { include_subgroups: true, with_shared: false }),
   ]);
-  return { groups: [rootGroup, ...descendants], projects };
+  // 삭제 예약(지연 삭제)된 그룹·프로젝트는 "…-deletion_scheduled-<id>"로 이름이 바뀐 채 남는다. 곧 사라질 것이라 비교에서 뺀다.
+  // 예약된 그룹 아래 프로젝트는 따로 표시되지 않을 수 있어 경로로도 뺀다
+  const gone = descendants.filter(scheduledForDeletion).map((g) => `${g.full_path}/`);
+  return {
+    groups: [rootGroup, ...descendants.filter((g) => !scheduledForDeletion(g))],
+    projects: projects.filter((p) => !scheduledForDeletion(p) && !gone.some((g) => p.path_with_namespace.startsWith(g))),
+  };
 }
 
 function pairUp<T>(origin: T[], dest: T[], relOf: (t: T, side: "origin" | "dest") => string) {

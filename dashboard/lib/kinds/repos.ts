@@ -128,7 +128,7 @@ export const repos: KindModule<Payload> = {
       if (!pair.origin) {
         return [
           {
-            item: { key: `${pair.rel}::project`, scope: pair.rel, title: "프로젝트", type: "프로젝트", status: "extra", changes: [], syncable: false },
+            item: { key: `${pair.rel}::project`, scope: pair.rel, title: "프로젝트", type: "프로젝트", status: "extra", changes: [], syncable: false, note: "원본에 없는 프로젝트: 프로젝트 삭제는 대시보드에서 하지 않음(필요하면 대상 GitLab에서 직접 삭제)" },
             payload: { pair },
           },
         ];
