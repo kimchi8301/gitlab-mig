@@ -345,3 +345,11 @@
   - `tests/repos-apply.test.ts` 추가분: push 성공 시 LFS 경고 문구 유지
 - 전체: vitest 38파일 341건 통과, `tsc --noEmit` 통과, `npm run lint` 통과
 - 확인하지 못한 것: 로컬 GitLab 쌍이 꺼져 있어 실제 GitLab(17.1 CE·19.5 EE)에서 SHA 받기·태그 push·ci.skip 미확인, 브라우저 화면 미확인, e2e 미실행
+
+## Nexus pypi hosted 파일 업로드 (2026-12-19)
+- 배경: 대상에 pypi-hosted·proxy·group 저장소는 설정 동기화로 생겼으나 파일이 없음. pypi는 "자동 업로드를 지원하지 않음"으로 막혀 있었음
+- 수정: pypi hosted를 components API(`pypi.asset`)로 업로드. `packages/` 아래 배포 파일만 비교(`simple/` 인덱스 제외), 올린 뒤 대상 같은 경로 SHA-1 재확인. npm·pypi 업로드를 임시 파일 + 파일 기반 Blob 스트림으로 바꿔 큰 파일을 메모리에 올리지 않음. proxy·group 안내 문구·Nexus 화면 설명 보완
+- 공식 문서 확인: `pypi.asset`·`nuget.asset`·`rubygems.asset`·`helm.asset`·`r.asset` 필드(help.sonatype.com components-api, Context7). 형식별 업로드 후 asset 경로는 문서·공개 소스(nexus-public에 pypi·nuget·rubygems·helm·r 형식 소스 없음)로 확인하지 못함 → pypi만 추가(요청 형식), 나머지는 추가하지 않음
+- 단위 테스트 `tests/nexus-config.test.ts` 추가분 5건(가짜 Nexus http 서버): `simple/` 인덱스 제외·배포 파일만 비교, `pypi.asset` 필드·원본 파일 이름·Content-Length 붙은 업로드와 재확인·재비교 동일, 업로드 후 같은 경로에 없으면 실패, 비교 이후 대상에 생긴 파일은 올리지 않음(쓰기 직전 재확인), proxy·group은 파일 비교 없이 안내 항목만
+- 전체: vitest 38파일 346건 통과, `tsc --noEmit` 통과, `npm run lint` 통과
+- 확인하지 못한 것: 실 Nexus(3.18.1 원본·3.98 대상)에서 pypi 경로 형식·이름 정규화·HEAD 응답·재배포 거부 상태 코드, 브라우저 화면, e2e 미실행

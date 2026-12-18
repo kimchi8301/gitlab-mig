@@ -1,4 +1,11 @@
 import { createHash } from "node:crypto";
+import { createWriteStream, openAsBlob } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { eachEntry, type Entry } from "../context";
 import { pairByKey, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
@@ -13,7 +20,7 @@ import { rebuildSnapshots, type Written } from "./nexus-rebuild";
 /**
  * Nexus hosted 저장소의 파일(asset) 비교·동기화.
  * - 비교: 저장소 이름이 같은 hosted 저장소끼리, 경로가 같은 파일의 체크섬(SHA-1, 없으면 MD5)을 비교한다
- * - 동기화: 원본에서 내려받아 대상 저장소 경로에 PUT 한다(maven2·raw). npm은 .tgz만 비교하고 components API(`npm.asset`)로 올린다
+ * - 동기화: 원본에서 내려받아 대상 저장소 경로에 PUT 한다(maven2·raw). npm·pypi는 패키지 파일만 비교하고 components API(`npm.asset`·`pypi.asset`)로 올린다
  * - maven SNAPSHOT을 올린 뒤 대상 메타데이터가 원본과 맞지 않으면 재빌드 태스크를 돌린다(nexus-rebuild.ts)
  * - docker 저장소는 레지스트리 API로 태그 단위 비교·복사한다(nexus-docker.ts)
  * - 저장소 정의·privilege·역할·로컬 사용자·realm·익명 접근은 설정 항목으로 비교·생성·갱신한다(nexus-config.ts). 토큰은 옮기지 않는다
@@ -31,10 +38,23 @@ type Payload = { repo: string; format?: string; path: string; plannedDest?: Asse
 
 /** 경로에 PUT 해서 올릴 수 있는 형식 */
 export const PUT_FORMATS = new Set(["maven2", "raw"]);
-/** 자동으로 올리는 형식: 경로 PUT(maven2·raw) + components API(npm) */
-export const UPLOAD_FORMATS = new Set([...PUT_FORMATS, "npm"]);
-/** npm은 패키지 파일(.tgz)만 비교·전송한다. 패키지 메타데이터(package.json 경로)는 Nexus가 업로드로 만든다 */
-const isNpmTarball = (path: string) => path.endsWith(".tgz");
+/**
+ * components API(`POST /v1/components`)로 올리는 형식. 패키지 파일만 비교·전송하고, 인덱스·메타데이터는 Nexus가 업로드로 만든다.
+ * - field: multipart 필드 이름(Nexus Upload API 공식 문서). filename: 보낼 파일 이름. hint: 올린 뒤 같은 경로에 없을 때 덧붙이는 사유
+ * - npm: `.tgz`만(패키지 메타데이터는 package.json 경로). 파일 이름은 .tgz 로 끝나야 받는다(05-copy.sh 와 같음)
+ * - pypi: `packages/` 아래 배포 파일만(`simple/` 인덱스 등 생성물 제외). 파일 이름은 원본 그대로 보낸다(wheel 태그가 이름에 있음)
+ */
+const COMPONENT_UPLOAD: Record<string, { isPackage: (path: string) => boolean; field: string; filename: (path: string) => string; hint: string }> = {
+  npm: { isPackage: (p) => p.endsWith(".tgz"), field: "npm.asset", filename: () => "package.tgz", hint: "tgz 안 package.json 의 이름·버전이 경로와 다를 수 있음" },
+  pypi: {
+    isPackage: (p) => p.startsWith("packages/") && /\.(whl|tar\.gz|tgz|tar\.bz2|zip|egg)$/i.test(p),
+    field: "pypi.asset",
+    filename: (p) => p.slice(p.lastIndexOf("/") + 1),
+    hint: "패키지 메타데이터의 이름·버전이 경로와 다를 수 있음",
+  },
+};
+/** 자동으로 올리는 형식: 경로 PUT(maven2·raw) + components API(npm·pypi) */
+export const UPLOAD_FORMATS = new Set([...PUT_FORMATS, ...Object.keys(COMPONENT_UPLOAD)]);
 const CHECKSUM_RE = /\.(md5|sha1|sha256|sha512)$/i;
 const REPO_PARALLEL = 3;
 /** 파일 전송은 전체 시간 제한 없이, 이 시간 동안 받은 바이트가 없을 때만 끊는다(큰 파일이 느린 망에서 매번 끊기지 않게) */
@@ -64,7 +84,7 @@ export async function listAssets(http: ToolHttp, repo: string, format: string): 
       // 3.98 은 경로 앞에 / 가 붙는다
       const asset = toAsset(a);
       if (format === "maven2" && CHECKSUM_RE.test(asset.path)) continue;
-      if (format === "npm" && !isNpmTarball(asset.path)) continue;
+      if (COMPONENT_UPLOAD[format] && !COMPONENT_UPLOAD[format].isPackage(asset.path)) continue;
       out.push(asset);
     }
     token = page.continuationToken;
@@ -215,7 +235,7 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
   for (const name of wanted) {
     const o = originByName.get(name);
     if (!o) notes.push(repoItem(name, destByName.has(name) ? "extra" : "missing", `원본(${ctx.origin.side})에 저장소 없음`));
-    else if (o.type !== "hosted") notes.push(repoItem(name, "missing", `hosted 저장소가 아님(${o.type}): 비교하지 않음`));
+    else if (o.type !== "hosted") notes.push(repoItem(name, "missing", `hosted 저장소가 아님(${o.type}): 파일은 비교·동기화하지 않음(proxy·group은 저장소 정의만 설정 항목으로 동기화)`));
   }
   const repos = originRepos
     .filter((r) => r.type === "hosted" && (!wanted.size || wanted.has(r.name)) && (!onlyRepos || onlyRepos.has(r.name)))
@@ -352,17 +372,62 @@ async function checksumOf(ctx: ToolCtx, url: string, maxBytes = Infinity): Promi
 /** 쓰기 순서: 설정(nexus-config.ts 순서) → 내용 파일·docker → maven 메타데이터 */
 const writeOrder = (p: Payload) => (p.config ? configOrder(p.config) : isMetadata(p.path) ? 1001 : 1000);
 
-/** npm 패키지(.tgz)를 원본에서 받아 대상 components API로 올리고, 대상 같은 경로의 체크섬이 원본과 같은지 확인한다 */
-async function uploadNpm(ctx: ToolCtx, repo: string, url: string): Promise<{ sha1: string; md5: string }> {
-  const src = (await ctx.origin.request("GET", url, { timeoutMs: SMALL_FILE_TIMEOUT_MS }))!;
-  const bytes = new Uint8Array(await src.arrayBuffer());
-  const sums = { sha1: createHash("sha1").update(bytes).digest("hex"), md5: createHash("md5").update(bytes).digest("hex") };
-  const form = new FormData();
-  // 파일 이름은 .tgz 로 끝나야 받는다(05-copy.sh 와 같음). 경로는 Nexus가 tgz 안의 package.json 으로 정한다
-  form.append("npm.asset", new Blob([bytes]), "package.tgz");
-  await ctx.dest.request("POST", `/service/rest/v1/components?repository=${encodeURIComponent(repo)}`, { body: form, timeoutMs: SMALL_FILE_TIMEOUT_MS });
+/** 받은 바이트가 IDLE_MS 동안 없을 때만 끊는 감시. 보낸 크기는 상단 상태 줄에 보여 준다 */
+function transferWatch() {
+  const idle = new AbortController();
+  let last = Date.now();
+  let sent = 0;
+  const show = progressReporter();
+  const watch = setInterval(() => {
+    if (Date.now() - last > IDLE_MS) idle.abort(new Error(`${IDLE_MS / 60_000}분 동안 전송이 없어 중단함`));
+    else if (Date.now() - last >= 60_000) show(`${(sent / MB).toFixed(1)} MB 전송 · ${Math.floor((Date.now() - last) / 60_000)}분째 진행 없음`);
+  }, 5000);
+  return {
+    signal: idle.signal,
+    touch: () => (last = Date.now()),
+    progress: (n: number, total: number) => {
+      last = Date.now();
+      sent += n;
+      show(`${(sent / MB).toFixed(1)}${total ? ` / ${(total / MB).toFixed(1)}` : ""} MB 전송`);
+    },
+    stop: () => {
+      clearInterval(watch);
+      show(undefined);
+    },
+  };
+}
+
+/** components API 업로드의 전체 시간 제한: 10분 + 초당 100KB 기준 전송 시간(업로드 중에는 보낸 바이트를 셀 수 없어 무전송 감시 대신 쓴다) */
+const uploadTimeoutMs = (size: number) => SMALL_FILE_TIMEOUT_MS + Math.ceil(size / (100 * 1024)) * 1000;
+
+/**
+ * 패키지 파일(npm·pypi)을 원본에서 받아 대상 components API로 올리고, 대상 같은 경로의 체크섬이 원본과 같은지 확인한다.
+ * 큰 파일이 메모리에 올라가지 않게 임시 파일로 받은 뒤 파일 기반 Blob(크기를 알아 Content-Length를 붙여 스트림으로 보냄)으로 올리고 지운다
+ */
+async function uploadComponent(ctx: ToolCtx, format: string, repo: string, path: string, url: string): Promise<{ sha1: string; md5: string }> {
+  const spec = COMPONENT_UPLOAD[format];
+  const dir = await mkdtemp(join(tmpdir(), "dx-nexus-"));
+  const w = transferWatch();
+  let sums: { sha1: string; md5: string };
+  try {
+    const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: w.signal }))!;
+    w.touch();
+    const total = Number(src.headers.get("content-length")) || 0;
+    const h = hashing(src.body, (n) => w.progress(n, total));
+    const file = join(dir, "asset");
+    await pipeline(Readable.fromWeb(h.stream as WebReadableStream<Uint8Array>), createWriteStream(file));
+    sums = h.digest();
+    const blob = await openAsBlob(file);
+    const form = new FormData();
+    // 경로는 Nexus가 파일 안 메타데이터(npm package.json, pypi PKG-INFO·METADATA)로 정한다
+    form.append(spec.field, blob, spec.filename(path));
+    await ctx.dest.request("POST", `/service/rest/v1/components?repository=${encodeURIComponent(repo)}`, { body: form, timeoutMs: uploadTimeoutMs(blob.size) });
+  } finally {
+    w.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
   const now = await checksumOf(ctx, url);
-  if (!now) throw new Error("업로드 후 대상 같은 경로에 파일이 없음(tgz 안 package.json 의 이름·버전이 경로와 다를 수 있음)");
+  if (!now) throw new Error(`업로드 후 대상 같은 경로에 파일이 없음(${spec.hint})`);
   if (now.sha1 !== sums.sha1) throw new Error(`업로드 후 대상 체크섬(${now.sha1!.slice(0, 12)})이 원본(${sums.sha1.slice(0, 12)})과 다름`);
   return sums;
 }
@@ -406,9 +471,9 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       }
     }
     let sums: { sha1: string; md5: string };
-    if (p.format === "npm") {
+    if (p.format && COMPONENT_UPLOAD[p.format]) {
       try {
-        sums = await uploadNpm(ctx, p.repo, url);
+        sums = await uploadComponent(ctx, p.format, p.repo, p.path, url);
       } catch (e) {
         if (e instanceof ToolError && e.status === 400 && item.status === "different") {
           e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
@@ -419,31 +484,19 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       entry.after = { origin: snap, dest: snap };
       return item.status === "missing" ? "업로드" : "덮어씀";
     }
-    // 받은 바이트가 IDLE_MS 동안 없을 때만 끊는다. 보낸 크기는 상단 상태 줄에 보여 준다
-    const idle = new AbortController();
-    let last = Date.now();
-    let sent = 0;
-    const show = progressReporter();
-    const watch = setInterval(() => {
-      if (Date.now() - last > IDLE_MS) idle.abort(new Error(`${IDLE_MS / 60_000}분 동안 전송이 없어 중단함`));
-      else if (Date.now() - last >= 60_000) show(`${(sent / MB).toFixed(1)} MB 전송 · ${Math.floor((Date.now() - last) / 60_000)}분째 진행 없음`);
-    }, 5000);
+    const w = transferWatch();
     try {
-      const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: idle.signal }))!;
-      last = Date.now();
+      const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: w.signal }))!;
+      w.touch();
       const total = Number(src.headers.get("content-length")) || 0;
-      const h = hashing(src.body, (n) => {
-        last = Date.now();
-        sent += n;
-        show(`${(sent / MB).toFixed(1)}${total ? ` / ${(total / MB).toFixed(1)}` : ""} MB 전송`);
-      });
+      const h = hashing(src.body, (n) => w.progress(n, total));
       try {
         // 원본 Content-Type 을 그대로 보내면 form 형식일 때 서버가 본문을 폼으로 읽어 버린다
         await ctx.dest.request("PUT", url, {
           body: h.stream,
           headers: { "Content-Type": "application/octet-stream" },
           timeoutMs: 0,
-          signal: idle.signal,
+          signal: w.signal,
         });
       } catch (e) {
         await src.body?.cancel().catch(() => undefined);
@@ -454,8 +507,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       }
       sums = h.digest();
     } finally {
-      clearInterval(watch);
-      show(undefined);
+      w.stop();
     }
     // 확인: 쓴 내용의 체크섬을 양쪽 값으로 남긴다(원본에서 그 순간 받은 내용 = 대상에 쓴 내용).
     // 목록에 없던 종류의 체크섬은 비교 값과 모양을 맞추려고 비운다

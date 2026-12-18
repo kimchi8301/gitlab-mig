@@ -49,6 +49,7 @@ function state() {
     npmPath: (repo: string, bytes: Buffer) => `${repo}/${bytes.toString().split("|")[0]}`,
     log: [] as string[],
     bodies: [] as string[],
+    uploads: [] as { field: string; filename: string; length: number }[],
   };
 }
 type State = ReturnType<typeof state>;
@@ -82,9 +83,14 @@ async function fakeNexus(legacy: boolean, s: State) {
     if (m === "GET" && p === `${R}/search/assets`) return json({ items: [], continuationToken: null });
     if (m === "POST" && p === `${R}/components`) {
       const fd = await new Response(body, { headers: { "content-type": String(req.headers["content-type"]) } }).formData();
-      const file = fd.get("npm.asset") as File;
-      const bytes = Buffer.from(await file.arrayBuffer());
-      s.files.set(s.npmPath(u.searchParams.get("repository")!, bytes), bytes);
+      const repo = u.searchParams.get("repository")!;
+      const npm = fd.get("npm.asset") as File | null;
+      const pypi = fd.get("pypi.asset") as File | null;
+      if (!npm && !pypi) return none(400);
+      const bytes = Buffer.from(await (npm ?? pypi)!.arrayBuffer());
+      s.uploads.push({ field: npm ? "npm.asset" : "pypi.asset", filename: (npm ?? pypi)!.name, length: Number(req.headers["content-length"]) });
+      // pypi: 가짜로 파일 내용 앞부분(| 앞)을 메타데이터의 이름·버전으로 보고 packages/<이름>/<버전>/<파일 이름> 에 둔다
+      s.files.set(npm ? s.npmPath(repo, bytes) : `${repo}/packages/${bytes.toString().split("|")[0]}/${pypi!.name}`, bytes);
       return none(204);
     }
     if (legacy) {
@@ -350,6 +356,73 @@ describe("Nexus npm", () => {
     src.files.set("npm-hosted/a/-/a-1.0.0.tgz", Buffer.from("b/-/b-9.9.9.tgz|x"));
     const res = await executeTool(ctx(), ["asset:npm-hosted/a/-/a-1.0.0.tgz"]);
     expect(res.results[0]).toMatchObject({ ok: false, message: expect.stringContaining("같은 경로에 파일이 없음") });
+  });
+});
+
+describe("Nexus pypi", () => {
+  const pypiSetup = async () => {
+    const s = await setup({ repositories: ["pypi-hosted"] });
+    s.src.repos = [xo("pypi-hosted", "pypi", "hosted", {})];
+    s.tgt.repos = [{ name: "pypi-hosted", format: "pypi", type: "hosted" }];
+    return s;
+  };
+
+  it("packages/ 아래 배포 파일만 비교하고 simple/ 인덱스는 뺀다", async () => {
+    const { src, ctx } = await pypiSetup();
+    src.files.set("pypi-hosted/packages/demo/1.0.0/demo-1.0.0-py3-none-any.whl", Buffer.from("demo/1.0.0|whl"));
+    src.files.set("pypi-hosted/packages/demo/1.0.0/demo-1.0.0.tar.gz", Buffer.from("demo/1.0.0|sdist"));
+    src.files.set("pypi-hosted/simple/demo/", Buffer.from("<html>인덱스</html>"));
+    src.files.set("pypi-hosted/simple/", Buffer.from("<html>루트 인덱스</html>"));
+    const { items } = await runToolDiff(ctx());
+    const files = items.filter((i) => i.key.startsWith("asset:"));
+    expect(files.map((i) => [i.title, i.status, i.syncable])).toEqual([
+      ["packages/demo/1.0.0/demo-1.0.0-py3-none-any.whl", "missing", true],
+      ["packages/demo/1.0.0/demo-1.0.0.tar.gz", "missing", true],
+    ]);
+  });
+
+  it("components API(pypi.asset, 원본 파일 이름, Content-Length)로 올리고 대상 체크섬을 확인한다", async () => {
+    const { src, tgt, ctx } = await pypiSetup();
+    const whl = Buffer.from("demo/1.0.0|휠 내용");
+    src.files.set("pypi-hosted/packages/demo/1.0.0/demo-1.0.0-py3-none-any.whl", whl);
+    const res = await executeTool(ctx(), ["asset:pypi-hosted/packages/demo/1.0.0/demo-1.0.0-py3-none-any.whl"]);
+    expect(res).toMatchObject({ ok: 1, failed: 0 });
+    expect(tgt.log).toContain("POST /service/rest/v1/components?repository=pypi-hosted");
+    expect(tgt.uploads).toEqual([{ field: "pypi.asset", filename: "demo-1.0.0-py3-none-any.whl", length: expect.any(Number) }]);
+    expect(tgt.uploads[0].length).toBeGreaterThan(whl.length);
+    expect(tgt.files.get("pypi-hosted/packages/demo/1.0.0/demo-1.0.0-py3-none-any.whl")).toEqual(whl);
+    // 다시 비교하면 동일
+    const { items } = await runToolDiff(ctx());
+    expect(items.find((i) => i.key.endsWith(".whl"))?.status).toBe("same");
+  });
+
+  it("올린 뒤 대상 같은 경로에 없으면(메타데이터 이름·버전이 경로와 다름) 실패로 둔다", async () => {
+    const { src, ctx } = await pypiSetup();
+    src.files.set("pypi-hosted/packages/Demo_Pkg/1.0/Demo_Pkg-1.0.tar.gz", Buffer.from("demo-pkg/1.0|x"));
+    const res = await executeTool(ctx(), ["asset:pypi-hosted/packages/Demo_Pkg/1.0/Demo_Pkg-1.0.tar.gz"]);
+    expect(res.results[0]).toMatchObject({ ok: false, message: expect.stringContaining("같은 경로에 파일이 없음") });
+  });
+
+  it("비교 이후 대상에 생긴 파일은 올리지 않는다(쓰기 직전 재확인)", async () => {
+    const { src, tgt, ctx } = await pypiSetup();
+    src.files.set("pypi-hosted/packages/demo/2.0/demo-2.0.zip", Buffer.from("demo/2.0|zip"));
+    const c = ctx();
+    const planned = await nexus.plan(c);
+    tgt.files.set("pypi-hosted/packages/demo/2.0/demo-2.0.zip", Buffer.from("대상에서 먼저 올림"));
+    const results = await nexus.apply(c, planned.filter((e) => e.item.key.startsWith("asset:")));
+    expect(results).toEqual([expect.objectContaining({ ok: false, message: expect.stringContaining("비교 이후 대상에 생겨") })]);
+    expect(tgt.uploads).toEqual([]);
+  });
+
+  it("proxy·group 저장소는 파일을 비교하지 않고 안내 항목만 낸다", async () => {
+    const { src, ctx } = await setup({ repositories: ["pypi-proxy", "pypi-group"] });
+    src.repos = [xo("pypi-proxy", "pypi", "proxy", {}), xo("pypi-group", "pypi", "group", {})];
+    src.files.set("pypi-proxy/packages/requests/2.0/requests-2.0.tar.gz", Buffer.from("x"));
+    const { items } = await runToolDiff(ctx());
+    expect(items.filter((i) => i.key.startsWith("asset:"))).toEqual([]);
+    const notes = items.filter((i) => i.key.startsWith("repo:"));
+    expect(notes.map((i) => i.key).sort()).toEqual(["repo:pypi-group", "repo:pypi-proxy"]);
+    for (const n of notes) expect(n.note).toContain("proxy·group은 저장소 정의만");
   });
 });
 
