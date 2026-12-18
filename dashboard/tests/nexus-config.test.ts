@@ -304,6 +304,15 @@ describe("Nexus 설정: 동기화", () => {
     }
   });
 
+  it("대상 버전에 없는 realm 은 차이로 세지 않고 비고에만 남긴다", async () => {
+    const { src, tgt, ctx } = await setup();
+    src.realms = ["NexusAuthenticatingRealm", "NexusAuthorizingRealm"];
+    tgt.realms = ["NexusAuthenticatingRealm"];
+    tgt.available = ["NexusAuthenticatingRealm", "DockerToken"];
+    const { items } = await runToolDiff(ctx());
+    expect(items.find((i) => i.key === "config:realms")).toMatchObject({ status: "same", syncable: true, note: expect.stringContaining("NexusAuthorizingRealm") });
+  });
+
   it("realm 은 원본에만 활성인 것을 대상 목록 뒤에 붙이고(대상 것은 그대로), 익명 접근은 원본 값으로 바꾼다(직접 고른 경우)", async () => {
     const { src, tgt, ctx } = await setup();
     seedSource(src);

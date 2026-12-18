@@ -294,7 +294,8 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
       const why = !originStats.total
         ? "원본 저장소에 파일 없음(group은 묶어 보여 주기만 하고, proxy 캐시의 파일은 옮기지 않음)"
         : `원본 파일 ${originStats.total}건이 모두 패키지 파일 경로가 아니라 제외됨(예: ${originStats.sample})`;
-      emptyNote.push(repoItem(repo.name, "missing", why));
+      // 할 일이 없는 안내라 "같음"으로 둔다(대상에 없음 건수를 부풀리지 않게). "동일 항목 표시"를 켜면 보인다
+      emptyNote.push(repoItem(repo.name, "same", why));
     }
     return [...emptyNote, ...pairByKey(origin, dest, (a) => a.path)
       .filter((p) => !only || keep(p.key))

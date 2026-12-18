@@ -397,11 +397,11 @@ const realmFields = (o: string[], d: string[]) => ({ origin: { active: o.join(",
 async function planRealms(ctx: ToolCtx): Promise<Entry<ConfigPayload>[]> {
   const s = await realmState(ctx);
   const f = realmFields(s.o, s.d);
+  // 대상 버전에 없는 realm(예: 3.98에서 없어진 NexusAuthorizingRealm)은 추가할 수 없으므로 차이로 세지 않고 비고에만 남긴다
   const unknown = s.missing.filter((r) => !s.addable.includes(r));
-  const changes = s.missing.length ? [{ field: "추가할 realm", from: s.missing.join(", "), to: "(대상에 비활성)" }] : [];
-  const blocked = s.missing.length && !s.addable.length ? `대상에 없는 realm: ${unknown.join(", ")}(플러그인·설정 확인)` : undefined;
-  const note = unknown.length && s.addable.length ? `대상에 없는 realm은 빼고 추가: ${unknown.join(", ")}` : "대상에만 활성인 realm·순서는 그대로 둠";
-  return [entry(ctx, "realms", undefined, "활성 realm", f.origin, f.dest, { status: s.missing.length ? "different" : "same", changes, blocked, note })];
+  const changes = s.addable.length ? [{ field: "추가할 realm", from: s.addable.join(", "), to: "(대상에 비활성)" }] : [];
+  const note = [unknown.length ? `대상 버전에 없는 realm은 비교에서 뺌: ${unknown.join(", ")}` : "", "대상에만 활성인 realm·순서는 그대로 둠"].filter(Boolean).join(" · ");
+  return [entry(ctx, "realms", undefined, "활성 realm", f.origin, f.dest, { status: s.addable.length ? "different" : "same", changes, note })];
 }
 
 async function planAnonymous(ctx: ToolCtx): Promise<Entry<ConfigPayload>[]> {
