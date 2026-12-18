@@ -41,9 +41,11 @@ export type LaneStatus = {
   /** 자동 실행이 꺼져 있거나 이 구역이 자동 대상이 아니면 null */
   nextAutoAt: string | null;
   /** 가장 최근에 끝난 자동 회차(도구는 그 연결 쌍 이름) */
-  lastAuto: null | { at: string; ok: number; failed: number; secs: number; pair?: string };
+  lastAuto: null | { at: string; ok: number; failed: number; secs: number; pair?: string; conflicts?: number };
   /** 자동 실행이 돌고 있으면 true(다음 회차는 끝난 뒤부터 센다) */
   autoRunning: boolean;
+  /** 지금 도는 자동 회차 중 가장 먼저 시작한 시각. 회차가 비정상적으로 오래 묶여 있으면 화면이 알린다(autoOverdueMinutes) */
+  autoSince?: string | null;
 };
 
 /** 지금 무엇이 돌고 있는지, 자동 실행이 언제 도는지. 상단 표시용이며 서버 메모리에만 둔다. */
@@ -56,19 +58,59 @@ export type SyncStatus = {
   compares?: Record<string, number>;
   /** 쓰기 범위(writeScope)별 마지막 동기화 시각(ISO, 이력 기준). /api/status 응답에만 있다 */
   lastWrite?: Record<string, string>;
-  /** 구역별 가장 최근에 끝난 실행(서버 메모리). 실행한 화면을 떠났어도 결과를 알 수 있게 상단에 보인다 */
-  recent?: Partial<Record<Lane, FinishedRun>>;
+  /**
+   * 구역별 최근에 끝난 실행(최근 것이 앞, 종류·그룹·방향마다 마지막 1건, 서버 메모리). 실행한 화면을 떠났어도 결과를 알 수 있게 상단에 보인다.
+   * 자동 회차의 뒤 종류가 앞 종류의 실패를 덮지 않게 여러 건을 둔다(laneHeadline)
+   */
+  recent?: Partial<Record<Lane, FinishedRun[]>>;
   /** 이 서버 프로세스가 뜬 시각. 바뀌었으면 서버가 재시작되어 그 전에 돌던 실행은 사라진 것이다. /api/status 응답에만 있다 */
   serverStartedAt?: string;
 };
 
 export type FinishedRun = Pick<RunInfo, "kind" | "group" | "direction" | "trigger"> & {
-  /** ok: 실패 없음, failed: 실패 항목이 있거나 실행 자체가 실패, stopped: 스위치를 꺼 남은 항목을 쓰지 않음 */
-  result: "ok" | "failed" | "stopped";
+  /**
+   * ok: 실패 없음, failed: 실패 항목이 있거나 실행 자체가 실패, stopped: 스위치를 꺼 남은 항목을 쓰지 않음,
+   * interrupted: 끝나기 전에 서버가 재시작됨(다음 기동 때 data/runs-inflight.json 표식으로 알아냄)
+   */
+  result: "ok" | "failed" | "stopped" | "interrupted";
   ok?: number;
   failed?: number;
+  /** 충돌이라 쓰지 않고 건너뛴 항목 수(자동 실행·전체 동기화) */
+  conflicts?: number;
+  startedAt?: string;
   endedAt: string;
 };
+
+/** 구역마다 남기는 최근 실행 수 */
+export const RECENT_PER_LANE = 20;
+
+/** 끝난 실행을 구역의 최근 목록 앞에 넣는다. 같은 종류·그룹·방향의 옛 결과는 지운다(다시 돌려 성공하면 옛 실패가 사라지게) */
+export function pushRecent(list: FinishedRun[] | undefined, run: FinishedRun): FinishedRun[] {
+  const same = (r: FinishedRun) => r.kind === run.kind && r.group === run.group && r.direction === run.direction;
+  return [run, ...(list ?? []).filter((r) => !same(r))].slice(0, RECENT_PER_LANE);
+}
+
+const isProblem = (r: FinishedRun) => r.result === "failed" || r.result === "interrupted";
+
+/**
+ * 상단에 보일 구역의 대표 결과(화면용 순수 함수). 실패·중단(서버 재시작)이 있으면 그중 가장 최근 것을, 없으면 가장 최근 실행을 고른다.
+ * others는 대표 말고 남은 실패·중단 건수
+ */
+export function laneHeadline(list: FinishedRun[] | undefined): { run: FinishedRun; others: number } | undefined {
+  if (!list?.length) return undefined;
+  const problems = list.filter(isProblem);
+  return problems.length ? { run: problems[0], others: problems.length - 1 } : { run: list[0], others: 0 };
+}
+
+/** 자동 회차가 이 시간(분)을 넘게 끝나지 않으면 상단에 알린다 */
+export const AUTO_OVERDUE_MINUTES = 60;
+
+/** 자동 회차가 너무 오래 묶여 있으면 지난 분, 아니면 undefined (화면용 순수 함수) */
+export function autoOverdueMinutes(ls: Pick<LaneStatus, "autoRunning" | "autoSince">, now = Date.now()): number | undefined {
+  if (!ls.autoRunning || !ls.autoSince) return undefined;
+  const min = Math.floor((now - Date.parse(ls.autoSince)) / 60_000);
+  return min >= AUTO_OVERDUE_MINUTES ? min : undefined;
+}
 
 /**
  * 서버가 재시작되어(serverStartedAt이 바뀜) 끝을 알리지 못하고 사라진 실행(화면용 순수 함수).
@@ -110,17 +152,17 @@ export function viewLastWrite(map: Record<string, string> | undefined, kind: Any
 /** 구역에 실행 중이거나 기다리는 작업이 있는지 (화면용 순수 함수) */
 export const laneBusy = (s: SyncStatus, lane: Lane) => s.runs.some((r) => r.lane === lane) || s.lanes[lane].queued > 0;
 
-const emptyLane = (): LaneStatus => ({ queued: 0, nextAutoAt: null, lastAuto: null, autoRunning: false });
+const emptyLane = (): LaneStatus => ({ queued: 0, nextAutoAt: null, lastAuto: null, autoRunning: false, autoSince: null });
 
 // 스케줄러(instrumentation)와 route handler가 서로 다른 모듈 인스턴스로 로드되어도 같은 값을 보도록 globalThis에 둔다.
-// 이름을 바꿔(v2) 개발 서버가 옛 모양의 값을 이어 쓰지 않게 한다
+// 이름을 바꿔(v3: recent가 목록) 개발 서버가 옛 모양의 값을 이어 쓰지 않게 한다
 const store = globalThis as typeof globalThis & {
-  __dxStatus2?: SyncStatus;
+  __dxStatus3?: SyncStatus;
   __dxSchedule3?: Record<string, { armed: string; since: number }>;
   __dxServerStartedAt?: string;
 };
 
-export const syncStatus = (store.__dxStatus2 ??= {
+export const syncStatus = (store.__dxStatus3 ??= {
   runs: [],
   lanes: { gitlab: emptyLane(), jenkins: emptyLane(), nexus: emptyLane() },
   done: {},

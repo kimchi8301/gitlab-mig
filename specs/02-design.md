@@ -56,7 +56,7 @@ type DiffItem = {
 ## 5. 종류별 규칙
 | 종류 | 범위 | 짝 맞춤 키 | 비교 필드 | 동기화 |
 |------|------|-----------|-----------|--------|
-| repos | 그룹 내 프로젝트의 브랜치·태그 (`git ls-remote`로 조회) | 프로젝트 상대경로 + ref | 커밋 SHA (주석 태그는 태그 객체 SHA) | git fetch(origin) → push(dest). 프로젝트·하위그룹 없으면 생성 |
+| repos | 그룹 내 프로젝트의 브랜치·태그 (`git ls-remote`로 조회), MR에만 있는 커밋 | 프로젝트 상대경로 + ref, MR 커밋은 `mr::<iid>` | 커밋 SHA (주석 태그는 태그 객체 SHA) | git fetch(origin) → push(dest). 프로젝트·하위그룹 없으면 생성. MR 커밋은 `archiveMrRefs`일 때 대상 보관 태그로 |
 | groups | 루트 그룹과 하위그룹 | 상대 경로 | name, description, visibility | 생성/갱신 |
 | users | 인스턴스(봇·내부·root 제외) | 이메일(없으면 username) | name, state, 외부 사용자(external), 인증 연동(identities: provider + extern_uid), SSH 키 | 생성(임의 비밀번호)·차단 상태·외부 사용자 표시·연동 추가/교체·키 추가. LDAP/AD 연동은 provider(`ldapmain` 등 서버 ID)와 DN 을 그대로 옮긴다. 그룹 SAML·SCIM 연동은 제외, 대상에만 있는 연동은 지우지 않는다. `ldap_blocked` 는 `blocked` 로 맞춘다 |
 | members | 그룹·프로젝트 직접 멤버 | 범위 + username | access_level, expires_at | 추가/갱신 |
@@ -77,6 +77,9 @@ type DiffItem = {
 | 대상이 원본 SHA를 포함 | extra | 대상이 앞섬. `allowForcePush`면 충돌(골라서 원본 커밋으로 되감기) |
 | 서로 포함하지 않음 | different | 분기됨 — `allowForcePush` 필요 |
 | 원본에 ref 없음 | extra | 대상에만 있음. `allowForcePush`면 충돌(골라서 대상에서 삭제). 대상 기본 브랜치는 삭제 불가 |
+| MR 커밋이 대상에 없음 | missing | MR 번호·빠진 커밋 수. `archiveMrRefs`일 때만 syncable(아니면 "merged-mr 스크립트 전에 켜고 동기화 필요") |
+| MR 커밋 자리의 보관 태그가 다른 커밋 | different | 충돌. `archiveMrRefs` + `allowForcePush`면 골라서 lease로 덮어씀 |
+| 보관 태그로 모두 있음 / 원본에 그 MR 없음 | same / extra | 대상 전용 보관 태그는 건드리지 않음 |
 
 - 삭제는 `:refs/...` refspec + `--force-with-lease=<ref>:<비교 때 SHA>`, 되감기는 강제 push와 같은 lease. 충돌이라 전체·자동·`auto` 실행에서 빠진다. 삭제만 고른 프로젝트는 원본을 fetch하지 않는다.
 - 원본 캐시가 대소문자 무시 파일시스템(Windows 등)이고 대소문자만 다른 브랜치·태그(`Feature`/`feature`, `Foo/x`·`foo/y`)가 있으면 그 캐시를 reftable 형식(git 2.45+)으로 다시 만들어 모두 fetch·push함. git 2.45 미만이면 그 ref만 "건너뜀", 나머지는 정상 처리.
@@ -129,6 +132,9 @@ type DiffItem = {
 - 비교 표 위에 "동기화 불가 N건: 사유 n건 · …"을 표시함. 대상에 없음·다름인데 고를 수 없는 항목을 비고의 사유(":" 앞)별로 셈. 상태 배지 건수와 동기화 건수의 차이를 설명함
 - 마지막 동기화 시각(`/api/status` `lastWrite`): 쓰기 범위(`종류|원본 루트|대상 루트`, 도구는 `종류|연결 이름|연결 이름`, 방향 무관)별 마지막 이력 시각. 성공 0건 실행은 올리지 않음. 서버 시작 때 이력에서 같은 키로 복원함
 - 비교 응답은 `scope`와 `basis`(비교 시작 때 그 범위의 마지막 동기화 시각, 없으면 빈 문자열)를 담음. 화면은 지금 `lastWrite` 값이 `basis`와 다르면 저장한 결과를 낡은 것으로 보고 다시 비교함(시각 크기를 재지 않아 시계와 무관). 전체 그룹 모드와 사용자 종류는 모든 매핑의 쓰기를 봄. `basis`가 없는 옛 저장 결과만 `comparedAt`(없으면 받은 시각)이 마지막 동기화보다 이른지로 판단함. 소스·메타데이터·도구 표와 개요 화면 모두 적용. 구역이 쉬는 동안만 다시 비교함
+- 오래된 결과(`lib/client.ts` `DIFF_MAX_AGE_MS` 30분): `comparedAt`(없으면 받은 시각)에서 30분이 지나면 낡은 결과로 봄(원본 새 커밋 등 대시보드 밖 변경은 `lastWrite`로 알 수 없음). 표 위에 "N분 전 비교 결과 — 그 뒤 원본 변경은 반영되지 않음, 다시 비교 필요" 경고, 개요 종류 이름 옆에 "낡음 · N분 전 비교", 메타데이터 탭 건수에 "낡음"을 표시함
+- 성공 0건 실행(`lastWrite`를 올리지 않음): `/api/status` `recent`의 구역별 마지막 실행이 같은 종류이고, 성공 0건이며 결과가 ok가 아니고(실패·중단·실행 오류), `comparedAt`보다 뒤에 끝났고, 실행 group(GitLab 그룹, 전체 그룹 모드는 `전체 i/n · 그룹`에서 그룹, 도구는 연결 이름)이 `viewLastWrite`와 같은 규칙으로 화면 범위에 걸리면 낡은 결과로 보고 경고함. `recent`는 서버 메모리라 재시작하면 잊음
+- 위 두 경우는 화면(비교 표·개요 행)을 열고 결과와 상태를 처음 함께 볼 때 한 번만 자동으로 다시 비교함(`useRecheckOnOpen`). 그 구역이 실행 중이거나 비교 중이면 끝날 때까지 기다림. 화면에 있는 동안 끝난 실행은 `done` 변화로 다시 비교하고, 머무는 동안 30분이 지나도 자동으로 다시 비교하지 않음(원격 부하 방지)
 - 도구 전체 동기화 확인창의 건수는 버튼 건수와 같음. 이 건수가 `maxPerRun`을 넘으면 "이번 실행은 최대 N건, 나머지는 다음 실행"을 안내함
 
 ## 8. 안전장치
@@ -146,8 +152,15 @@ type DiffItem = {
 - 쓰기 뒤 검증: 성공한 항목의 범위만 다시 비교해 기준선을 남긴다(그룹·사용자는 전체). 재비교가 실패해도 쓴 결과·이력은 남기고 "검증 실패" 1건(실패 집계)을 붙인다. 기준선은 다음 비교에서 맞춰진다.
 - 중지: `PUT /api/settings`로 스위치를 꺼도 `PATCH`처럼 실행 중 작업을 멈추고 git 프로세스를 끝낸다.
 - 크기·순서: 원본을 받아야 하는 쓸 항목(누락·빨리감기·분기 덮어쓰기·되감기)이 있는 원본 프로젝트만 `GET /projects/:id?statistics=true`로 `repository_size + lfs_objects_size`를 읽어 항목의 `size`(바이트)에 싣고 화면의 "크기" 열에 보여 준다(그룹 프로젝트 목록 API는 statistics를 주지 않는다). 그 밖의 프로젝트(모두 같음, 대상 ref 삭제만 있음)는 크기를 비운다("크기 모름"). 대상 ref 삭제만 있는 프로젝트는 원본을 받지 않아 디스크 여유 확인도 생략한다. 쓰기 때 LFS 판정은 비교 때 읽은 통계를 다시 쓴다. 쓰기는 크기가 작은 프로젝트부터 하고, 크기를 모르면 맨 뒤에 한다. GitLab 통계는 비동기로 갱신되어 push 직후에는 실제보다 작게 나올 수 있다.
-- LFS: push할 ref(프로젝트 전체면 모든 브랜치·태그) 끝 커밋의 `.gitattributes`(하위 폴더 포함)에 `filter=lfs`가 있거나, 없더라도 원본 `statistics.lfs_objects_size`가 0보다 크면 git push 전에 `git lfs fetch --all`(원본)과 `git lfs push`(대상, push할 ref 이력. 프로젝트 전체면 `--all`)를 실행한다. 대상 GitLab은 LFS 객체가 없는 커밋 push를 거부한다. 대상은 ref 하나라도 LFS 객체가 빠지면 그 push의 모든 ref를 거부하고, git-lfs도 올릴 객체 하나가 로컬에 없으면 아무것도 올리지 않는다. 그래서 LFS 받기·올리기 실패는 프로젝트를 멈추지 않고 문구로만 남긴 채 git push를 한다. push가 `LFS objects are missing`으로 거부되면 (LFS 판정이 없음이었으면 LFS 전체를 올리고 다시 push한 뒤) 거부된 ref를 하나씩 그 ref의 LFS 객체를 먼저 올리고 다시 push해, 원본에 포인터만 있는 ref만 실패로 남기고 나머지는 반영한다. 이때 삭제 ref는 삭제 refspec(`:<ref>`)과 비교 때 본 커밋의 lease로 다시 보내고 LFS 객체는 올리지 않는다. 비교 뒤 push할 ref가 모두 없어져 삭제만 남으면 LFS 판정·전송을 하지 않는다. 원본 서버에 없는 객체(404)는 oid 앞 12자를 실패 사유에 붙인다. LFS 주소는 `-c lfs.url`(올릴 때는 `lfs.pushurl`도)로 연결 설정의 저장소 주소 + `/info/lfs`에 못 박는다. 저장소의 `.lfsconfig`에 `lfs.url`이 있으면 git-lfs가 원격 주소보다 그 값을 먼저 써서(캐시 저장소 HEAD 브랜치에서 읽음) 대상에 올린다면서 원본으로 올리고 성공으로 끝나, 대상이 push를 거부했기 때문이다. 받기는 연결 주소로 안 되면 `.lfsconfig` 주소(별도 LFS 서버)로 한 번 더 받는다. 통계는 비동기로 갱신되어 LFS를 쓰는데도 0일 수 있으므로 저장소 내용을 먼저 본다(판단할 수 없으면 LFS 전송을 한다). 캐시 저장소(`data/repos/<방향>-<id>.git`)는 프로젝트 하나씩 받고 → push하고 → (실패해도) LFS 객체까지 지운 뒤 다음 프로젝트로 넘어가, 디스크는 가장 큰 프로젝트 하나만큼만 쓴다. 다음 동기화는 처음부터 다시 받는다. 실행을 시작할 때 중단으로 남은 캐시를 모두 지우고, 받기 전 디스크 여유가 원본 크기(git + LFS 통계)×1.2 + 5GB보다 적으면 그 프로젝트는 받지 않고 실패로 남긴다(자동 동기화가 디스크를 채우지 않게). 캐시 저장소에 `dxorigin`·`dxdest` 원격을 두고 인증은 헤더 환경변수로 넘긴다. git fetch·push와 LFS 전송은 시간 제한이 없다(그 밖의 git 명령은 10분). 이 명령들은 `--progress`(LFS는 `GIT_LFS_FORCE_PROGRESS=1`)로 실행해 마지막 진행 줄을 실행 상태의 `transfer`에 싣고, 진행 줄이 없는 HTTP fetch는 5초마다 잰 객체 폴더 크기 증가분을 싣는다. 출력과 크기 변화가 1분 넘게 없으면 `N분째 진행 없음`을 붙인다(자동으로 끊지는 않는다. 서버가 말없이 처리하는 구간과 구분할 수 없어 사용자가 스위치로 끊는다). 오류 문구에서는 진행 줄을 걷어 낸다.
+- LFS: push할 ref(프로젝트 전체면 모든 브랜치·태그) 끝 커밋의 `.gitattributes`(하위 폴더 포함)에 `filter=lfs`가 있거나, 없더라도 원본 `statistics.lfs_objects_size`가 0보다 크면 git push 전에 `git lfs fetch --all`(원본)과 `git lfs push`(대상, push할 ref 이력. 프로젝트 전체면 `--all`)를 실행한다. 대상 GitLab은 LFS 객체가 없는 커밋 push를 거부한다. 대상은 ref 하나라도 LFS 객체가 빠지면 그 push의 모든 ref를 거부하고, git-lfs도 올릴 객체 하나가 로컬에 없으면 아무것도 올리지 않는다. 그래서 LFS 받기·올리기 실패는 프로젝트를 멈추지 않고 문구로만 남긴 채 git push를 한다. push가 `LFS objects are missing`으로 거부되면 (LFS 판정이 없음이었으면 LFS 전체를 올리고 다시 push한 뒤) 거부된 ref를 하나씩 그 ref의 LFS 객체를 먼저 올리고 다시 push해, 원본에 포인터만 있는 ref만 실패로 남기고 나머지는 반영한다. 이때 삭제 ref는 삭제 refspec(`:<ref>`)과 비교 때 본 커밋의 lease로 다시 보내고 LFS 객체는 올리지 않는다. 비교 뒤 push할 ref가 모두 없어져 삭제만 남으면 LFS 판정·전송을 하지 않는다. 원본 서버에 없는 객체(404)는 oid 앞 12자를 실패 사유에 붙인다. LFS 주소는 `-c lfs.url`(올릴 때는 `lfs.pushurl`도)로 연결 설정의 저장소 주소 + `/info/lfs`에 못 박는다. 저장소의 `.lfsconfig`에 `lfs.url`이 있으면 git-lfs가 원격 주소보다 그 값을 먼저 써서(캐시 저장소 HEAD 브랜치에서 읽음) 대상에 올린다면서 원본으로 올리고 성공으로 끝나, 대상이 push를 거부했기 때문이다. 받기는 연결 주소로 안 되면 `.lfsconfig` 주소(별도 LFS 서버)로 한 번 더 받는다. 통계는 비동기로 갱신되어 LFS를 쓰는데도 0일 수 있으므로 저장소 내용을 먼저 본다(판단할 수 없으면 LFS 전송을 한다). 캐시 저장소(`data/repos/<방향>-<id>.git`)는 프로젝트 하나씩 받고 → push하고 → (실패해도) LFS 객체까지 지운 뒤 다음 프로젝트로 넘어가, 디스크는 가장 큰 프로젝트 하나만큼만 쓴다. 다음 동기화는 처음부터 다시 받는다. 실행을 시작할 때 중단으로 남은 캐시를 모두 지우고, 받기 전 디스크 여유가 원본 크기(git + LFS 통계)×1.2 + 5GB보다 적으면 그 프로젝트는 받지 않고 실패로 남긴다(자동 동기화가 디스크를 채우지 않게). 캐시 저장소에 `dxorigin`·`dxdest` 원격을 두고 인증은 헤더 환경변수로 넘긴다. git fetch·push와 LFS 전송은 시간 제한이 없다(그 밖의 git 명령은 10분). 이 명령들은 `--progress`(LFS는 `GIT_LFS_FORCE_PROGRESS=1`)로 실행해 마지막 진행 줄을 실행 상태의 `transfer`에 싣고, 진행 줄이 없는 HTTP fetch는 5초마다 잰 객체 폴더 크기 증가분을 싣는다. 출력과 크기 변화가 1분 넘게 없으면 `N분째 진행 없음`을 붙인다. 반쯤 끊긴 연결에서 끝없이 기다리지 않게 fetch·push는 `-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=<DX_GIT_LOW_SPEED_SECS, 기본 600>`으로 실행하고, 모든 git 명령은 출력·크기 변화가 `DX_GIT_STALL_MINUTES`분(기본 15, 0이면 끔) 없으면 프로세스 트리를 끊고 "무응답으로 끊음"으로 실패 처리한다(서버가 말없이 처리하는 구간을 감안해 길게 둠. 진행 출력이 있으면 계속). 오류 문구에서는 진행 줄을 걷어 낸다.
 - LFS href: GitLab은 batch 응답의 업로드·다운로드 주소를 `external_url`로 만든다. 프로젝트 `http_url_to_repo`의 기준 주소가 연결 설정 주소와 다르면 `lfs.transfer.enablehrefrewrite=true`와 `url.<설정 주소>.pushInsteadOf`(원본은 `insteadOf`)=`<external_url>`을 붙여 연결 설정 주소로 보낸다. 이관 중 대상 `external_url`을 컷오버 도메인으로 두면 업로드가 원본으로 가는 문제를 막는다.
+- LFS 받기·올리기 경고는 push가 성공해도 결과 `message`에 붙인다(거부 사유에 이미 붙었으면 생략).
+- MR 커밋(`archiveMrRefs`, 기본 꺼짐)
+  - 대상 커밋 집합: 모든 MR의 head(원본 `git ls-remote <url> refs/heads/* refs/tags/* refs/merge-requests/*/head` 한 번으로 브랜치·태그와 함께 읽음), 병합 MR의 `merge_commit_sha`·`squash_commit_sha`와 diff `base/start/head_sha`(`GET /projects/:id/merge_requests?state=merged`, MR마다 `GET …/merge_requests/:iid`의 `diff_refs`. 병합 MR은 바뀌지 않아 프로세스 메모리에 캐시). merged-mr 스크립트(`import_merged_mrs.rb`)가 대상에 있는지 보는 커밋과 같음
+  - 빼는 커밋: 원본 브랜치·태그 끝(그 ref 항목이 옮김), 대상 브랜치·태그 끝, 대상 기본 브랜치의 조상(merge-base, 불변 캐시), 대상 `GET /projects/:id/repository/commits/:sha`가 200인 커밋. 404만 없음으로 읽고 다른 오류는 비교 실패로 올림
+  - 쓰기: 원본에서 `git fetch <url> +<sha>:refs/dx-mr/<iid>/<role>`로 한 번에 받고, 실패하면 하나씩 SHA → (head면) `refs/merge-requests/<iid>/head` → `refs/keep-around/<sha>` 순으로 다시 받음. 끝내 못 받은 커밋은 사유와 함께 그 MR 항목 실패. 받은 커밋은 대상 `refs/tags/mr-archive/<iid>/<role>`로 `--push-option=ci.skip`을 붙여 브랜치·태그와 따로 push(태그 파이프라인의 배포 작업 방지. 웹훅·Jenkins 연동은 막지 않음)
+  - 보관 ref 이름: GitLab은 `refs/merge-requests/`·`refs/keep-around/` 등을 읽기 전용(hidden ref)으로 두어 push를 `deny updating a hidden ref`로 거부함. heads·tags 밖 이름은 화면·기본 clone·보호 규칙에서 안 보여 태그로 둠
+  - 대상 `mr-archive/*` 태그는 일반 태그 비교에서 빼서 대상 전용 태그 삭제 후보가 되지 않게 함. 원본에 그 MR이 없으면 extra(건드리지 않음). 같은 이름이 다른 커밋이면 충돌(lease로만 덮어씀). 자동 동기화는 `allowForcePush`를 끄므로 누락만 올림
 - 강제 push·대상 ref 삭제는 `allowForcePush`가 켜져 있어야 하고, 비교할 때 본 커밋이 대상에 그대로 있을 때만 통과한다(`--force-with-lease=<ref>:<sha>`).
 - 삭제 예약된 그룹·프로젝트(`marked_for_deletion_on`, 옛 `marked_for_deletion_at`)와 예약된 그룹 아래 프로젝트는 목록에서 뺌. 대상에만 있는 프로젝트는 syncable=false로 표시만 함(프로젝트 삭제 안 함).
 - 비교 후 원본에서 지워진 ref는 받은 캐시에 없으므로 "건너뜀"으로 기록하고 push에서 뺀다(git push는 없는 src refspec 하나로 전체를 거부함).
@@ -182,6 +195,16 @@ type DiffItem = {
   - Jenkins는 비교 때 없던 상위 폴더만 만들고, 403 crumb 오류면 crumb을 받아 한 번 다시 보냄
   - 도구 연결 URL에 계정·비밀번호가 있으면 저장 거부. Nexus 저장소 하나의 목록 조회 실패는 그 저장소만 안내 항목으로 남김
   - 동기화 직후 비교 재사용은 성공 1건 이상일 때만, 비교 시각은 실제 목록을 읽은 시각
+
+### 끊긴 실행·건너뜀 표시 (2026-12-19)
+- 진행 중 표식(`lib/history.ts` `markInflight`·`clearInflight`·`recoverInterrupted`, `lib/lanes.ts` `runInLane`)
+  - 실행을 시작하면 `data/runs-inflight.json`(실행 id·구역·종류·group·mapping·방향·trigger·시작 시각 목록)을 임시 파일→이름 바꾸기로 쓰고, 끝나면(성공·실패·예외) 그 항목을 지움. 표식을 쓰지 못해도 실행은 계속함
+  - 서버 기동 때(`startScheduler` → `recoverInterruptedRuns`) 남은 표식 중 이 프로세스가 돌리지 않는 것을 이력에 실패 1건(`total 1, ok 0, failed 1`, 결과 action `중단(서버 재시작)`, 메시지에 시작 시각)으로 남기고 지움. 자동 실행이었으면 `trigger: "auto"`. 같은 실행을 구역별 최근 실행에 `result: "interrupted"`로 넣음
+  - mapping: GitLab은 실행 Ctx의 매핑(전체 그룹 모드는 최상위 그룹별 매핑), 도구는 `{source: 연결 이름, target: 연결 이름}`
+- 충돌 건너뜀 건수(`lib/kinds/index.ts`): 쓸 수 있는 후보 중 충돌이라 뺀 항목 수를 결과 `conflicts`로 돌려줌(자동·`full`·keys 없는 실행). 이력 항목에도 남기며(`RunEntry`), 스케줄러·전체 그룹 모드는 쓴 항목이 없어도 `conflicts`가 있으면 이력에 남김. 스케줄러 `lastAuto.conflicts`, 최근 실행 `conflicts`로 상단에 "충돌로 건너뜀 M"을 표시함. 결과(`result`)는 실패가 없으면 그대로 ok
+- 최근 실행(`/api/status` `recent`): 구역별 목록(최근 것이 앞, 최대 20건). 같은 종류·group·방향은 마지막 1건만 둠(`pushRecent`). 상단 대표 결과(`laneHeadline`)는 실패·중단(서버 재시작)이 있으면 그중 가장 최근 것, 없으면 가장 최근 실행. 나머지 실패·중단 건수를 함께 표시함
+- 자동 회차 묶임(`lib/scheduler.ts`): 도는 회차의 시작 시각을 두고 구역 상태 `autoSince`(가장 먼저 시작한 회차)로 내보냄. 60분(`AUTO_OVERDUE_MINUTES`)을 넘으면 상단에 "자동 회차가 N분째 끝나지 않음"을 표시함. 끊지는 않음
+- push-relay(`scripts/push-relay.mjs`): `/api/sync`가 연결 실패·시간 초과·5xx·429면 같은 매핑 작업에 키를 합쳐 대기열에 되돌리고 `RELAY_RETRY_BASE_MS`(5초)×2^(n-1), 상한 `RELAY_RETRY_MAX_MS`(5분) 뒤 다시 보냄. `RELAY_RETRY_MAX`(10회)를 넘으면 버리고 키를 로그에 남김. 그 밖의 4xx는 다시 보내지 않음. 매핑 조회 실패도 같은 간격으로 다시 시도함
 
 ## 9. 충돌 감지 (`lib/conflict.ts`, `lib/baseline.ts`)
 원본 값으로 덮어쓰면 대상 쪽 수정이 사라지는 항목을 찾는다.

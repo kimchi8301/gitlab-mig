@@ -25,7 +25,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: URL, init: RequestInit) => {
     const url = new URL(input);
     calls.push(`${init.method} ${url.host}${url.pathname}`);
-    const r = route(url, init) ?? { status: 404, body: { message: "404 Not Found" } };
+    // 저장소 비교가 읽는 원본 병합 MR 목록은 따로 정하지 않으면 비어 있다
+    const r = route(url, init) ?? (url.pathname.endsWith("/merge_requests") ? { body: [] } : { status: 404, body: { message: "404 Not Found" } });
     return new Response(JSON.stringify(r.body), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
   });
 });

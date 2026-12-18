@@ -25,16 +25,38 @@ const g = globalThis as typeof globalThis & { __dxGitProcs?: Set<ChildProcess>; 
 const procs = (g.__dxGitProcs ??= new Set());
 const killed = (g.__dxGitKilled ??= new WeakSet());
 
+/** git은 git-remote-http·git-lfs 같은 하위 프로세스를 띄우므로 프로세스 트리째 끝낸다(하위가 남으면 출력 파이프가 안 닫혀 끝나지 않음) */
+function killTree(p: ChildProcess) {
+  if (!p.pid) return;
+  if (process.platform === "win32") execFile("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+  else execFile("pkill", ["-KILL", "-P", String(p.pid)], () => p.kill("SIGKILL"));
+}
+
 /** 도는 git 프로세스를 모두 끝낸다(동기화 스위치를 끌 때) */
 export function killRunningGit() {
   for (const p of procs) {
     killed.add(p);
-    if (!p.pid) continue;
-    // git은 git-remote-http·git-lfs 같은 하위 프로세스를 띄우므로 프로세스 트리째 끝낸다(하위가 남으면 출력 파이프가 안 닫혀 끝나지 않음)
-    if (process.platform === "win32") execFile("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
-    else execFile("pkill", ["-KILL", "-P", String(p.pid)], () => p.kill("SIGKILL"));
+    killTree(p);
   }
 }
+
+/** 환경변수 숫자(없거나 숫자가 아니면 기본값) */
+const envNumber = (name: string, fallback: number) => {
+  const v = Number(process.env[name]);
+  return process.env[name]?.trim() && Number.isFinite(v) && v >= 0 ? v : fallback;
+};
+
+/**
+ * 반쯤 끊긴 연결(서버가 응답하지 않는데 TCP는 살아 있음)에서 시간 제한 없는 fetch·push가 끝없이 기다리지 않게,
+ * 전송 속도가 초당 1000바이트 미만인 채로 DX_GIT_LOW_SPEED_SECS초(기본 600, 0이면 끔)가 지나면 git(curl)이 스스로 끊게 한다
+ */
+export function lowSpeedArgs(): string[] {
+  const secs = envNumber("DX_GIT_LOW_SPEED_SECS", 600);
+  return secs > 0 ? ["-c", "http.lowSpeedLimit=1000", "-c", `http.lowSpeedTime=${Math.round(secs)}`] : [];
+}
+
+/** 출력도 받은 크기 변화도 없이 이 시간이 지나면 git을 끊는다(DX_GIT_STALL_MINUTES, 기본 15분, 0이면 끔). 진행 출력이 있는 큰 전송은 끊지 않는다 */
+const stallMs = () => envNumber("DX_GIT_STALL_MINUTES", 15) * 60_000;
 
 let seq = 0;
 const HEARTBEAT_MS = 60_000;
@@ -117,6 +139,10 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
   // HTTP fetch는 받는 동안 진행 줄을 내지 않는다. 받는 팩·LFS 임시 파일이 커지는 것으로 진행을 보여 준다
   const baseBytes = receivingBytes(cwd);
   let bytes = 0;
+  const stallLimit = stallMs();
+  let proc: ChildProcess | undefined;
+  /** 무응답으로 끊었으면 끊을 때까지 진행 없던 분 */
+  let stalledMin: number | undefined;
   const watch = setInterval(() => {
     const now = receivingBytes(cwd) - baseBytes;
     if (now !== bytes) {
@@ -126,6 +152,11 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
     }
     const silentMin = Math.floor((Date.now() - lastOutput) / 60_000);
     if (silentMin >= 1) show(`${progress ? `${progress} · ` : ""}${silentMin}분째 진행 없음`);
+    if (stallLimit > 0 && proc && stalledMin === undefined && Date.now() - lastOutput >= stallLimit) {
+      stalledMin = Math.round((Date.now() - lastOutput) / 60_000);
+      dlog("git.stalled", { id, repo, op: cmd[0], silentSecs: Math.round((Date.now() - lastOutput) / 1000) });
+      killTree(proc);
+    }
   }, WATCH_MS);
   const beat = setInterval(
     () => dlog("git.progress", { id, repo, secs: Math.round((Date.now() - started) / 1000), receivedBytes: bytes, progress, silentSecs: Math.round((Date.now() - lastOutput) / 1000) }),
@@ -152,15 +183,22 @@ function git(args: string[], env: Auth, cwd?: string, timeout = 600_000): Promis
           ms,
           args: routine ? args : undefined,
           killedByStop: killed.has(child) || undefined,
+          stalled: stalledMin !== undefined || undefined,
           timedOut: (err as { killed?: boolean } | null)?.killed && !killed.has(child) ? true : undefined,
           stderr: stderr ? tail(stderr) : undefined,
           // 진행 줄은 stderr에서 걷어 내므로 마지막 줄(예: "Downloading LFS objects: 100% (5/5)")을 따로 남겨 받은·올린 개수를 알 수 있게 한다
           progress,
           stdout: code !== 0 && stdout ? tail(stdout, 1000) : undefined,
         });
-        resolve({ code, stdout, stderr: killed.has(child) ? "동기화 스위치를 꺼 중지함" : stderr || (err ? err.message : "") });
+        const stallMsg = `무응답으로 끊음: ${stalledMin}분 동안 출력·진행 없음(DX_GIT_STALL_MINUTES로 조정)`;
+        resolve({
+          code: stalledMin !== undefined && code === 0 ? 1 : code,
+          stdout,
+          stderr: killed.has(child) ? "동기화 스위치를 꺼 중지함" : stalledMin !== undefined ? `${stallMsg}${stderr ? ` — ${stderr}` : ""}` : stderr || (err ? err.message : ""),
+        });
       },
     );
+    proc = child;
     procs.add(child);
     child.stderr?.on("data", onOutput);
     // git-lfs는 진행 표시를 stdout으로 낸다
@@ -176,16 +214,21 @@ export const authHint = (stderr: string) =>
       ? " — 서버가 404를 줌: 토큰 계정이 이 프로젝트를 볼 수 없거나, 이 서버의 git 설정(credential.helper·url.*.insteadOf·프록시 환경변수)이 다른 계정·주소로 요청을 보냄"
       : "";
 
-/** peeled: 주석 태그가 가리키는 커밋(ls-remote의 ^{} 줄). 가벼운 태그·브랜치는 sha가 곧 커밋이라 비워 둔다 */
-export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string; peeled?: string };
+/**
+ * peeled: 주석 태그가 가리키는 커밋(ls-remote의 ^{} 줄). 가벼운 태그·브랜치는 sha가 곧 커밋이라 비워 둔다.
+ * kind mr: GitLab MR head(refs/merge-requests/<iid>/head). name은 iid
+ */
+export type RemoteRef = { kind: "branch" | "tag" | "mr"; name: string; sha: string; peeled?: string };
 
 /**
  * 원격 저장소의 브랜치·태그 목록. REST 브랜치 목록 API는 응답이 수십 초 캐시되어
  * 방금 올라간 커밋이 안 보일 수 있으므로 git 프로토콜로 직접 읽는다.
+ * mergeRequests: MR head도 같은 ls-remote 한 번으로 함께 읽는다(패턴으로 골라 MR merge ref·keep-around 같은 내부 ref는 받지 않음)
  */
-export async function lsRemote(url: string, auth: Auth): Promise<RemoteRef[]> {
+export async function lsRemote(url: string, auth: Auth, mergeRequests = false): Promise<RemoteRef[]> {
+  const args = mergeRequests ? ["ls-remote", url, "refs/heads/*", "refs/tags/*", "refs/merge-requests/*/head"] : ["ls-remote", "--heads", "--tags", url];
   // 비교 때 프로젝트마다 양쪽으로 뜨는 프로세스라 호스트당 동시 개수를 묶는다(fetch·push는 GitLab 구역이 한 번에 하나라 따로 묶지 않음)
-  const res = await hostGate(url, () => git(["ls-remote", "--heads", "--tags", url], auth), "git");
+  const res = await hostGate(url, () => git(args, auth), "git");
   if (res.code !== 0) throw new Error(`git ls-remote 실패: ${res.stderr.trim()}${authHint(res.stderr)}`);
   return parseLsRemote(res.stdout);
 }
@@ -194,6 +237,11 @@ export function parseLsRemote(stdout: string): RemoteRef[] {
   const out: RemoteRef[] = [];
   const peeled = new Map<string, string>();
   for (const line of stdout.split("\n")) {
+    const mr = /^([0-9a-f]{40,64})\trefs\/merge-requests\/(\d+)\/head$/.exec(line.trim());
+    if (mr) {
+      out.push({ kind: "mr", name: mr[2], sha: mr[1] });
+      continue;
+    }
     const m = /^([0-9a-f]{40,64})\trefs\/(heads|tags)\/(.+)$/.exec(line.trim());
     if (!m) continue;
     // 주석 태그의 ^{} 줄(가리키는 커밋)은 항목으로 두지 않고 태그 객체 SHA로 비교한다. 커밋은 peeled로 붙인다(충돌 팝업의 커밋 조회용)
@@ -306,7 +354,7 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
   }
   const res = await git(
     // 제외 refspec(^…)은 git 2.29부터
-    ["fetch", "--prune", "--force", "--progress", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", ...skipped.map((r) => `^${r}`)],
+    [...lowSpeedArgs(), "fetch", "--prune", "--force", "--progress", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", ...skipped.map((r) => `^${r}`)],
     auth,
     dir,
     0,
@@ -315,9 +363,42 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
   return { dir, skipped };
 }
 
-/** 캐시 저장소에 있는 브랜치·태그의 전체 이름(refs/heads/…, refs/tags/…) */
+/** 원본 MR 커밋(head·병합·squash·base·start)을 받아 둘 캐시 저장소 ref. 대상에는 보관 태그로 올린다 */
+export const MR_CACHE_PREFIX = "refs/dx-mr/";
+
+/** local: 받아 둘 캐시 ref. sources: 받을 곳(앞에서부터 시도). 보통 커밋 SHA, 그다음 MR ref·keep-around ref */
+export type CommitFetch = { local: string; sources: string[] };
+
+/**
+ * 브랜치·태그에서 닿지 않는 커밋(병합 MR의 병합·squash 커밋 등)을 캐시 ref로 받는다(fetchOrigin 뒤에 부른다).
+ * GitLab은 광고하지 않은 커밋도 SHA로 받을 수 있다(CI가 git fetch origin <SHA>로 받는 방식). 한 번에 받고,
+ * 하나라도 못 받아 실패하면 하나씩 sources 순서대로 다시 받는다. 끝내 못 받은 local ref와 사유를 돌려준다
+ */
+export async function fetchCommits(dir: string, originUrl: string, auth: Auth, list: CommitFetch[]): Promise<Map<string, string>> {
+  const failed = new Map<string, string>();
+  if (!list.length) return failed;
+  const run = (specs: string[]) => git([...lowSpeedArgs(), "fetch", "--no-tags", "--force", "--progress", originUrl, ...specs], auth, dir, 0);
+  const all = await run(list.map((c) => `+${c.sources[0]}:${c.local}`));
+  if (all.code === 0) return failed;
+  for (const c of list) {
+    let reason = "";
+    for (const src of c.sources) {
+      if (isStopped()) throw new Error("동기화 스위치를 꺼 중지함");
+      const one = await run([`+${src}:${c.local}`]);
+      if (one.code === 0) {
+        reason = "";
+        break;
+      }
+      reason = one.stderr.trim();
+    }
+    if (reason) failed.set(c.local, tail(reason, 300));
+  }
+  return failed;
+}
+
+/** 캐시 저장소에 있는 브랜치·태그·받은 MR head의 전체 이름(refs/heads/…, refs/tags/…, refs/dx-mr/…) */
 export async function localRefs(dir: string): Promise<Set<string>> {
-  const r = await git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"], {}, dir);
+  const r = await git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", MR_CACHE_PREFIX.slice(0, -1)], {}, dir);
   if (r.code !== 0) throw new Error(`git for-each-ref 실패: ${r.stderr.trim()}`);
   return new Set(r.stdout.split("\n").map((s) => s.trim()).filter(Boolean));
 }
@@ -494,10 +575,11 @@ export async function pushRefs(
   auth: Auth,
   refspecs: string[],
   leases: string[] = [],
+  pushOptions: string[] = [],
 ): Promise<PushResult[]> {
   stopIfOff();
   const res = await git(
-    ["push", "--porcelain", "--progress", ...leases.map((l) => `--force-with-lease=${l}`), destUrl, ...refspecs],
+    [...lowSpeedArgs(), "push", "--porcelain", "--progress", ...pushOptions.map((o) => `--push-option=${o}`), ...leases.map((l) => `--force-with-lease=${l}`), destUrl, ...refspecs],
     auth,
     dir,
     // 큰 저장소는 10분 안에 못 올린다. 제한에 걸리면 매번 처음부터 다시 올리다 또 끊기므로 fetch처럼 제한을 두지 않는다

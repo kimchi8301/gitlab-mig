@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { mappingLabel } from "@/lib/all-groups";
-import { isStaleDiff, useApi, type DiffResponse } from "@/lib/client";
+import { diffAgeMinutes, failedRunAfterDiff, isOldDiff, isStaleDiff, useApi, useNow, useRecheckOnOpen, type DiffResponse } from "@/lib/client";
 import { laneBusy, laneOf } from "@/lib/status";
 import { KIND_LABELS, KINDS, type ConnectionTest, type Kind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -25,6 +25,11 @@ function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: Map
   useEffect(() => {
     if (stale) reload();
   }, [stale, reload]);
+  // 오래된 결과나 성공 없이 끝난 실행 뒤의 결과는 화면을 열 때 한 번 다시 비교하고, 그동안 건수 옆에 낡음을 표시한다
+  useRecheckOnOpen({ data, savedAt, status, busy: !!status && laneBusy(status, laneOf(kind)), loading, reload });
+  const now = useNow();
+  const old = isOldDiff(data, savedAt, now);
+  const failedAfter = failedRunAfterDiff(data, savedAt, status?.recent);
   const pct = loading ? status?.compares?.[`${kind}|${mapping}|${direction}`] : undefined;
   const href = kind === "repos" ? "/repos" : `/metadata?kind=${kind}`;
   const s = data?.summary;
@@ -40,6 +45,19 @@ function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: Map
           {KIND_LABELS[kind]}
         </Link>
         {pct !== undefined && <span className="text-muted-foreground ml-2 text-xs tabular-nums">비교 중 {pct}%</span>}
+        {data && !loading && !error && (old || failedAfter) && (
+          <span
+            className="ml-2 text-xs text-amber-700 dark:text-amber-400"
+            data-stale
+            title={
+              old
+                ? "그 뒤 원본 변경은 반영되지 않음, 다시 비교 필요"
+                : "이 비교 뒤 성공 없이 끝난(실패·중단) 동기화가 있었음, 다시 비교 필요"
+            }
+          >
+            낡음 · {old ? `${diffAgeMinutes(data, savedAt, now)}분 전 비교` : "실패한 실행 뒤"}
+          </span>
+        )}
       </TableCell>
       {error ? (
         <TableCell colSpan={5} className="text-destructive text-xs whitespace-normal">

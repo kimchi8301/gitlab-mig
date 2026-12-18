@@ -23,6 +23,8 @@
 ## 실행 순서
 
 1. 대시보드로 사용자 → 소스 싱크 → 라벨 → 마일스톤을 먼저 맞춤(커밋·사용자가 있어야 함)
+   - 소스 싱크 전에 대시보드 설정의 "MR에만 있는 커밋을 보관 태그로 올림"을 켬. 브랜치·태그에서 닿지 않는 MR 커밋(squash 병합 뒤 브랜치 삭제, 대상 브랜치 이력 재작성 등)의 head·병합·squash·base·start 커밋을 대상 `mr-archive/<iid>/<종류>` 태그로 올림
+   - 켜지 않으면 점검(DRY_RUN)에 "대상 저장소에 없는 커밋 …"·"병합 커밋 …이 대상에 없음"이 남음. 비교 화면 "MR 커밋" 항목이 모두 "동일"이 된 뒤 다음 단계로
 2. 원본 서버
    ```bash
    sudo SINCE=2026-11-01 OUT=/tmp/merged_mrs.json gitlab-rails runner /path/export_merged_mrs.rb

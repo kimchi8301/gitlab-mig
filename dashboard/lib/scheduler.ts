@@ -3,6 +3,7 @@ import { loadConfig, type Config } from "./config";
 import { Ctx, readyConfig, type ScopeShare } from "./context";
 import { appendHistory } from "./history";
 import { execute } from "./kinds";
+import { recoverInterruptedRuns } from "./lanes";
 import { topLevelMappings } from "./kinds/all";
 import { armSchedule, LANES, restartSchedule, syncStatus, type Lane } from "./status";
 import { executeTool, makeToolCtx } from "./tools";
@@ -17,8 +18,9 @@ const TICK_MS = 30_000;
 const AUTO_DIRECTION: Direction = "forward";
 
 // 구역마다 따로 돈다: 긴 Jenkins·Nexus 회차가 GitLab 회차를 미루지 않는다(서로의 다음 실행 시각도 따로 센다)
-const g = globalThis as typeof globalThis & { __dxAutoRunning2?: Record<string, boolean> };
-const running = (g.__dxAutoRunning2 ??= {});
+// 값은 회차를 시작한 시각(ms). 돌지 않으면 없음
+const g = globalThis as typeof globalThis & { __dxAutoRunning3?: Record<string, number> };
+const running = (g.__dxAutoRunning3 ??= {});
 
 /** 자동 동기화 범위에 따라 돌 매핑 목록. 전체 그룹이면 source 최상위 그룹을 같은 경로끼리 짝짓는다 */
 async function autoMappings(): Promise<{ mappings: GroupMapping[]; all: boolean }> {
@@ -28,7 +30,7 @@ async function autoMappings(): Promise<{ mappings: GroupMapping[]; all: boolean 
 }
 
 async function runGitLab() {
-  const total = { ok: 0, failed: 0 };
+  const total = { ok: 0, failed: 0, conflicts: 0 };
   let plan: Awaited<ReturnType<typeof autoMappings>>;
   try {
     plan = await autoMappings();
@@ -70,7 +72,9 @@ async function runGitLab() {
         const entry = await execute(ctx, kind, undefined, "auto", label);
         total.ok += entry.ok;
         total.failed += entry.failed;
-        if (entry.total > 0) appendHistory({ ...entry, trigger: "auto" });
+        total.conflicts += entry.conflicts;
+        // 충돌로 건너뛴 항목만 있어도 이력에 남긴다(쓴 것이 없어도 "완료"로만 보이지 않게)
+        if (entry.total > 0 || entry.conflicts) appendHistory({ ...entry, trigger: "auto" });
       } catch (e) {
         // 차례를 기다리거나 도는 동안 스위치를 껐으면 실패로 세지 않고 멈춘다
         if (!loadConfig().options.syncEnabled) return total;
@@ -145,18 +149,23 @@ function refreshLaneStatus(lane: Lane, cfg: Config) {
     .map((u) => armSchedule(u.key, cfg.options, active).nextAt)
     .filter((t): t is number => t !== null);
   syncStatus.lanes[lane].nextAutoAt = times.length ? new Date(Math.min(...times)).toISOString() : null;
-  syncStatus.lanes[lane].autoRunning = unitsOf(lane, cfg).some((u) => running[u.key]);
+  const since = unitsOf(lane, cfg)
+    .map((u) => running[u.key])
+    .filter((t) => !!t);
+  syncStatus.lanes[lane].autoRunning = since.length > 0;
+  // 회차가 비정상적으로 오래 묶여 있으면 화면이 알리도록 가장 먼저 시작한 회차의 시각을 둔다
+  syncStatus.lanes[lane].autoSince = since.length ? new Date(Math.min(...since)).toISOString() : null;
 }
 
 async function runUnit(lane: Lane, unit: { key: string; pair?: string }) {
-  running[unit.key] = true;
-  refreshLaneStatus(lane, loadConfig());
   const started = Date.now();
+  running[unit.key] = started;
+  refreshLaneStatus(lane, loadConfig());
   try {
     const total = lane === "gitlab" ? await runGitLab() : await runToolPair(lane, unit.pair!);
     syncStatus.lanes[lane].lastAuto = { at: new Date().toISOString(), ...total, secs: Math.round((Date.now() - started) / 1000), pair: unit.pair };
   } finally {
-    running[unit.key] = false;
+    delete running[unit.key];
     // 회차가 끝난 시각부터 다음 주기를 센다(회차가 주기보다 길어도 원격 서버가 쉬는 시간을 갖게)
     restartSchedule(unit.key);
     refreshLaneStatus(lane, loadConfig());
@@ -196,5 +205,11 @@ function tick() {
 
 /** 서버 기동 때 한 번 호출한다. 설정은 매 확인마다 다시 읽으므로 주기를 바꿔도 재시작이 필요 없다. */
 export function startScheduler() {
+  // 지난 프로세스에서 끝나지 못한 실행을 "중단(서버 재시작)" 이력으로 남긴다(실행 중 표식, data/runs-inflight.json)
+  try {
+    recoverInterruptedRuns();
+  } catch (e) {
+    console.error("[실행 표식] 중단된 실행을 이력에 남기지 못했습니다:", (e as Error).message);
+  }
   setInterval(tick, TICK_MS);
 }

@@ -91,6 +91,16 @@ describe("실행기", () => {
     expect(fake.applied).toEqual(["clean"]);
     expect(fake.forceSeen).toBe(false);
     expect(entry.skipped).toBe(1);
+    expect(entry.conflicts).toBe(1);
+  });
+
+  it("스케줄러(keys 없음)가 충돌 항목을 건너뛰면 건너뜀 건수를 결과와 상단 최근 실행에 남긴다", async () => {
+    const { execute } = await import("@/lib/kinds");
+    const { syncStatus } = await import("@/lib/status");
+    const entry = await execute(await ctxOf(), "groups", undefined, "auto");
+    expect(fake.applied).toEqual(["clean"]);
+    expect(entry).toMatchObject({ ok: 1, failed: 0, skipped: 0, conflicts: 1 });
+    expect(syncStatus.recent?.gitlab?.[0]).toMatchObject({ kind: "groups", result: "ok", ok: 1, conflicts: 1 });
   });
 
   it("차례를 기다리는 동안 강제 push 허용을 끄면 요청 때 설정이 아니라 꺼진 값으로 쓴다", async () => {

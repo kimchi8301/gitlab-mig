@@ -14,6 +14,9 @@
  *   RELAY_PORT      기본 3200
  *   DASHBOARD_URL   기본 http://127.0.0.1:3100
  *   RELAY_DEBOUNCE_MS 기본 3000. 이 시간 동안 들어온 이벤트를 매핑별로 모아 한 번에 보낸다
+ *   RELAY_RETRY_MAX   기본 10. 대시보드 연결 실패·5xx·429·시간 초과일 때 다시 보내는 최대 횟수(넘으면 버리고 로그)
+ *   RELAY_RETRY_BASE_MS 기본 5000. 첫 재시도 간격. 실패할 때마다 두 배로 늘린다
+ *   RELAY_RETRY_MAX_MS  기본 300000. 재시도 간격 상한
  *
  * 실행: node scripts/push-relay.mjs
  */
@@ -27,6 +30,9 @@ const HOST = process.env.RELAY_HOST ?? "0.0.0.0";
 const PORT = Number(process.env.RELAY_PORT ?? 3200);
 const DASHBOARD = (process.env.DASHBOARD_URL ?? "http://127.0.0.1:3100").replace(/\/+$/, "");
 const DEBOUNCE = Number(process.env.RELAY_DEBOUNCE_MS ?? 3000);
+const RETRY_MAX = Number(process.env.RELAY_RETRY_MAX ?? 10);
+const RETRY_BASE = Number(process.env.RELAY_RETRY_BASE_MS ?? 5000);
+const RETRY_CAP = Number(process.env.RELAY_RETRY_MAX_MS ?? 300_000);
 const MAX_BODY = 5 * 1024 * 1024;
 const ZERO = /^0+$/;
 
@@ -69,9 +75,15 @@ function refKey(ref) {
 async function dashboard(path, init) {
   const res = await fetch(`${DASHBOARD}${path}`, init);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`${res.status} ${body.error ?? ""}`.trim());
+  if (!res.ok) throw Object.assign(new Error(`${res.status} ${body.error ?? ""}`.trim()), { status: res.status });
   return body;
 }
+
+/** 다시 보내면 될 수 있는 실패: 연결 실패·시간 초과(status 없음), 5xx, 429. 그 밖의 4xx는 설정·요청 오류라 다시 보내도 같다 */
+const retryable = (e) => e.status === undefined || e.status >= 500 || e.status === 429;
+
+/** n번째 재시도까지 기다릴 시간(두 배씩, 상한 RETRY_CAP) */
+const backoff = (n) => Math.min(RETRY_CAP, RETRY_BASE * 2 ** (n - 1));
 
 /** 프로젝트 경로가 속한 대시보드 매핑 (가장 긴 source 경로 우선) */
 async function findMapping(path) {
@@ -84,25 +96,42 @@ async function findMapping(path) {
   return best;
 }
 
-// "매핑 번호|source|target" → { 매핑, 보낼 키 }. 대시보드는 한 번에 하나만 실행하므로 여기서도 순서대로 보낸다
+// "매핑 번호|source|target" → { 매핑, 보낼 키, 재시도 횟수, 다음 시도 시각 }. 대시보드는 한 번에 하나만 실행하므로 여기서도 순서대로 보낸다
 const pending = new Map();
 let timer = null;
 let running = false;
 
-function enqueue(m, keys) {
+/** 다음 flush를 at(기본: 지금+DEBOUNCE)에 잡는다. 이미 더 이른 예약이 있으면 둔다 */
+function schedule(at = Date.now() + DEBOUNCE) {
+  if (running) return;
+  if (timer && timer.at <= at) return;
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(flush, Math.max(0, at - Date.now()));
+  timer.at = at;
+}
+
+// 같은 매핑은 한 작업으로 합친다(재시도를 기다리는 작업에 새 이벤트가 오면 키만 더하고 기다리던 간격은 그대로 둔다)
+function enqueue(m, keys, retry) {
   const id = `${m.i}|${m.src}|${m.target}`;
-  const job = pending.get(id) ?? { m, set: new Set() };
+  const job = pending.get(id) ?? { m, set: new Set(), attempts: 0, notBefore: 0 };
   for (const k of keys) job.set.add(k);
+  if (retry) {
+    job.attempts = Math.max(job.attempts, retry.attempts);
+    job.notBefore = Math.max(job.notBefore, retry.notBefore);
+  }
   pending.set(id, job);
-  if (!timer && !running) timer = setTimeout(flush, DEBOUNCE);
+  schedule(retry ? job.notBefore : undefined);
 }
 
 async function flush() {
   timer = null;
   running = true;
   try {
-    while (pending.size) {
-      const [id, { m, set }] = pending.entries().next().value;
+    for (;;) {
+      const now = Date.now();
+      const next = [...pending].find(([, j]) => j.notBefore <= now);
+      if (!next) break;
+      const [id, { m, set, attempts }] = next;
       pending.delete(id);
       const mapping = m.i;
       const keys = [...set];
@@ -115,23 +144,42 @@ async function flush() {
           body: JSON.stringify({ kind: "repos", mapping, source: m.src, target: m.target, direction: "forward", keys, auto: true }),
           signal: AbortSignal.timeout(15 * 60_000),
         });
-        log(`동기화 mapping=${mapping} 요청 ${keys.length} 성공 ${r.ok} 실패 ${r.failed} 건너뜀 ${r.skipped}`);
+        log(`동기화 mapping=${mapping} 요청 ${keys.length} 성공 ${r.ok} 실패 ${r.failed} 건너뜀 ${r.skipped}${r.conflicts ? `(충돌 ${r.conflicts})` : ""}${attempts ? ` (재시도 ${attempts}회째)` : ""}`);
         for (const x of r.results ?? []) if (!x.ok) log(`  실패 ${x.title}: ${x.message ?? x.action}`);
       } catch (e) {
-        log(`동기화 실패 mapping=${mapping} 키 ${keys.join(", ")}: ${e.message}`);
+        // 대시보드가 재시작 중이거나 응답하지 않으면 이벤트를 버리지 않고 간격을 늘려 다시 보낸다
+        if (retryable(e) && attempts < RETRY_MAX) {
+          const wait = backoff(attempts + 1);
+          log(`동기화 실패 mapping=${mapping}: ${e.message} → ${Math.round(wait / 1000)}초 뒤 재시도(${attempts + 1}/${RETRY_MAX}) 키 ${keys.join(", ")}`);
+          enqueue(m, keys, { attempts: attempts + 1, notBefore: Date.now() + wait });
+        } else {
+          log(`동기화 실패 mapping=${mapping}${retryable(e) ? ` 재시도 ${RETRY_MAX}회 모두 실패해 버림` : " (다시 보내지 않음)"} 키 ${keys.join(", ")}: ${e.message}`);
+        }
       }
     }
   } finally {
     running = false;
+    // 재시도를 기다리는 작업이 남았으면 가장 이른 시각에 다시 깨운다
+    if (pending.size) schedule(Math.min(...[...pending.values()].map((j) => Math.max(j.notBefore, Date.now()))));
   }
 }
 
-async function handle(body) {
+async function handle(body, attempt = 0) {
   const parsed = changesOf(body);
   if (!parsed) return;
   const [path, changes] = parsed;
   if (!WAVES.some((g) => under(path, g))) return;
-  const m = await findMapping(path);
+  let m;
+  try {
+    m = await findMapping(path);
+  } catch (e) {
+    // 매핑 조회도 대시보드가 잠시 내려가 있으면 이벤트를 버리지 않고 다시 시도한다
+    if (!retryable(e) || attempt >= RETRY_MAX) throw e;
+    const wait = backoff(attempt + 1);
+    log(`매핑 조회 실패 ${path}: ${e.message} → ${Math.round(wait / 1000)}초 뒤 재시도(${attempt + 1}/${RETRY_MAX})`);
+    setTimeout(() => handle(body, attempt + 1).catch((err) => log(`처리 실패: ${err.message}`)), wait);
+    return;
+  }
   if (!m) {
     log(`매핑 없음: ${path} (대시보드 그룹 매핑에 source 그룹을 등록하세요)`);
     return;
@@ -189,4 +237,4 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, HOST, () => log(`push-relay ${HOST}:${PORT} 웨이브 그룹: ${WAVES.join(", ")} → ${DASHBOARD}`));
+server.listen(PORT, HOST, () => log(`push-relay ${HOST}:${server.address().port} 웨이브 그룹: ${WAVES.join(", ")} → ${DASHBOARD}`));

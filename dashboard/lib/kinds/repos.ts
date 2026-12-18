@@ -1,18 +1,21 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
 import { isSelectable, pairByKey, refRelation } from "../diff-core";
-import { diagnoseLfs, fetchOrigin, initOriginCache, lfsHrefRewrite, localRefs, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
+import { diagnoseLfs, fetchCommits, fetchOrigin, initOriginCache, lfsHrefRewrite, localRefs, lsRemote, MR_CACHE_PREFIX, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
 import { GitLabError, mapLimit, remember, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
 
-type RefKind = "branch" | "tag";
+/** mr: MR 하나에서 대상에 없는 커밋들(name은 iid). 대상에는 보관 태그로 올린다 */
+type RefKind = "branch" | "tag" | "mr";
 type Ref = { kind: RefKind; name: string; sha: string; peeled?: string };
+/** MR 커밋 하나. role: head·merge·squash·base·start(merged-mr 스크립트가 대상에 있는지 보는 커밋). destSha: 대상 보관 태그가 다른 커밋을 가리킬 때 그 SHA */
+type MrCommit = { role: string; sha: string; destSha?: string };
 /** ref가 없으면 프로젝트 전체(생성 + 모든 브랜치·태그) */
 type Payload = {
   pair: ProjectPair;
   /** destSha: 비교할 때 본 대상 커밋. 강제 push는 대상이 그대로일 때만 한다 */
-  ref?: { kind: RefKind; name: string; force: boolean; destSha?: string; remove?: boolean };
+  ref?: { kind: RefKind; name: string; force: boolean; destSha?: string; remove?: boolean; commits?: MrCommit[] };
   refCount?: number;
   /** 원본 저장소 크기(바이트). 쓰기는 작은 프로젝트부터 한다. 쓸 항목이 있는 프로젝트만 읽는다 */
   size?: number;
@@ -23,7 +26,15 @@ type Payload = {
 const short = (sha: string) => sha.slice(0, 10);
 const STOP_MSG = "동기화 스위치를 꺼 쓰는 도중 중지함";
 const fullRef = (kind: RefKind, name: string) => `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
-const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그" };
+const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그", mr: "MR 커밋" };
+/**
+ * MR 커밋을 올릴 대상 태그 접두어(mr-archive/<iid>/<role>). GitLab은 refs/merge-requests/*를 읽기 전용(hidden ref)으로 두어 push를 거부하고,
+ * heads·tags 밖의 이름(refs/archive/… 등)은 화면·기본 clone·보호 규칙에서 보이지 않아 태그로 둔다
+ */
+const ARCHIVE_TAG = "mr-archive/";
+const isArchiveTag = (r: Ref) => r.kind === "tag" && r.name.startsWith(ARCHIVE_TAG);
+const archiveRef = (iid: string, role: string) => `refs/tags/${ARCHIVE_TAG}${iid}/${role}`;
+const mrCacheRef = (iid: string, role: string) => `${MR_CACHE_PREFIX}${iid}/${role}`;
 
 const lfsRejected = (r: { ok: boolean; summary: string }) => !r.ok && /LFS objects are missing/i.test(r.summary);
 
@@ -84,8 +95,8 @@ async function projectStats(gl: GitLab, id: number): Promise<{ size?: number; lf
   return { size: s ? (s.repository_size ?? 0) + (s.lfs_objects_size ?? 0) : undefined, lfsSize: s?.lfs_objects_size ?? 0 };
 }
 
-const listRefs = (gl: GitLab, project: ProjectInfo): Promise<Ref[]> =>
-  lsRemote(gl.gitUrl(project.path_with_namespace), gl.gitAuthEnv());
+const listRefs = (gl: GitLab, project: ProjectInfo, mergeRequests = false): Promise<Ref[]> =>
+  lsRemote(gl.gitUrl(project.path_with_namespace), gl.gitAuthEnv(), mergeRequests);
 
 /**
  * 저장소에 두 커밋이 모두 있으면 merge-base, 하나라도 없거나 공통 조상이 없으면 null.
@@ -106,6 +117,135 @@ async function mergeBase(gl: GitLab, projectId: number, own: string, other: stri
     if (missing) return null;
     throw e;
   }
+}
+
+type MergedMr = { iid: number; merge_commit_sha?: string | null; squash_commit_sha?: string | null };
+type MrRefs = { merge?: string; squash?: string; base?: string; start?: string; head?: string };
+/** 병합된 MR의 커밋은 바뀌지 않아 캐시한다(MR 목록 API는 diff_refs를 주지 않아 MR마다 읽음) */
+const mergedMrCache = new Map<string, MrRefs>();
+const MERGED_MR_CACHE_MAX = 50_000;
+
+/** 원본 병합 MR별 병합·squash 커밋과 diff의 base·start·head 커밋(merged-mr 스크립트가 대상에서 확인하는 커밋) */
+async function mergedMrCommits(gl: GitLab, projectId: number): Promise<Map<string, MrRefs>> {
+  const list = await gl.getAll<MergedMr>(`/projects/${projectId}/merge_requests`, { state: "merged" });
+  const out = new Map<string, MrRefs>();
+  await mapLimit(list, 4, async (m) => {
+    const key = `${gl.cacheId}|${projectId}|${m.iid}`;
+    let refs = mergedMrCache.get(key);
+    if (!refs) {
+      const d = await gl.get<{ diff_refs?: { base_sha?: string; start_sha?: string; head_sha?: string } | null }>(`/projects/${projectId}/merge_requests/${m.iid}`);
+      refs = {
+        merge: m.merge_commit_sha ?? undefined,
+        squash: m.squash_commit_sha ?? undefined,
+        base: d.diff_refs?.base_sha ?? undefined,
+        start: d.diff_refs?.start_sha ?? undefined,
+        head: d.diff_refs?.head_sha ?? undefined,
+      };
+      remember(mergedMrCache, key, refs, MERGED_MR_CACHE_MAX);
+    }
+    out.set(String(m.iid), refs);
+  });
+  return out;
+}
+
+/**
+ * 커밋이 대상 저장소에 있는지(어느 ref로든). 기본 브랜치의 조상이면 merge-base 캐시(불변 규칙)로 다시 묻지 않고, 아니면 커밋 API로 본다(없음·오류는 캐시하지 않음).
+ * 404만 없음으로 읽는다. 다른 오류를 없음으로 읽으면 보관 태그를 잘못 만들므로 그대로 던진다
+ */
+async function commitInDest(gl: GitLab, projectId: number, sha: string, defaultTip?: string): Promise<boolean> {
+  if (defaultTip && (await mergeBase(gl, projectId, defaultTip, sha)) === sha) return true;
+  try {
+    await gl.get(`/projects/${projectId}/repository/commits/${sha}`);
+    return true;
+  } catch (e) {
+    if (e instanceof GitLabError && e.status === 404) return false;
+    throw e;
+  }
+}
+
+const ROLE_ORDER = ["head", "merge", "squash", "base", "start"] as const;
+
+/**
+ * MR별로 대상에 없는 커밋을 "MR 커밋" 항목으로 만든다. 커밋: 모든 MR의 head(ls-remote의 refs/merge-requests/<iid>/head),
+ * 병합 MR의 병합·squash 커밋과 diff base·start·head(API). squash 병합 뒤 브랜치 삭제·fork MR·대상 브랜치 이력 재작성으로 원본 브랜치·태그에서 닿지 않는 커밋이다.
+ * 원본 브랜치·태그 끝과 같은 커밋은 그 ref 항목이 옮기므로 빼고, 대상 브랜치·태그 끝과 같거나 대상 저장소에 있는 커밋도 뺀다.
+ * 대상 보관 태그가 같은 커밋이면 같음, 다른 커밋을 가리키면 다름(강제 push 허용 시 골라서 덮어씀), 원본에 그 MR이 없으면 대상 전용(건드리지 않음)
+ */
+async function mrArchiveEntries(ctx: Ctx, pair: ProjectPair, heads: Ref[], originRefs: Ref[], destRefs: Ref[]): Promise<Entry<Payload>[]> {
+  const archive = !!ctx.cfg.options.archiveMrRefs;
+  const force = ctx.cfg.options.allowForcePush;
+  const destId = pair.dest!.id;
+  const byIid = new Map<string, MrRefs>(await mergedMrCommits(ctx.origin, pair.origin!.id));
+  for (const h of heads) byIid.set(h.name, { ...byIid.get(h.name), head: h.sha });
+  // 대상 보관 태그: iid → role → 태그
+  const tags = new Map<string, Map<string, Ref>>();
+  for (const t of destRefs.filter(isArchiveTag)) {
+    const [iid, role] = t.name.slice(ARCHIVE_TAG.length).split("/");
+    if (!iid || !role) continue;
+    tags.set(iid, (tags.get(iid) ?? new Map()).set(role, t));
+  }
+  const tips = (refs: Ref[]) => new Set(refs.flatMap((r) => (r.peeled ? [r.sha, r.peeled] : [r.sha])));
+  const originTips = tips(originRefs);
+  const destTips = tips(destRefs);
+  const destDefault = destRefs.find((r) => r.kind === "branch" && r.name === pair.dest!.default_branch)?.sha;
+  // 같은 커밋을 여러 MR이 가리키면(base·start 등) 한 번만 묻는다
+  const known = new Map<string, Promise<boolean>>();
+  const inDest = (sha: string) => {
+    if (destTips.has(sha)) return Promise.resolve(true);
+    let p = known.get(sha);
+    if (!p) known.set(sha, (p = commitInDest(ctx.dest, destId, sha, destDefault)));
+    return p;
+  };
+  const item = (iid: string, status: DiffItem["status"]): DiffItem => ({
+    key: `${pair.rel}::mr::${iid}`,
+    scope: pair.rel,
+    title: `MR !${iid} 커밋`,
+    type: KIND_LABEL.mr,
+    status,
+    changes: [],
+    syncable: false,
+  });
+  const off = "설정에서 MR 커밋 보관을 켜야 함(merged-mr 스크립트 전에 켜고 동기화 필요)";
+  const found = await mapLimit([...byIid], 6, async ([iid, refs]): Promise<Entry<Payload> | undefined> => {
+    const own = tags.get(iid);
+    const commits: MrCommit[] = [];
+    const seen = new Set<string>();
+    for (const role of ROLE_ORDER) {
+      const sha = refs[role];
+      if (!sha || seen.has(sha) || originTips.has(sha)) continue;
+      seen.add(sha);
+      if (await inDest(sha)) continue;
+      const tag = own?.get(role);
+      commits.push({ role, sha, ...(tag && { destSha: tag.sha }) });
+    }
+    if (!commits.length) {
+      // 보관 태그로 대상에 모두 있으면 같음으로 보여 준다
+      if (!own) return undefined;
+      const it = item(iid, "same");
+      it.note = `보관 태그 ${ARCHIVE_TAG}${iid}/…로 대상에 있음`;
+      return { item: it, payload: { pair, ref: { kind: "mr", name: iid, force: false, commits: [] } } };
+    }
+    const overwrite = commits.some((c) => c.destSha);
+    const it = item(iid, overwrite ? "different" : "missing");
+    it.changes = commits.map((c) => ({ field: c.role, from: short(c.sha), to: c.destSha ? short(c.destSha) : "없음" }));
+    const head = `MR !${iid}: 대상에 없는 커밋 ${commits.length}개(${commits.map((c) => c.role).join("·")})`;
+    if (overwrite) {
+      it.syncable = archive && force;
+      it.conflict = "덮어쓰면 보관 태그가 가리키던 커밋이 바뀜";
+      it.note = `${head}, 같은 이름의 보관 태그가 다른 커밋을 가리킴` + (!archive ? `: ${off}` : force ? ": 골라서 덮어씀" : ": 설정에서 강제 push 허용 필요");
+    } else {
+      it.syncable = archive;
+      it.note = archive ? `${head} → 보관 태그 ${ARCHIVE_TAG}${iid}/<종류>로 올림` : `${head}: ${off}`;
+    }
+    return { item: it, payload: { pair, ref: { kind: "mr", name: iid, force: overwrite, commits } } };
+  });
+  const destOnly = [...tags].filter(([iid]) => !byIid.has(iid)).map(([iid, roles]): Entry<Payload> => {
+    const it = item(iid, "extra");
+    it.changes = [...roles].map(([role, t]) => ({ field: role, from: "없음", to: short(t.sha) }));
+    it.note = "대상에만 있는 보관 태그: 건드리지 않음";
+    return { item: it, payload: { pair, ref: { kind: "mr", name: iid, force: false, commits: [] } } };
+  });
+  return [...found.filter((e): e is Entry<Payload> => !!e), ...destOnly];
 }
 
 /**
@@ -166,11 +306,15 @@ export const repos: KindModule<Payload> = {
           },
         ];
       }
-      // 양쪽은 서로 다른 서버라 함께 읽는다
-      const [originRefs, destRefs] = await Promise.all([
-        listRefs(ctx.origin, pair.origin),
+      // 양쪽은 서로 다른 서버라 함께 읽는다. 원본은 같은 ls-remote로 MR head도 읽는다(대상이 있을 때만 비교)
+      const [originAll, destAll] = await Promise.all([
+        listRefs(ctx.origin, pair.origin, !!pair.dest),
         pair.dest ? listRefs(ctx.dest, pair.dest) : Promise.resolve([]),
       ]);
+      // MR 보관 태그는 브랜치·태그 비교에서 빼고 MR 커밋 항목에서 다룬다(대상에만 있는 보관 태그를 삭제 후보로 보이지 않게)
+      const mrHeads = originAll.filter((r) => r.kind === "mr");
+      const originRefs = originAll.filter((r) => r.kind !== "mr" && !isArchiveTag(r));
+      const destRefs = destAll.filter((r) => !isArchiveTag(r));
       if (!pair.dest) {
         // 없는 프로젝트는 통째로 쓸 항목이라 크기를 읽는다
         const { size, lfsSize } = await projectStats(ctx.origin, pair.origin.id);
@@ -192,7 +336,7 @@ export const repos: KindModule<Payload> = {
         ];
       }
       const pairs = pairByKey(originRefs, destRefs, (r) => `${r.kind}::${r.name}`);
-      const entries = await mapLimit(pairs, 6, async (p): Promise<Entry<Payload>> => {
+      const refEntries = await mapLimit(pairs, 6, async (p): Promise<Entry<Payload>> => {
         const r = (p.origin ?? p.dest)!;
         const item: DiffItem = {
           key: `${pair.rel}::${p.key}`,
@@ -255,6 +399,7 @@ export const repos: KindModule<Payload> = {
         }
         return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha, ...(remove && { remove }) } } };
       });
+      const entries = [...refEntries, ...(await mrArchiveEntries(ctx, pair, mrHeads, originRefs, destAll))];
       // 크기(쓰기 순서·디스크 확인·LFS 판정용)는 원본을 받아야 하는 쓸 항목(되감기 포함, 삭제 제외)이 있는 프로젝트만 읽는다. 모두 같은 프로젝트는 화면에 크기를 비워 둔다
       if (entries.some((e) => isSelectable(e.item) && !e.payload.ref?.remove)) {
         const { size, lfsSize } = await projectStats(ctx.origin, pair.origin.id);
@@ -322,21 +467,31 @@ export const repos: KindModule<Payload> = {
         }
         cacheKey = `${ctx.direction}-${origin.id}`;
         if (!removeOnly) reportRun(0, `${rel} · git fetch`);
+        const originUrl = ctx.origin.gitUrl(origin.path_with_namespace);
         const { dir, skipped } = removeOnly
           ? { dir: await initOriginCache(cacheKey), skipped: [] as string[] }
-          : await fetchOrigin(cacheKey, ctx.origin.gitUrl(origin.path_with_namespace), ctx.origin.gitAuthEnv());
+          : await fetchOrigin(cacheKey, originUrl, ctx.origin.gitAuthEnv());
+        // MR 커밋은 브랜치·태그에서 닿지 않아 SHA로 받는다. 안 되면 MR head는 MR ref로, 그 밖은 keep-around ref로 다시 받는다
+        const mrGroup = group.filter((e) => e.payload.ref?.kind === "mr");
+        const mrCommits = mrGroup.flatMap((e) => (e.payload.ref!.commits ?? []).map((c) => ({ iid: e.payload.ref!.name, ...c, local: mrCacheRef(e.payload.ref!.name, c.role) })));
+        const unfetched = await fetchCommits(
+          dir,
+          originUrl,
+          ctx.origin.gitAuthEnv(),
+          mrCommits.map((c) => ({ local: c.local, sources: [c.sha, ...(c.role === "head" ? [`refs/merge-requests/${c.iid}/head`] : []), `refs/keep-around/${c.sha}`] })),
+        );
         const caseMsg = (refs: string[]) =>
           `대소문자만 다른 ref와 겹치거나 Windows에서 못 쓰는 문자(" < > |)가 들어 이 서버에서 받을 수 없음(git 2.45 이상이면 받음) → push하지 않음: ${refs.join(", ")}`;
         // 비교한 뒤 원본에서 지워진 ref(병합 후 삭제된 hotfix 브랜치 등)는 받은 저장소에 없다.
         // 하나라도 섞이면 git push가 "src refspec ... does not match any"로 나머지 ref까지 통째로 거부하므로 빼고 올린다
         const have = await localRefs(dir);
-        const live = whole ? group : group.filter((e) => e.payload.ref!.remove || have.has(fullRef(e.payload.ref!.kind, e.payload.ref!.name)));
+        const live = whole ? group : group.filter((e) => e.payload.ref!.kind !== "mr" && (e.payload.ref!.remove || have.has(fullRef(e.payload.ref!.kind, e.payload.ref!.name))));
         for (const e of group) {
-          if (live.includes(e)) continue;
+          if (live.includes(e) || mrGroup.includes(e)) continue;
           const full = fullRef(e.payload.ref!.kind, e.payload.ref!.name);
           results.push({ key: e.item.key, title: title(e), ok: false, action: "건너뜀", message: skipped.includes(full) ? caseMsg([full]) : "비교 후 원본에서 없어짐(삭제·이름 변경) → push하지 않음. 다시 비교 필요" });
         }
-        if (!live.length) continue;
+        if (!live.length && !mrGroup.length) continue;
         // 받은 ref가 없으면 glob push가 "No refs in common"으로 실패하므로 push하지 않는다
         if (whole && !have.size) {
           results.push({
@@ -351,7 +506,9 @@ export const repos: KindModule<Payload> = {
         const refs = whole ? [] : live.map((e) => ({ ...e.payload.ref!, full: fullRef(e.payload.ref!.kind, e.payload.ref!.name) }));
         // 삭제는 ":<ref>" refspec. 원본 커밋이 필요 없어 LFS 판정·전송 대상에서도 뺀다
         const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => (r.remove ? `:${r.full}` : `${r.full}:${r.full}`));
-        const sent = refs.filter((r) => !r.remove).map((r) => r.full);
+        // MR 커밋은 받은 것만 올린다. ci.skip을 붙여 따로 push한다(태그 파이프라인의 배포 작업이 돌지 않게)
+        const mrSend = mrCommits.filter((c) => have.has(c.local));
+        const sent = [...refs.filter((r) => !r.remove).map((r) => r.full), ...mrSend.map((c) => c.local)];
         // 받은 뒤 push할 ref가 원본에서 모두 없어져 삭제만 남았으면 LFS를 보내지 않는다(빈 sent는 syncLfs·usesLfs에서 "전체"를 뜻함)
         const noSend = !whole && !sent.length;
         // 강제 push·삭제는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
@@ -375,7 +532,7 @@ export const repos: KindModule<Payload> = {
         }
         reportRun(0, `${rel} · git push`);
         const push = (specs: string[], ls: string[]) => pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), specs, ls);
-        let pushed = await push(refspecs, leases);
+        let pushed = refspecs.length ? await push(refspecs, leases) : [];
         if (pushed.some(lfsRejected)) {
           dlog("repos.lfs-rejected", { project: rel, detected: lfs, rejected: pushed.filter(lfsRejected).length });
           // LFS 판정이 없음으로 나왔으면(통계 0·권한 등) 받은 LFS 객체를 모두 올리고 다시 push한다
@@ -412,6 +569,12 @@ export const repos: KindModule<Payload> = {
           const hint = [diagnosis, ...(lfsWarnings.length ? lfsWarnings : [LFS_MISSING_HINT])].filter(Boolean).join(" / ");
           pushed = pushed.map((r) => (lfsRejected(r) ? { ...r, summary: `${r.summary} — ${hint}` } : r));
         }
+        if (mrSend.length) {
+          reportRun(0, `${rel} · MR 커밋 보관 태그 push`);
+          const specs = mrSend.map((c) => `${c.local}:${archiveRef(c.iid, c.role)}`);
+          const mrLeases = mrSend.filter((c) => c.destSha).map((c) => `${archiveRef(c.iid, c.role)}:${c.destSha}`);
+          pushed = [...pushed, ...(await pushRefs(dir, ctx.dest.gitUrl(destPath), ctx.dest.gitAuthEnv(), specs, mrLeases, ["ci.skip"]))];
+        }
         // 대상 기본 브랜치를 원본에 맞춘다. 생성한 실행에서 push 전에 실패했어도 다음 실행에서 맞추도록 created가 아니라 현재 값으로 판단한다.
         // 실패해도 이미 push한 ref 결과는 그대로 두고 문구만 붙인다
         let defaultWarn: string | undefined;
@@ -429,7 +592,9 @@ export const repos: KindModule<Payload> = {
             defaultWarn = `기본 브랜치(${db}) 설정 실패: ${(e as Error).message}`;
           }
         }
-        const withWarn = (m?: string) => [m, defaultWarn].filter(Boolean).join(" / ") || undefined;
+        // LFS 받기·올리기 경고는 push가 성공해도 결과에 남긴다(받지 못한 LFS 객체가 있는데 완료로만 보이지 않게). LFS 거부 사유에 이미 붙었으면 다시 붙이지 않는다
+        const lfsNote = lfsWarnings.length ? lfsWarnings.join(" / ") : undefined;
+        const withWarn = (m?: string) => [m, lfsNote && !m?.includes(lfsNote) ? lfsNote : undefined, defaultWarn].filter(Boolean).join(" / ") || undefined;
         if (whole) {
           const failed = pushed.filter((r) => !r.ok);
           results.push({
@@ -449,6 +614,25 @@ export const repos: KindModule<Payload> = {
             ok: !!r?.ok,
             action: r?.ok ? (e.payload.ref!.remove ? "삭제" : "push") : "실패",
             message: withWarn(r ? r.summary : "push 결과에 없음"),
+          });
+        }
+        for (const e of mrGroup) {
+          const fails: string[] = [];
+          let done = 0;
+          for (const c of mrCommits.filter((x) => x.iid === e.payload.ref!.name)) {
+            const label = `${c.role}(${c.sha.slice(0, 10)})`;
+            const r = pushed.find((x) => x.ref === archiveRef(c.iid, c.role));
+            if (!have.has(c.local)) fails.push(`${label} 원본에서 받을 수 없음: ${unfetched.get(c.local) ?? "받은 ref 없음"}`);
+            else if (!r) fails.push(`${label} push 결과에 없음`);
+            else if (!r.ok) fails.push(`${label} ${r.summary}`);
+            else done++;
+          }
+          results.push({
+            key: e.item.key,
+            title: title(e),
+            ok: !fails.length,
+            action: fails.length ? "실패" : `보관 태그 ${done}개 push`,
+            message: withWarn(fails.join("; ") || undefined),
           });
         }
       } catch (err) {

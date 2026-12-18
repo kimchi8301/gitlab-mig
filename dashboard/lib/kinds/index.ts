@@ -2,11 +2,11 @@ import { isSelectable } from "../diff-core";
 import { baselineKey, getBaseline, setBaselines, type Baseline } from "../baseline";
 import { conflictReason, hashSnap } from "../conflict";
 import { Ctx, STOPPED, UserError, type Entry, type KindModule } from "../context";
-import { appendHistory } from "../history";
+import { appendHistory, type RunEntry } from "../history";
 import { loadConfig } from "../config";
 import { runInLane, setPhase } from "../lanes";
 import type { RunInfo } from "../status";
-import { type DiffItem, type HistoryEntry, type Kind, type Side } from "../types";
+import { type DiffItem, type Kind, type Side } from "../types";
 import { deployKeys } from "./deploy-keys";
 import { groups } from "./groups";
 import { issues } from "./issues";
@@ -97,7 +97,7 @@ export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual"
     "gitlab",
     "gitlab",
     // 전체 그룹 모드는 "전체 3/21 · 그룹"처럼 진행 위치를 넘긴다
-    { kind, group: group ?? ctx.mapping.source, direction: ctx.direction, trigger },
+    { kind, group: group ?? ctx.mapping.source, direction: ctx.direction, trigger, mapping: ctx.mapping },
     (r) => run(ctx, kind, r, keys, trigger, full),
     () => {
       const now = loadConfig().options;
@@ -118,9 +118,10 @@ async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[], trigger: "
   if (wanted) ctx.focus = focusOf(kind, wanted);
   // 충돌 항목은 사람이 직접 고른 경우에만 쓴다(자동 실행·전체 동기화는 keys가 있어도 건너뜀)
   const picked = !!wanted && trigger === "manual" && !full;
-  const chosen = (await plan(ctx, kind)).filter(
-    (e) => writable(e.item) && (!wanted || wanted.has(e.item.key)) && (!e.item.conflict || picked),
-  );
+  const candidates = (await plan(ctx, kind)).filter((e) => writable(e.item) && (!wanted || wanted.has(e.item.key)));
+  const chosen = candidates.filter((e) => !e.item.conflict || picked);
+  // 충돌이라 건너뛴 항목 수. 실패가 없어도 "완료"로만 보이지 않게 결과·상단에 함께 보인다
+  const conflicts = candidates.length - chosen.length;
   step("write", chosen.length);
   const results = await mod.apply(ctx, chosen);
   // 실패한 항목도 그룹·프로젝트를 일부 만들었을 수 있어 쓰기를 시도했으면 비운다(검증·다음 종류가 방금 만든 것을 "대상에 없음"으로 보지 않게)
@@ -158,11 +159,12 @@ async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[], trigger: "
     stopped: stopped || undefined,
     // 고른 뒤 다시 비교해 보니 이미 맞춰졌거나 쓸 수 없게 된 항목 수
     skipped: keys ? Math.max(0, wanted!.size - chosen.length) : 0,
+    conflicts,
     results,
   };
 }
 
-export async function runSync(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual", full = false): Promise<HistoryEntry> {
+export async function runSync(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual", full = false): Promise<RunEntry> {
   const entry = await execute(ctx, kind, keys, trigger, undefined, full);
   return appendHistory(trigger === "auto" ? { ...entry, trigger } : entry);
 }

@@ -97,12 +97,31 @@ describe("실행 결과 유실 방지", () => {
     const { syncStatus } = await import("@/lib/status");
     const start = { kind: "repos" as const, group: "a", direction: "forward" as const, trigger: "manual" as const };
     await runInLane("gitlab", "gitlab", start, async () => ({ ok: 2, failed: 0 }));
-    expect(syncStatus.recent?.gitlab).toMatchObject({ kind: "repos", group: "a", result: "ok", ok: 2 });
+    expect(syncStatus.recent?.gitlab?.[0]).toMatchObject({ kind: "repos", group: "a", result: "ok", ok: 2 });
     await runInLane("gitlab", "gitlab", start, async () => ({ ok: 1, failed: 0, stopped: 3 }));
-    expect(syncStatus.recent?.gitlab?.result).toBe("stopped");
+    expect(syncStatus.recent?.gitlab?.[0]?.result).toBe("stopped");
     await runInLane("gitlab", "gitlab", start, async () => {
       throw new Error("x");
     }).catch(() => undefined);
-    expect(syncStatus.recent?.gitlab?.result).toBe("failed");
+    expect(syncStatus.recent?.gitlab?.[0]?.result).toBe("failed");
+    // 같은 종류·그룹·방향은 마지막 1건만 남는다
+    expect(syncStatus.recent?.gitlab?.filter((r) => r.kind === "repos" && r.group === "a").length).toBe(1);
+  });
+
+  it("자동 회차의 뒤 종류가 끝나도 앞 종류의 실패가 상단 대표 결과로 남는다", async () => {
+    const { runInLane } = await import("@/lib/lanes");
+    const { laneHeadline, syncStatus } = await import("@/lib/status");
+    const auto = { group: "fresh", direction: "forward" as const, trigger: "auto" as const };
+    syncStatus.recent = {};
+    await runInLane("gitlab", "gitlab", { ...auto, kind: "repos" }, async () => ({ ok: 3, failed: 1 }));
+    await runInLane("gitlab", "gitlab", { ...auto, kind: "members" }, async () => ({ ok: 5, failed: 0 }));
+    await runInLane("gitlab", "gitlab", { ...auto, kind: "labels" }, async () => ({ ok: 0, failed: 0, conflicts: 2 }));
+    const list = syncStatus.recent.gitlab!;
+    expect(list.map((r) => r.kind)).toEqual(["labels", "members", "repos"]);
+    expect(list[0]).toMatchObject({ result: "ok", conflicts: 2 });
+    expect(laneHeadline(list)).toMatchObject({ run: { kind: "repos", result: "failed" }, others: 0 });
+    // 소스 싱크를 다시 돌려 성공하면 옛 실패는 사라지고 가장 최근 실행을 보인다
+    await runInLane("gitlab", "gitlab", { ...auto, kind: "repos" }, async () => ({ ok: 1, failed: 0 }));
+    expect(laneHeadline(syncStatus.recent.gitlab)).toMatchObject({ run: { kind: "repos", result: "ok" }, others: 0 });
   });
 });

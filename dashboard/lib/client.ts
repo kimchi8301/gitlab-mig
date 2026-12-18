@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { viewLastWrite } from "./status";
+import { viewLastWrite, writeScope, type SyncStatus } from "./status";
 import type { AnyKind, DiffItem, Direction, GroupMapping, Side, Summary } from "./types";
 
 export type DiffResponse = {
@@ -145,6 +145,67 @@ export function isStaleDiff(data: DiffResponse | undefined, savedAt: string | un
   if (data.scope && data.basis !== undefined) return (current ?? "") !== data.basis;
   const at = data.comparedAt ?? savedAt;
   return !!current && !!at && at < current;
+}
+
+/** 비교한 지 이만큼 지난 결과는 경고를 보이고, 화면을 열 때 한 번 다시 비교한다(원본의 새 커밋 등 대시보드 밖 변경은 lastWrite로 알 수 없다) */
+export const DIFF_MAX_AGE_MS = 30 * 60_000;
+
+/** 비교한 지 몇 분 지났는지(비교 시작 시각, 없으면 받은 시각 기준). 결과가 없으면 undefined */
+export function diffAgeMinutes(data: DiffResponse | undefined, savedAt: string | undefined, now: number): number | undefined {
+  const at = data ? Date.parse(data.comparedAt ?? savedAt ?? "") : NaN;
+  return Number.isNaN(at) ? undefined : Math.max(0, Math.floor((now - at) / 60_000));
+}
+
+/** 오래된 비교 결과인지(maxAgeMs 이상 지남) */
+export function isOldDiff(data: DiffResponse | undefined, savedAt: string | undefined, now: number, maxAgeMs = DIFF_MAX_AGE_MS) {
+  const min = diffAgeMinutes(data, savedAt, now);
+  return min !== undefined && min * 60_000 >= maxAgeMs;
+}
+
+/**
+ * 이 비교 뒤에 같은 종류·범위에서 성공 없이 끝난 실행(실패·중단·실행 자체 오류·서버 재시작으로 끊김)이 있었는지.
+ * 그런 실행은 lastWrite를 올리지 않지만(lib/history.ts) 끊긴 push 등으로 대상이 바뀌었을 수 있다.
+ * recent는 /api/status의 구역별 최근 실행 목록이다. 실행 group(GitLab 그룹·"전체 i/n · 그룹", 도구 연결 이름)을 쓰기 범위로 바꿔 viewLastWrite로 범위를 맞춘다
+ */
+export function failedRunAfterDiff(data: DiffResponse | undefined, savedAt: string | undefined, recent: SyncStatus["recent"]): boolean {
+  const at = data?.comparedAt ?? savedAt;
+  if (!data || !at) return false;
+  return Object.values(recent ?? {}).flat().some((r) => {
+    if (!r || r.kind !== data.kind || r.ok || r.result === "ok" || r.endedAt <= at) return false;
+    const root = r.group.replace(/^전체 \d+\/\d+ · /, "");
+    return viewLastWrite({ [writeScope(r.kind, { source: root, target: root })]: r.endedAt }, data.kind, data.scope) !== undefined;
+  });
+}
+
+/** 분 단위로 바뀌는 지금 시각(낡음 표시용) */
+export function useNow(stepMs = 60_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), stepMs);
+    return () => clearInterval(t);
+  }, [stepMs]);
+  return now;
+}
+
+/**
+ * 화면을 열고 결과·상태를 처음 함께 볼 때 한 번만, 저장된 결과가 오래됐거나(DIFF_MAX_AGE_MS) 그 뒤 성공 없이 끝난 실행이 있으면 다시 비교한다.
+ * busy(그 구역 동기화 중)이거나 비교 중이면 끝날 때까지 기다린다. 화면에 있는 동안 끝난 실행은 useOnSyncDone이 다시 비교한다
+ */
+export function useRecheckOnOpen(opts: {
+  data: DiffResponse | undefined;
+  savedAt: string | undefined;
+  status: SyncStatus | null | undefined;
+  busy: boolean;
+  loading: boolean;
+  reload: () => void;
+}) {
+  const { data, savedAt, status, busy, loading, reload } = opts;
+  const checked = useRef(false);
+  useEffect(() => {
+    if (checked.current || !data || !status || busy || loading) return;
+    checked.current = true;
+    if (isOldDiff(data, savedAt, Date.now()) || failedRunAfterDiff(data, savedAt, status.recent)) reload();
+  }, [data, savedAt, status, busy, loading, reload]);
 }
 
 /**

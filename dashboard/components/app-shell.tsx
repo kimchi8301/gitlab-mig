@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ALL, mappingLabel } from "@/lib/all-groups";
-import { LANES, type Lane, type SyncStatus } from "@/lib/status";
+import { autoOverdueMinutes, laneHeadline, LANES, type Lane, type SyncStatus } from "@/lib/status";
 import { KIND_LABELS, MAX_INTERVAL_MINUTES } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -33,13 +33,16 @@ const PHASE_TEXT = { compare: "쓸 항목 확인 중", write: "쓰는 중", veri
 
 const LANE_LABEL: Record<Lane, string> = { gitlab: "GitLab", jenkins: "Jenkins", nexus: "Nexus" };
 
-const RESULT_TEXT = { ok: "완료", failed: "실패 있음(이력 참고)", stopped: "중단됨" };
+const RESULT_TEXT = { ok: "완료", failed: "실패 있음(이력 참고)", stopped: "중단됨", interrupted: "중단(서버 재시작, 이력 참고)" };
 
 /** 구역 하나의 상태: 실행 중인 작업(여러 개일 수 있음), 대기 건수, 다음·최근 자동 실행 */
 function LaneStatusText({ lane, status, enabled, interval }: { lane: Lane; status: SyncStatus; enabled: boolean; interval: number }) {
   const runs = status.runs.filter((r) => r.lane === lane);
   const ls = status.lanes[lane];
-  const recent = status.recent?.[lane];
+  // 실패·중단(서버 재시작)이 있으면 뒤에 끝난 다른 종류의 "완료"보다 먼저 보인다
+  const head = laneHeadline(status.recent?.[lane]);
+  const recent = head?.run;
+  const overdue = autoOverdueMinutes(ls);
   return (
     <span className="flex flex-wrap items-center gap-x-2" data-lane={lane}>
       <span className="font-semibold">{LANE_LABEL[lane]}</span>
@@ -56,23 +59,31 @@ function LaneStatusText({ lane, status, enabled, interval }: { lane: Lane; statu
       ) : (
         <span className="text-emerald-800/80 dark:text-emerald-300/80">대기 중</span>
       )}
-      {/* 실행한 화면을 떠났어도 결과를 알 수 있게 가장 최근에 끝난 실행을 남긴다(서버 메모리, 재시작하면 사라짐) */}
+      {/* 실행한 화면을 떠났어도 결과를 알 수 있게 최근에 끝난 실행을 남긴다(서버 메모리. 서버 재시작으로 끊긴 실행은 기동 때 이력에서 다시 넣는다) */}
       {!runs.length && recent && (
         <span>
           · 최근 끝남: {KIND_LABELS[recent.kind]} · {recent.trigger === "auto" ? "자동" : "수동"} · {recent.group} ·{" "}
-          <span className={cn(recent.result === "failed" && "font-semibold text-red-700 dark:text-red-300")}>
+          <span className={cn((recent.result === "failed" || recent.result === "interrupted") && "font-semibold text-red-700 dark:text-red-300")}>
             {RESULT_TEXT[recent.result]}
             {recent.ok !== undefined && ` (성공 ${recent.ok}${recent.failed ? ` · 실패 ${recent.failed}` : ""})`}
-          </span>{" "}
-          · {clock(recent.endedAt)}
+          </span>
+          {!!recent.conflicts && <span className="font-semibold text-amber-700 dark:text-amber-300"> · 충돌로 건너뜀 {recent.conflicts}</span>}{" "}
+          · {recent.result === "interrupted" && recent.startedAt ? `${clock(recent.startedAt)} 시작` : clock(recent.endedAt)}
+          {head.others > 0 && <span className="font-semibold text-red-700 dark:text-red-300"> · 그 밖의 실패·중단 {head.others}건(이력 참고)</span>}
         </span>
       )}
       {!!ls.queued && <span>· 차례 기다림 {ls.queued}건</span>}
+      {overdue !== undefined && (
+        <span className="font-semibold text-amber-700 dark:text-amber-300">
+          · 자동 회차가 {overdue}분째 끝나지 않음(멈췄을 수 있음. 실행 상태·이력 확인)
+        </span>
+      )}
       {enabled && interval > 0 && !ls.autoRunning && ls.nextAutoAt && <span>· 다음 자동 {clock(ls.nextAutoAt)}</span>}
       {ls.lastAuto && (
         <span>
           · 최근 자동{ls.lastAuto.pair ? `(${ls.lastAuto.pair})` : ""} {clock(ls.lastAuto.at)}({ls.lastAuto.secs}초) 성공 {ls.lastAuto.ok}
           {ls.lastAuto.failed > 0 && <span className="font-semibold text-red-700 dark:text-red-300"> 실패 {ls.lastAuto.failed}(이력 참고)</span>}
+          {!!ls.lastAuto.conflicts && <span className="font-semibold text-amber-700 dark:text-amber-300"> · 충돌로 건너뜀 {ls.lastAuto.conflicts}</span>}
         </span>
       )}
     </span>

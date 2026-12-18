@@ -31,7 +31,7 @@ const DEFAULTS: Config = {
   source: { url: "", token: "" },
   target: { url: "", token: "" },
   groupMappings: [],
-  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true, autoKinds: [...KINDS], autoScope: "mappings", autoTools: [] },
+  options: { syncEnabled: false, direction: "forward", intervalMinutes: 0, allowForcePush: false, preserveAuthor: true, archiveMrRefs: false, autoKinds: [...KINDS], autoScope: "mappings", autoTools: [] },
   jenkins: [],
   nexus: [],
 };
@@ -77,7 +77,7 @@ function cleanPath(p: string) {
 }
 
 function checkOptions(o: Options): Options {
-  for (const key of ["syncEnabled", "allowForcePush", "preserveAuthor"] as const) {
+  for (const key of ["syncEnabled", "allowForcePush", "preserveAuthor", "archiveMrRefs"] as const) {
     if (typeof o[key] !== "boolean") throw new Error(`${key}는 true 또는 false 여야 합니다.`);
   }
   if (o.direction !== "forward" && o.direction !== "reverse") {
@@ -102,6 +102,7 @@ function checkOptions(o: Options): Options {
     intervalMinutes: o.intervalMinutes,
     allowForcePush: o.allowForcePush,
     preserveAuthor: o.preserveAuthor,
+    archiveMrRefs: o.archiveMrRefs,
     autoKinds: KINDS.filter((k) => o.autoKinds.includes(k)),
     autoScope: o.autoScope,
     autoTools: TOOLS.filter((t) => o.autoTools.includes(t)),

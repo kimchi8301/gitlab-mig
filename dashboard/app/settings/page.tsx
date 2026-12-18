@@ -31,7 +31,7 @@ const SIDE_INFO: Record<Side, { title: string; description: string; placeholder:
   target: { title: "target", description: "이관 대상 (AWS EC2 GitLab)", placeholder: "https://gitlab.example.com" },
 };
 
-const OPTION_INFO: { key: "preserveAuthor" | "allowForcePush"; label: string; description: string }[] = [
+const OPTION_INFO: { key: "preserveAuthor" | "allowForcePush" | "archiveMrRefs"; label: string; description: string }[] = [
   {
     key: "preserveAuthor",
     label: "작성자 유지",
@@ -41,6 +41,12 @@ const OPTION_INFO: { key: "preserveAuthor" | "allowForcePush"; label: string; de
     key: "allowForcePush",
     label: "강제 push 허용",
     description: "분기된 브랜치·바뀐 태그를 원본 기준으로 덮어씁니다. 대상에만 있던 커밋은 사라집니다.",
+  },
+  {
+    key: "archiveMrRefs",
+    label: "MR에만 있는 커밋을 보관 태그로 올림",
+    description:
+      "squash 병합 뒤 브랜치를 지웠거나 fork에서 온 MR처럼 MR ref에만 있는 커밋을 target에 mr-archive/<MR 번호> 태그로 올립니다. 태그 push로 파이프라인이 돌지 않게 ci.skip을 붙입니다.",
   },
 ];
 
@@ -64,7 +70,7 @@ function SettingsForm({ config, onSaved }: { config: PublicConfig; onSaved(): vo
     // 켬/끔·방향·주기는 상단 바가 관리하므로 이 화면의 옵션만 바꾼다
     await api<PublicConfig>("/api/settings", {
       method: "PATCH",
-      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush,
+      body: { preserveAuthor: options.preserveAuthor, allowForcePush: options.allowForcePush, archiveMrRefs: options.archiveMrRefs,
         autoKinds: options.autoKinds,
         autoScope: options.autoScope,
         autoTools: options.autoTools,

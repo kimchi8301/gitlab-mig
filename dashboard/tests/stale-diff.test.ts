@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isStaleDiff, type DiffResponse } from "@/lib/client";
-import { viewLastWrite, writeScope } from "@/lib/status";
+import { DIFF_MAX_AGE_MS, diffAgeMinutes, failedRunAfterDiff, isOldDiff, isStaleDiff, type DiffResponse } from "@/lib/client";
+import { viewLastWrite, writeScope, type FinishedRun } from "@/lib/status";
 import type { AnyKind, GroupMapping } from "@/lib/types";
 
 const A: GroupMapping = { source: "a", target: "a" };
@@ -47,6 +47,87 @@ describe("isStaleDiff: basis 없는 옛 저장 결과는 시각으로 잰다", (
     expect(isStaleDiff(res({ comparedAt: "2026-12-18T03:45:00.000Z" }), "2026-12-18T03:40:00.000Z", sync)).toBe(false);
     expect(isStaleDiff(res(), "2026-12-18T03:40:00.000Z", sync)).toBe(true);
     expect(isStaleDiff(res(), "2026-12-18T03:50:00.000Z", sync)).toBe(false);
+  });
+});
+
+describe("isOldDiff·diffAgeMinutes: 비교한 지 오래된 결과", () => {
+  const at = "2026-12-18T03:00:00.000Z";
+  const now = (min: number) => Date.parse(at) + min * 60_000;
+
+  it("비교 시각에서 DIFF_MAX_AGE_MS(30분) 이상 지나면 낡았다", () => {
+    expect(DIFF_MAX_AGE_MS).toBe(30 * 60_000);
+    expect(isOldDiff(res({ comparedAt: at }), undefined, now(29))).toBe(false);
+    expect(isOldDiff(res({ comparedAt: at }), undefined, now(30))).toBe(true);
+    expect(diffAgeMinutes(res({ comparedAt: at }), undefined, now(45.5))).toBe(45);
+  });
+
+  it("비교 시각이 없으면 받은 시각으로, 결과가 없으면 낡지 않음", () => {
+    expect(isOldDiff(res(), at, now(31))).toBe(true);
+    expect(isOldDiff(undefined, at, now(31))).toBe(false);
+    expect(diffAgeMinutes(res(), undefined, now(31))).toBeUndefined();
+  });
+
+  it("브라우저 시계가 서버보다 늦어도 음수가 되지 않는다", () => {
+    expect(diffAgeMinutes(res({ comparedAt: at }), undefined, now(-5))).toBe(0);
+  });
+});
+
+describe("failedRunAfterDiff: 성공 없이 끝난 실행(lastWrite를 올리지 않음) 뒤의 결과", () => {
+  const compared = "2026-12-18T03:00:00.000Z";
+  const after = "2026-12-18T03:10:00.000Z";
+  const run = (o: Partial<FinishedRun>): FinishedRun => ({
+    kind: "repos",
+    group: "a",
+    direction: "forward",
+    trigger: "manual",
+    result: "failed",
+    ok: 0,
+    failed: 1,
+    endedAt: after,
+    ...o,
+  });
+  const repos = (o: { scope?: GroupMapping; comparedAt?: string } = {}) => res({ kind: "repos", comparedAt: compared, scope: A, basis: "", ...o });
+
+  it("비교 뒤 같은 종류·범위에서 실패·중단·오류로 끝난 실행이 있으면 낡았다", () => {
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({})] })).toBe(true);
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ result: "stopped", failed: 0 })] })).toBe(true);
+    // 실행 자체가 오류로 끝나면 건수가 없다
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ ok: undefined, failed: undefined })] })).toBe(true);
+    // 서버 재시작으로 끊긴 실행(다음 기동 때 recent에 남음)
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ result: "interrupted", ok: undefined, failed: undefined })] })).toBe(true);
+    // 목록 뒤쪽(같은 구역의 다른 종류 실행이 더 최근)에 있어도 본다
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ kind: "labels", result: "ok" }), run({})] })).toBe(true);
+  });
+
+  it("성공이 1건이라도 있으면 lastWrite(basis)가 맡으므로 보지 않고, 실패 없는 실행도 보지 않는다", () => {
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ ok: 2 })] })).toBe(false);
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ result: "ok", failed: 0 })] })).toBe(false);
+  });
+
+  it("비교 전에 끝난 실행, 다른 종류·범위의 실행은 보지 않는다", () => {
+    expect(failedRunAfterDiff(repos({ comparedAt: "2026-12-18T03:20:00.000Z" }), undefined, { gitlab: [run({})] })).toBe(false);
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ kind: "labels" })] })).toBe(false);
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ group: "b" })] })).toBe(false);
+    expect(failedRunAfterDiff(repos(), undefined, { gitlab: [run({ group: "ab" })] })).toBe(false);
+  });
+
+  it("전체 그룹 모드 실행(\"전체 i/n · 그룹\")은 그 그룹과 겹치는 매핑 화면과 전체 그룹 화면을 낡게 한다", () => {
+    const allRun = { gitlab: [run({ group: "전체 2/5 · a" })] };
+    expect(failedRunAfterDiff(repos(), undefined, allRun)).toBe(true);
+    expect(failedRunAfterDiff(repos({ scope: { source: "a/sub", target: "t/sub" } }), undefined, allRun)).toBe(true);
+    expect(failedRunAfterDiff(repos({ scope: B }), undefined, allRun)).toBe(false);
+    expect(failedRunAfterDiff(repos({ scope: ALL }), undefined, { gitlab: [run({ group: "b" })] })).toBe(true);
+  });
+
+  it("도구는 같은 연결 이름의 실행만 본다", () => {
+    const tool = res({ kind: "nexus", comparedAt: compared, scope: { source: "p1", target: "p1" }, basis: "" });
+    expect(failedRunAfterDiff(tool, undefined, { nexus: [run({ kind: "nexus", group: "p1" })] })).toBe(true);
+    expect(failedRunAfterDiff(tool, undefined, { nexus: [run({ kind: "nexus", group: "p2" })] })).toBe(false);
+  });
+
+  it("상태·결과가 없으면 낡지 않음", () => {
+    expect(failedRunAfterDiff(repos(), undefined, undefined)).toBe(false);
+    expect(failedRunAfterDiff(undefined, undefined, { gitlab: [run({})] })).toBe(false);
   });
 });
 

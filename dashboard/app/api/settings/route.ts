@@ -36,7 +36,7 @@ function afterOptionsSaved(before: boolean, after: boolean) {
   rearmSchedules();
 }
 
-const OPTION_KEYS = ["syncEnabled", "direction", "intervalMinutes", "allowForcePush", "preserveAuthor", "autoKinds", "autoScope", "autoTools"];
+const OPTION_KEYS = ["syncEnabled", "direction", "intervalMinutes", "allowForcePush", "preserveAuthor", "archiveMrRefs", "autoKinds", "autoScope", "autoTools"];
 
 /** 옵션 일부만 바꾼다 */
 export const PATCH = handle(async (req) => {

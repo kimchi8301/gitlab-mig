@@ -22,7 +22,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api, destructiveCounts, isStaleDiff, useApi, type DiffResponse } from "@/lib/client";
+import {
+  api,
+  destructiveCounts,
+  diffAgeMinutes,
+  failedRunAfterDiff,
+  isOldDiff,
+  isStaleDiff,
+  useApi,
+  useNow,
+  useRecheckOnOpen,
+  type DiffResponse,
+} from "@/lib/client";
 import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, TOOLS, type AnyKind, type DiffItem, type HistoryEntry, type Status, type Tool } from "@/lib/types";
@@ -288,6 +299,12 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   useEffect(() => {
     if (staleSaved) reload();
   }, [staleSaved, reload]);
+  // 오래된 결과(원본의 새 커밋 등은 lastWrite로 알 수 없다)나 성공 없이 끝난 실행 뒤의 결과는 화면을 열 때 한 번 다시 비교한다
+  useRecheckOnOpen({ data, savedAt, status, busy: (!!status && laneBusy(status, laneOf(kind))) || running, loading, reload });
+  const now = useNow();
+  const ageMin = diffAgeMinutes(data, savedAt, now);
+  const old = isOldDiff(data, savedAt, now);
+  const failedAfter = failedRunAfterDiff(data, savedAt, status?.recent);
 
   // 상태 폴링(1~3초)마다 다시 그려지므로, 수천 행의 필터·정렬·집계는 입력이 바뀔 때만 다시 계산한다
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -650,6 +667,23 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                   : serverRun.phase === "write"
                     ? `${KIND_LABELS[kind]} ${serverRun.items}건을 대상에 쓰고 있습니다(${serverRun.progress}건 처리).${nowText ? ` ${nowText}` : ""}`
                     : `쓰기는 끝났습니다(${serverRun.items}건). 양쪽을 다시 읽어 결과를 확인하고 있으며, 끝나면 결과가 여기에 표시됩니다.`}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {data && !loading && (old || failedAfter) && (
+        <Alert className="border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" data-stale>
+          <AlertTitle>
+            {old ? `${ageMin}분 전 비교 결과 — 그 뒤 원본 변경은 반영되지 않음, 다시 비교 필요` : "이 비교 뒤 성공 없이 끝난 동기화가 있었음 — 다시 비교 필요"}
+          </AlertTitle>
+          <AlertDescription className="text-amber-900 dark:text-amber-200">
+            {old && failedAfter && <p>이 비교 뒤 성공 없이 끝난(실패·중단) 동기화도 있었습니다.</p>}
+            <p>
+              {failedAfter
+                ? "끊긴 실행은 대상을 일부만 바꿨을 수 있어 표의 상태(특히 \"동일\")가 지금과 다를 수 있습니다. "
+                : "\"동일\"로 보이는 항목도 지금은 다를 수 있습니다. "}
+              다시 비교를 누르세요.
+            </p>
           </AlertDescription>
         </Alert>
       )}

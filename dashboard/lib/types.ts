@@ -94,6 +94,8 @@ export type Options = {
   intervalMinutes: number;
   allowForcePush: boolean;
   preserveAuthor: boolean;
+  /** 원본 MR ref(refs/merge-requests/<iid>/head)에만 있는 커밋을 대상 보관 태그(mr-archive/<iid>)로 올린다. 기본 꺼짐 */
+  archiveMrRefs: boolean;
   /** 자동 동기화에 넣을 종류. 수동 비교·동기화와는 무관하다 */
   autoKinds: Kind[];
   /** 자동 동기화 범위. mappings: 설정한 그룹 매핑, all: 원본(source)의 최상위 그룹 전체(같은 경로끼리) */

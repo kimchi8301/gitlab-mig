@@ -313,3 +313,35 @@
 - 기존 테스트: `tests/nexus-docker.test.ts`·`tests/tools-sync.test.ts`의 항목 목록 비교에서 설정 항목(가짜 서버라 읽기 실패 안내)을 빼도록 고침. `scripts/tools-e2e/run.mjs` 시나리오 13(설정 범위 제외·12에서 만든 저장소 허용)·14(npm 동기화)를 고침(tools-e2e 미실행)
 - 전체: vitest 33파일 305건 통과, `tsc --noEmit`·`npm run lint` 통과
 - 실서버 확인 필요: 위 추정 항목, 3.18.1 ExtDirect가 Basic 인증만으로 응답하는지(CSRF 토큰 요구 여부), 3.98 CE에서 태스크 생성·삭제 REST, 큰 npm tgz(메모리에 올림), 재빌드한 메타데이터가 다음 비교에서 "다름"으로 보이는 영향
+
+## 낡은 비교 결과 표시·자동 다시 비교 (2026-12-19)
+- 증상: 소스 싱크가 중간에 끊긴 뒤 화면은 차이 없음(완료)인데 대상에 커밋이 빠져 있었음. 저장된 결과는 성공 1건 이상 실행(lastWrite)에서만 낡음으로 판정해, 실패만 한 실행·원본 새 커밋 뒤에도 옛 "동일"이 남음
+- 수정(화면만): 비교한 지 30분(`DIFF_MAX_AGE_MS`) 지난 결과는 표 위 경고·개요 "낡음 · N분 전 비교"·메타데이터 탭 "낡음" 표시. `/api/status` `recent`에서 비교 뒤 같은 종류·범위에 성공 0건으로 끝난 실행(실패·중단·오류·서버 재시작으로 끊김)이 있으면 낡음으로 봄. 두 경우 모두 화면(표·개요 행)을 열 때 한 번만 자동으로 다시 비교하고, 그 구역이 실행 중이면 끝난 뒤 비교
+- 단위 테스트 `tests/stale-diff.test.ts` 추가분: 30분 경계·받은 시각 대체·음수 방지, 실패·중단·오류·재시작 끊김 실행 판정, 성공 있는 실행·실패 없는 실행·비교 전 실행·다른 종류·다른 매핑·이름만 앞부분 같은 그룹 제외, 전체 그룹 모드 실행 그룹("전체 i/n · 그룹")의 상위·하위 매핑 겹침, 도구 연결 이름
+- 확인하지 못한 것: 브라우저 화면 미확인, e2e 미실행
+
+## 끊긴 실행 흔적·충돌 건너뜀 표시·push-relay 재시도 (2026-12-19)
+- 증상: 소스 싱크가 중간에 끊긴 뒤 화면엔 완료로 나오는데 대상에 커밋이 빠져 있었음. push-relay는 대시보드 호출 실패 시 이벤트를 버렸고, 서버 재시작으로 끊긴 실행은 이력·상태에 흔적이 없었고, 자동 실행의 충돌 건너뜀은 "완료"로만 보였고, 구역별 최근 실행 1건이 뒤 종류 결과로 덮였음
+- 수정: push-relay 재시도(연결 실패·시간 초과·5xx·429, 두 배 간격·상한, 같은 매핑 합침, 4xx는 로그만), `data/runs-inflight.json` 진행 중 표식과 기동 때 "중단(서버 재시작)" 이력, 결과·이력·상단의 `conflicts`, 구역별 최근 실행 목록과 실패·중단 우선 표시, 자동 회차 60분 초과 표시
+- 단위 테스트
+  - `tests/push-relay.test.ts` 3건(실제 스크립트를 자식 프로세스로 띄우고 가짜 대시보드 사용): 503·502 뒤 성공까지 같은 키로 다시 보냄·재시도 로그, 재시도 대기 중 같은 매핑 이벤트 합침, 400은 1회만·5xx는 상한(3회) 뒤 버림
+  - `tests/run-recovery.test.ts` 5건: 실행 중에만 표식이 있고 끝나면 지움(임시 파일 없음), 남은 표식 → 실패 이력(`중단(서버 재시작)`, 자동, 매핑·시작 시각)·상단 대표 결과·표식 삭제·두 번 불러도 한 번만, 이 프로세스에서 도는 실행은 옮기지 않음, 자동 회차 묶임 분 계산, 스케줄러가 `autoSince`를 내보내고 끝나면 비움
+  - `tests/sync-safety.test.ts` 추가분: keys 있는 auto의 `conflicts` 1, keys 없는 자동 실행이 충돌을 건너뛰면 결과·최근 실행에 `conflicts` 1(result ok)
+  - `tests/api-guards.test.ts` 추가·수정분: 최근 실행이 목록이 되고 같은 종류·그룹은 1건, 자동 회차에서 뒤 종류가 끝나도 앞 소스 싱크 실패가 대표 결과로 남고 다시 성공하면 사라짐
+- 전체: vitest 36파일 335건 중 331건 통과. 실패 4건은 동시 작업 중인 다른 변경의 `tests/mr-archive.test.ts`(이번 변경과 무관). `npm run lint` 통과, `tsc --noEmit`은 같은 `tests/mr-archive.test.ts` 4건만 오류
+- 확인하지 못한 것: 브라우저 화면 미확인, 실제 서버 재시작·실 GitLab 훅 미확인, e2e 미실행
+
+## 소스 싱크 무응답 끊기·LFS 경고·MR 커밋 보관 (2026-12-19)
+- 증상: 소스 싱크가 중간에 끊긴 뒤 완료로 나오는데 대상에 커밋이 빠짐. merged-mr 스크립트 점검에서 병합 MR 159건 중 152건이 "대상 저장소에 없는 커밋"·"병합 커밋이 대상에 없음"(원본 브랜치·태그에서 닿지 않는 커밋)
+- 수정
+  - git fetch·push에 `http.lowSpeedLimit=1000`·`http.lowSpeedTime`(`DX_GIT_LOW_SPEED_SECS`, 기본 600), 모든 git 명령에 출력·진행 없음 `DX_GIT_STALL_MINUTES`분(기본 15) 끊기 → "무응답으로 끊음" 실패
+  - push 성공 결과에도 LFS 받기·올리기 경고를 붙임
+  - "MR 커밋" 항목: MR head(ls-remote 한 번으로 함께 읽음)와 병합 MR의 병합·squash·diff base·start·head 커밋 중 대상에 없는 것. `archiveMrRefs`(기본 꺼짐)일 때 SHA(→ MR ref → keep-around)로 받아 대상 `mr-archive/<iid>/<종류>` 태그로 `ci.skip` push
+- 공식 문서 확인: `refs/merge-requests/`·`refs/keep-around/` 등은 Gitaly 읽기 전용 ref라 push 거부(docs.gitlab.com 19.6 Gitaly troubleshooting), `ci.skip` push 옵션(Git 2.10+, 문서 19.4·19.6), GitLab에서 `git fetch origin <SHA>`로 광고되지 않은 커밋 받기(CI 문서). Gitaly의 `uploadpack.allowAnySHA1InWant` 설정 자체와 17.1 CE 동작은 문서로 확인하지 못함(추정) → 실패하면 MR ref·keep-around ref로 다시 받음
+- 단위 테스트
+  - `tests/mr-archive.test.ts` 10건: 원본만 MR head 포함 ls-remote, 옵션 꺼짐 안내, 병합 MR 커밋 집합·중복 SHA·원본 브랜치 끝 제외, 대상 끝·커밋 API 존재 시 항목 없음, 404 외 오류는 실패, 보관 태그 같음·대상 전용 보관 태그 미변경(태그 삭제 후보 아님), 다른 커밋 충돌·lease, 받기 출처 순서·ci.skip 별도 push, 받지 못한 커밋 사유
+  - `tests/git-mr-archive.test.ts` 3건(실제 git, 로컬 bare): 패턴 ls-remote(MR merge ref·keep-around 제외), MR ref·keep-around로만 닿는 커밋 받기·없는 SHA 사유, `receive.hideRefs`로 GitLab처럼 막은 `refs/merge-requests` push 거부와 보관 태그 ci.skip push
+  - `tests/git-stall.test.ts` 3건: 저속 인자 환경변수, 응답 없는 서버에서 무응답 끊기, 저속 제한만으로 fetch 종료
+  - `tests/repos-apply.test.ts` 추가분: push 성공 시 LFS 경고 문구 유지
+- 전체: vitest 38파일 341건 통과, `tsc --noEmit` 통과, `npm run lint` 통과
+- 확인하지 못한 것: 로컬 GitLab 쌍이 꺼져 있어 실제 GitLab(17.1 CE·19.5 EE)에서 SHA 받기·태그 push·ci.skip 미확인, 브라우저 화면 미확인, e2e 미실행

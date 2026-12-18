@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { syncStatus, type FinishedRun, type Lane, type RunInfo } from "./status";
+import { pushRecent, syncStatus, type FinishedRun, type Lane, type RunInfo } from "./status";
 import { dlog } from "./debug-log";
+import { clearInflight, markInflight, recoverInterrupted } from "./history";
+import type { GroupMapping } from "./types";
 
 /**
  * 구역별 실행기. 규칙
@@ -68,13 +70,14 @@ export function setBudget(minutes: number) {
   if (scope) scope.deadline = minutes > 0 ? Date.now() + minutes * 60_000 : undefined;
 }
 
-export type RunStart = Pick<RunInfo, "kind" | "group" | "direction" | "trigger">;
+/** mapping: 서버 재시작으로 끊겼을 때 남길 이력의 매핑(없으면 group을 양쪽 이름으로 쓴다: 도구 연결 쌍) */
+export type RunStart = Pick<RunInfo, "kind" | "group" | "direction" | "trigger"> & { mapping?: GroupMapping };
 
 /**
  * key 차례와 구역 자리를 기다렸다가 fn을 실행한다. 실행 중에는 상태(runs)에 보이고, 단계는 run 객체로 바꾼다.
  * ready는 차례가 온 직후에 불러 그 사이 바뀐 조건(스위치 꺼짐 등)을 확인한다. 예외를 던지면 실행하지 않는다.
  */
-export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run: RunInfo) => Promise<T>, ready?: () => void): Promise<T> {
+export function runInLane<T>(lane: Lane, key: string, { mapping, ...start }: RunStart, fn: (run: RunInfo) => Promise<T>, ready?: () => void): Promise<T> {
   const ls = syncStatus.lanes[lane];
   ls.queued++;
   let counted = true;
@@ -92,15 +95,17 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
       ready?.();
       run = { ...start, id: randomUUID(), lane, startedAt: new Date().toISOString(), phase: "compare", items: 0, progress: 0 };
       syncStatus.runs.push(run);
+      // 끝나기 전에 서버가 꺼지면 다음 기동 때 "중단(서버 재시작)" 이력을 남기도록 data/에 표식을 둔다
+      markInflight({ ...start, id: run.id, lane, startedAt: run.startedAt, mapping: mapping ?? { source: start.group, target: start.group } });
       dlog("run.start", { id: run.id, lane, kind: start.kind, group: start.group, direction: start.direction, trigger: start.trigger });
       // 비교 단계 도중 스위치를 꺼도 쓰기 단계에서 멈추도록, 중단 세대는 실행 시작 시점 값으로 잡는다
       const scope: RunScope = { gen: stopGeneration(), run };
       const r = run;
       const out = await als.run(scope, () => fn(r));
       // 이력 항목이면 성공·실패 건수와 실패 사유 앞부분을 로그에 남긴다
-      const h = out as { ok?: number; failed?: number; skipped?: number; stopped?: number; results?: { ok: boolean; title: string; message?: string }[] };
+      const h = out as { ok?: number; failed?: number; skipped?: number; stopped?: number; conflicts?: number; results?: { ok: boolean; title: string; message?: string }[] };
       if (typeof h?.ok === "number") {
-        outcome = { ok: h.ok, failed: h.failed, skipped: h.skipped, failures: h.results?.filter((x) => !x.ok).slice(0, 20).map((x) => `${x.title}: ${x.message ?? ""}`) };
+        outcome = { ok: h.ok, failed: h.failed, skipped: h.skipped, conflicts: h.conflicts, failures: h.results?.filter((x) => !x.ok).slice(0, 20).map((x) => `${x.title}: ${x.message ?? ""}`) };
       }
       result = h?.failed ? "failed" : h?.stopped ? "stopped" : "ok";
       return out;
@@ -110,16 +115,19 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
     } finally {
       dequeue();
       if (run) {
+        clearInflight(run.id);
         dlog("run.end", { id: run.id, kind: start.kind, ms: Date.now() - Date.parse(run.startedAt), items: run.items, ...outcome });
         syncStatus.runs = syncStatus.runs.filter((r) => r !== run);
         syncStatus.done[start.kind] = (syncStatus.done[start.kind] ?? 0) + 1;
-        (syncStatus.recent ??= {})[lane] = {
+        const recent = (syncStatus.recent ??= {});
+        recent[lane] = pushRecent(recent[lane], {
           ...start,
           result,
           ok: outcome.ok as number | undefined,
           failed: outcome.failed as number | undefined,
+          conflicts: (outcome.conflicts as number | undefined) || undefined,
           endedAt: new Date().toISOString(),
-        };
+        });
       }
       release(lane);
     }
@@ -133,6 +141,20 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
     if (state.tails.get(key) === tail) state.tails.delete(key);
   });
   return p;
+}
+
+/**
+ * 서버 기동 때 한 번 부른다(lib/scheduler.ts startScheduler). 지난 프로세스에서 끝나지 못한 실행을 "중단(서버 재시작)" 이력으로 남기고
+ * 구역별 최근 실행에도 넣어 상단에 보이게 한다
+ */
+export function recoverInterruptedRuns() {
+  const recent = (syncStatus.recent ??= {});
+  const endedAt = new Date().toISOString();
+  for (const r of recoverInterrupted()) {
+    const { lane, kind, group, direction, trigger, startedAt } = r;
+    recent[lane] = pushRecent(recent[lane], { kind, group, direction, trigger, startedAt, result: "interrupted", endedAt });
+    dlog("run.interrupted", { id: r.id, lane, kind, group, startedAt });
+  }
 }
 
 /** 스위치를 끈 횟수. 쓰는 중인 반복문이 이 값이 바뀌면 남은 항목을 멈춘다(lib/context.ts eachEntry) */

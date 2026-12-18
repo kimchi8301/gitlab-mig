@@ -12,8 +12,8 @@ import {
 import { loadConfig, type Config } from "../config";
 import { Ctx, scheduledForDeletion, UserError } from "../context";
 import { mapLimit, type GitLab } from "../gitlab";
-import { appendHistory } from "../history";
-import type { DiffItem, Direction, GroupMapping, HistoryEntry, Kind, SyncResult } from "../types";
+import { appendHistory, type RunEntry } from "../history";
+import type { DiffItem, Direction, GroupMapping, Kind, SyncResult } from "../types";
 import { execute, runDiff } from "./index";
 
 /** 매핑(최상위 그룹)을 동시에 몇 개까지 비교할지. 매핑 안에서도 이미 병렬로 읽으므로 작게 둔다 */
@@ -59,7 +59,7 @@ export async function runDiffAll(cfg: Config, direction: Direction, kind: Kind):
  * 매핑마다 기존 execute를 불러 직렬화·syncEnabled·충돌 규칙을 그대로 따르고, 이력도 매핑별로 남긴다.
  * 돌려주는 값은 화면 표시용 합계이며 이력에는 따로 남기지 않는다. full(전체 동기화)이면 keys가 있어도 충돌 항목은 건너뛴다.
  */
-export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, keys?: string[], full = false): Promise<HistoryEntry> {
+export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, keys?: string[], full = false): Promise<RunEntry> {
   if (!loadConfig().options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
@@ -78,18 +78,19 @@ export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, 
   } else {
     jobs = (await topLevelMappings(cfg, direction, false)).mappings.map((m) => [m, undefined]);
   }
-  const sum = { total: 0, ok: 0, failed: 0, skipped: 0, stopped: 0, results: [] as SyncResult[] };
+  const sum = { total: 0, ok: 0, failed: 0, skipped: 0, stopped: 0, conflicts: 0, results: [] as SyncResult[] };
   for (let i = 0; i < jobs.length; i++) {
     const [m, ks] = jobs[i];
     try {
       const entry = await execute(new Ctx(cfg, direction, m), kind, ks, "manual", `전체 ${i + 1}/${jobs.length} · ${m.source}`, full);
       // 쓸 것이 없던 그룹까지 이력에 남기면 최상위 그룹 수만큼 빈 줄이 쌓이므로 뺀다
-      if (entry.total > 0 || entry.skipped) appendHistory(entry);
+      if (entry.total > 0 || entry.skipped || entry.conflicts) appendHistory(entry);
       sum.total += entry.total;
       sum.ok += entry.ok;
       sum.failed += entry.failed;
       sum.skipped += entry.skipped;
       sum.stopped += entry.stopped ?? 0;
+      sum.conflicts += entry.conflicts;
       sum.results.push(...entry.results.map((r) => scopeResult(m.source, r)));
     } catch (e) {
       // 차례를 기다리거나 도는 동안 스위치를 껐으면 실패로 세지 않고 남은 그룹은 실행하지 않는다

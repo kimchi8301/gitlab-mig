@@ -46,6 +46,8 @@ npm run e2e                              # dev 서버와 로컬 GitLab 쌍이 �
   - 토큰은 URL이 아닌 `GIT_CONFIG_PARAMETERS` 환경변수 헤더로 넘김(git 2.30 호환). 원본 캐시 `data/repos/`는 프로젝트 push 후 지움
   - 강제 push·대상 ref 삭제(`:refs/...`)는 `--force-with-lease=<ref>:<비교 때 sha>`로만 함
   - 404, 그리고 400 `Could not find ref`만 "커밋 없음"으로 읽음. 401·403·429 같은 다른 오류를 분기로 잘못 판정하면 강제 push 대상이 되므로 오류로 올려야 함
+  - fetch·push는 시간 제한 대신 `http.lowSpeedLimit/Time`(`DX_GIT_LOW_SPEED_SECS`)과 출력·진행 없음 N분 끊기(`DX_GIT_STALL_MINUTES`)로 무응답을 끊음
+  - MR에만 있는 커밋(`archiveMrRefs`)은 대상 `refs/tags/mr-archive/<iid>/<role>`로 `ci.skip`을 붙여 올림. `refs/merge-requests/*`는 GitLab이 push를 거부함(hidden ref)
 - `scripts/push-relay.mjs`: source 시스템 훅의 push 이벤트를 받아 `POST /api/sync`(repos, forward, `auto: true`)를 호출하는 중계 서버
 - `data/`(config·baseline·history·git 캐시)는 git에서 제외함. 관리자 토큰이 들어 있으므로 출력·커밋 금지
 

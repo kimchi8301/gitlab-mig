@@ -17,6 +17,8 @@ vi.mock("@/lib/git", () => ({
   ...git,
   lfsHrefRewrite: () => [],
   lsRemote: vi.fn(),
+  MR_CACHE_PREFIX: "refs/dx-mr/",
+  fetchCommits: async () => new Map(),
   cacheFreeBytes: () => Number.MAX_SAFE_INTEGER,
   clearOriginCaches: () => undefined,
   removeOriginCache: () => undefined,
@@ -114,6 +116,17 @@ describe("repos.apply", () => {
     expect(res[2].message).toContain("연결 끊김");
   });
 
+  it("push가 성공해도 LFS 받기·올리기 경고를 결과 문구에 남긴다", async () => {
+    git.localRefs.mockResolvedValue(new Set(["refs/heads/main"]));
+    git.usesLfs.mockResolvedValueOnce(true);
+    git.syncLfs.mockResolvedValueOnce("원본 GitLab에 없는 LFS 객체 1개(65ed4978bc23)" as never);
+    git.pushRefs.mockResolvedValue([{ ref: "refs/heads/main", ok: true, summary: "[new branch]" }]);
+    const { ctx } = makeCtx({ destBranch: true });
+    const res = await repos.apply(ctx, [refEntry(proj("main"), "main")]);
+    expect(res[0].ok).toBe(true);
+    expect(res[0].message).toContain("원본 GitLab에 없는 LFS 객체 1개");
+  });
+
   it("새 프로젝트에 받은 ref가 없으면 push하지 않는다", async () => {
     git.localRefs.mockResolvedValue(new Set());
     const { ctx } = makeCtx();
@@ -183,7 +196,7 @@ describe("repos 충돌 팝업 커밋 조회", () => {
       url.includes("dest") ? { kind: "tag", name: "rel/v1", sha: d, peeled: dc } : { kind: "tag", name: "rel/v1", sha: o, peeled: oc },
     ]);
     const get = vi.fn(async (p: string) => (p.includes("/commits/") ? { id: p.slice(-40), title: "t", author_name: "a", committed_date: "2026-01-01" } : { statistics: {} }));
-    const gl = { cacheId: "tag", gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get };
+    const gl = { cacheId: "tag", gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get, getAll: async () => [] };
     const ctx = {
       origin: gl,
       dest: gl,
@@ -202,7 +215,7 @@ describe("repos 저장소 크기", () => {
   const sha = "a".repeat(40);
   const planCtx = (dest: ProjectInfo | undefined) => {
     const get = vi.fn(async () => ({ statistics: { repository_size: 100, lfs_objects_size: 20 } }));
-    const gl = { gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get };
+    const gl = { gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get, getAll: async () => [] };
     const ctx = {
       origin: gl,
       dest: gl,
@@ -252,7 +265,7 @@ describe("repos 대상에만 있는 ref (강제 push 허용 시 삭제·되감�
   const sha = "a".repeat(40);
   const other = "b".repeat(40);
   const planCtx = (force: boolean) => {
-    const gl = { gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get: vi.fn(async () => ({ statistics: {} })) };
+    const gl = { gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get: vi.fn(async () => ({ statistics: {} })), getAll: async () => [] };
     const dest = { ...proj("main"), path_with_namespace: "dest/p" };
     return {
       origin: gl,
@@ -375,7 +388,7 @@ describe("repos 삭제가 섞인 쓰기", () => {
     vi.mocked(lsRemote).mockImplementation(async (url: string) => [{ kind: "branch", name: "main", sha: url.includes("dest") ? other : sha }]);
     // 대상 쪽 merge-base가 원본 커밋이면 대상이 앞선 것
     const get = vi.fn(async (p: string) => (p.includes("merge_base") ? { id: sha } : { statistics: { repository_size: 100, lfs_objects_size: 0 } }));
-    const gl = { cacheId: "x", gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get };
+    const gl = { cacheId: "x", gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get, getAll: async () => [] };
     const ctx = {
       origin: gl,
       dest: gl,

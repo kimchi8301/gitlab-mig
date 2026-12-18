@@ -9,10 +9,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useOnSyncDone } from "@/components/app-state";
 import { mappingLabel } from "@/lib/all-groups";
 import { useApi } from "@/lib/client";
-import { KIND_LABELS, type HistoryEntry } from "@/lib/types";
+import type { RunEntry } from "@/lib/history";
+import { KIND_LABELS } from "@/lib/types";
 
 export default function HistoryPage() {
-  const { data, error, loading, reload } = useApi<HistoryEntry[]>("/api/history");
+  const { data, error, loading, reload } = useApi<RunEntry[]>("/api/history");
   const [open, setOpen] = useState<string | null>(null);
   useOnSyncDone(reload);
 
@@ -61,6 +62,11 @@ export default function HistoryPage() {
                     <TableCell className="font-mono text-xs">{mappingLabel(h.mapping)}</TableCell>
                     <TableCell>
                       {KIND_LABELS[h.kind]} {h.trigger === "auto" && <Badge variant="outline">자동</Badge>}
+                      {!!h.conflicts && (
+                        <Badge variant="outline" className="border-amber-400 text-amber-700 dark:text-amber-300">
+                          충돌로 건너뜀 {h.conflicts}
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{h.ok}</TableCell>
                     <TableCell className={`text-right tabular-nums ${h.failed ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
