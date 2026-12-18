@@ -93,9 +93,11 @@ export const mrs: KindModule<Payload> = {
           return !!prev && prev === hashSnap({ title: d.title }).title;
         };
         const { pairs, extras } = matchMrs(origin, dest, knownPair);
-        // 브랜치 목록 API는 캐시로 늦게 갱신될 수 있어 브랜치를 하나씩 직접 조회한다
-        const destHasBranch = async (name: string) =>
-          !!(await ctx.dest.getOrNull(`/projects/${pair.dest!.id}/repository/branches/${encodeURIComponent(name)}`));
+        // 브랜치는 하나씩 검색 쿼리로 찾고 이름이 정확히 같은지 본다.
+        // 경로에 이름(/ 는 %2F)을 넣으면 앞단 프록시가 %2F를 풀거나 302로 돌려보내 있는 브랜치도 "없음"이 되는 서버가 있다
+        const hasBranch = async (client: typeof ctx.dest, id: number, name: string) =>
+          (await client.getAll<{ name: string }>(`/projects/${id}/repository/branches`, { search: `^${name}` })).some((b) => b.name === name);
+        const destHasBranch = (name: string) => hasBranch(ctx.dest, pair.dest!.id, name);
         const entries = await mapLimit(pairs, 6, async ([o, d]): Promise<Entry<Payload>> => {
           const item = { key: keyOf(o, d), scope: pair.rel, title: `!${o.iid} ${o.title}` };
           if (!d) {
@@ -103,8 +105,18 @@ export const mrs: KindModule<Payload> = {
             if (!pair.dest) note = "대상에 프로젝트 없음: 소스 싱크 먼저";
             else if (o.state === "merged" || o.state === "locked") note = "병합된 MR은 API로 만들 수 없음: docs/migration-scripts/gitlab/merged-mr 스크립트로 옮김";
             else if (o.source_project_id !== o.target_project_id) note = "포크에서 온 MR: 수동 처리";
-            else if (!(await destHasBranch(o.source_branch)) || !(await destHasBranch(o.target_branch)))
-              note = "대상에 브랜치 없음: 소스 싱크 먼저";
+            else {
+              const lacking = [];
+              for (const b of [o.source_branch, o.target_branch]) if (!(await destHasBranch(b))) lacking.push(b);
+              if (lacking.length) {
+                // 원본에서도 지운 브랜치면 소스 싱크로는 생기지 않는다(GitLab은 소스 브랜치 없는 MR을 API로 만들 수 없음)
+                const goneAtOrigin = [];
+                for (const b of lacking) if (!(await hasBranch(ctx.origin, pair.origin!.id, b))) goneAtOrigin.push(b);
+                note = goneAtOrigin.length
+                  ? `원본에서도 브랜치가 지워짐(${goneAtOrigin.join(", ")}): API로 만들 수 없음, 원본에서 브랜치를 복구하거나 수동 처리`
+                  : `대상에 브랜치 없음(${lacking.join(", ")}): 소스 싱크 먼저`;
+              }
+            }
             return {
               item: { ...item, status: "missing", changes: [], syncable: !note, note },
               payload: { pair, origin: o },

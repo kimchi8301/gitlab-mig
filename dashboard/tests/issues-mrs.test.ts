@@ -311,3 +311,26 @@ describe("작성자 명의(sudo) 생성에서 GitLab이 iid를 버릴 때", () =
     expect(dest.calls.length).toBe(before);
   });
 });
+
+describe("MR 생성 전 브랜치 확인", () => {
+  const br = (...names: string[]) => names.map((name) => ({ name }));
+  const plan = (originBranches: string[], destBranches: string[]) =>
+    mrs.plan(
+      fakeCtx(
+        fakeGl({ "/projects/1/merge_requests": [mr({ source_branch: "feature/a" })], "/projects/1/repository/branches": br(...originBranches) }),
+        fakeGl({ "/projects/2/merge_requests": [], "/projects/2/repository/branches": br(...destBranches) }),
+      ),
+    );
+
+  it("/ 가 든 브랜치도 검색 결과의 이름으로 찾는다(경로에 %2F를 넣지 않음)", async () => {
+    const [e] = await plan(["feature/a", "main"], ["feature/a", "main"]);
+    expect(e.item).toMatchObject({ status: "missing", syncable: true });
+  });
+
+  it("대상에만 없으면 소스 싱크 먼저, 원본에서도 지워졌으면 그 사유를 적는다", async () => {
+    let [e] = await plan(["feature/a", "main"], ["main", "feature/ab"]);
+    expect(e.item).toMatchObject({ syncable: false, note: expect.stringContaining("대상에 브랜치 없음(feature/a)") });
+    [e] = await plan(["main"], ["main"]);
+    expect(e.item).toMatchObject({ syncable: false, note: expect.stringContaining("원본에서도 브랜치가 지워짐(feature/a)") });
+  });
+});
