@@ -331,6 +331,26 @@ describe("MR 생성 전 브랜치 확인", () => {
     let [e] = await plan(["feature/a", "main"], ["main", "feature/ab"]);
     expect(e.item).toMatchObject({ syncable: false, note: expect.stringContaining("대상에 브랜치 없음(feature/a)") });
     [e] = await plan(["main"], ["main"]);
-    expect(e.item).toMatchObject({ syncable: false, note: expect.stringContaining("원본에서도 브랜치가 지워짐(feature/a)") });
+    expect(e.item).toMatchObject({ syncable: false, note: expect.stringMatching(/^불필요\(원본에 브랜치 없음\): feature\/a /) });
+  });
+});
+
+describe("병합 MR의 커밋이 원본에 없을 때", () => {
+  const plan = (originData: Record<string, unknown>) =>
+    mrs.plan(
+      fakeCtx(
+        fakeGl({ "/projects/1/merge_requests": [mr({ state: "merged", sha: "aaa", merge_commit_sha: "bbb" })], ...originData }),
+        fakeGl({ "/projects/2/merge_requests": [] }),
+      ),
+    );
+
+  it("head·병합 커밋이 모두 원본에 없으면 불필요로 표시한다", async () => {
+    const [e] = await plan({});
+    expect(e.item).toMatchObject({ syncable: false, note: expect.stringMatching(/^불필요\(원본에도 커밋 없음\)/) });
+  });
+
+  it("하나라도 남아 있으면 스크립트 안내를 그대로 둔다", async () => {
+    const [e] = await plan({ "/projects/1/repository/commits/bbb": { id: "bbb" } });
+    expect(e.item.note).toMatch(/^병합된 MR은 API로 만들 수 없음/);
   });
 });
