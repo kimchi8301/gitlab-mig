@@ -1,7 +1,7 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
-import { diagnoseLfs, fetchOrigin, lfsHrefRewrite, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
+import { diagnoseLfs, fetchOrigin, lfsHrefRewrite, localRefs, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
 import { GitLabError, mapLimit, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
@@ -256,7 +256,15 @@ export const repos: KindModule<Payload> = {
           ctx.origin.gitUrl(origin.path_with_namespace),
           ctx.origin.gitAuthEnv(),
         );
-        const refs = whole ? [] : group.map((e) => ({ ...e.payload.ref!, full: fullRef(e.payload.ref!.kind, e.payload.ref!.name) }));
+        // 비교한 뒤 원본에서 지워진 ref(병합 후 삭제된 hotfix 브랜치 등)는 받은 저장소에 없다.
+        // 하나라도 섞이면 git push가 "src refspec ... does not match any"로 나머지 ref까지 통째로 거부하므로 빼고 올린다
+        const have = whole ? undefined : await localRefs(dir);
+        const live = whole ? group : group.filter((e) => have!.has(fullRef(e.payload.ref!.kind, e.payload.ref!.name)));
+        for (const e of group) {
+          if (!live.includes(e)) results.push({ key: e.item.key, title: title(e), ok: false, action: "건너뜀", message: "비교 후 원본에서 없어짐(삭제·이름 변경) → push하지 않음. 다시 비교 필요" });
+        }
+        if (!live.length) continue;
+        const refs = whole ? [] : live.map((e) => ({ ...e.payload.ref!, full: fullRef(e.payload.ref!.kind, e.payload.ref!.name) }));
         const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => `${r.full}:${r.full}`);
         // 강제 push는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
         const leases = refs.filter((r) => r.force && r.destSha).map((r) => `${r.full}:${r.destSha}`);
@@ -322,7 +330,7 @@ export const repos: KindModule<Payload> = {
           });
           continue;
         }
-        for (const e of group) {
+        for (const e of live) {
           const r = pushed.find((x) => x.ref === fullRef(e.payload.ref!.kind, e.payload.ref!.name));
           results.push({
             key: e.item.key,

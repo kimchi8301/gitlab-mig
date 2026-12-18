@@ -248,6 +248,13 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
   return dir;
 }
 
+/** 캐시 저장소에 있는 브랜치·태그의 전체 이름(refs/heads/…, refs/tags/…) */
+export async function localRefs(dir: string): Promise<Set<string>> {
+  const r = await git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"], {}, dir);
+  if (r.code !== 0) throw new Error(`git for-each-ref 실패: ${r.stderr.trim()}`);
+  return new Set(r.stdout.split("\n").map((s) => s.trim()).filter(Boolean));
+}
+
 /**
  * fetchOrigin이 받은 저장소(LFS 객체 포함)를 지운다. 프로젝트 하나를 push하면 더 쓰지 않으므로 디스크를 바로 돌려준다.
  * 다음 동기화는 처음부터 다시 받는다. 지우지 못해도 동기화 결과에는 영향이 없어 기록만 남긴다
