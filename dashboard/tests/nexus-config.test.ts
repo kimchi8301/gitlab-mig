@@ -381,6 +381,15 @@ describe("Nexus pypi", () => {
     ]);
   });
 
+  it("원본에서 비교할 파일이 없으면 저장소 안내 한 줄로 사유를 남긴다", async () => {
+    const { src, ctx } = await pypiSetup();
+    let { items } = await runToolDiff(ctx());
+    expect(items.find((i) => i.key === "repo:pypi-hosted")?.note).toContain("원본 저장소에 파일 없음");
+    src.files.set("pypi-hosted/other/demo.whl", Buffer.from("x"));
+    ({ items } = await runToolDiff(ctx()));
+    expect(items.find((i) => i.key === "repo:pypi-hosted")?.note).toContain("예: other/demo.whl");
+  });
+
   it("components API(pypi.asset, 원본 파일 이름, Content-Length)로 올리고 대상 체크섬을 확인한다", async () => {
     const { src, tgt, ctx } = await pypiSetup();
     const whl = Buffer.from("demo/1.0.0|휠 내용");

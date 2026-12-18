@@ -74,7 +74,10 @@ async function listRepos(http: ToolHttp): Promise<Repo[]> {
   return http.json<Repo[]>("/service/rest/v1/repositories");
 }
 
-export async function listAssets(http: ToolHttp, repo: string, format: string): Promise<Asset[]> {
+/** 목록에서 뺀 파일 수와 예시(원본 파일이 비교에 하나도 안 나올 때 사유를 보여 주려고) */
+export type AssetStats = { total: number; excluded: number; sample?: string };
+
+export async function listAssets(http: ToolHttp, repo: string, format: string, stats?: AssetStats): Promise<Asset[]> {
   const out: Asset[] = [];
   let token: string | null = null;
   do {
@@ -83,8 +86,15 @@ export async function listAssets(http: ToolHttp, repo: string, format: string): 
     for (const a of page.items) {
       // 3.98 은 경로 앞에 / 가 붙는다
       const asset = toAsset(a);
+      if (stats) stats.total++;
       if (format === "maven2" && CHECKSUM_RE.test(asset.path)) continue;
-      if (COMPONENT_UPLOAD[format] && !COMPONENT_UPLOAD[format].isPackage(asset.path)) continue;
+      if (COMPONENT_UPLOAD[format] && !COMPONENT_UPLOAD[format].isPackage(asset.path)) {
+        if (stats) {
+          stats.excluded++;
+          stats.sample ??= asset.path;
+        }
+        continue;
+      }
       out.push(asset);
     }
     token = page.continuationToken;
@@ -264,12 +274,13 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
     }
     let origin: Asset[];
     let dest: Asset[];
+    const originStats: AssetStats = { total: 0, excluded: 0 };
     try {
       const found = onlyPaths ? await findAssets(ctx, repo, destUsable, onlyPaths) : undefined;
       [origin, dest] = found
         ? [found.origin, found.dest]
         : await Promise.all([
-            listAssets(ctx.origin, repo.name, repo.format),
+            listAssets(ctx.origin, repo.name, repo.format, originStats),
             destUsable ? listAssets(ctx.dest, repo.name, repo.format) : Promise.resolve([]),
           ]);
     } catch (e) {
@@ -277,7 +288,15 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
       if (e instanceof ToolError && e.status === STOP_STATUS) throw e;
       return [repoItem(repo.name, "missing", `파일 목록을 읽지 못해 비교하지 않음: ${(e as Error).message}`)];
     }
-    return pairByKey(origin, dest, (a) => a.path)
+    // 원본에서 비교할 파일이 하나도 없으면 표에 아무것도 안 나와 "동기화가 안 된 것"과 구분되지 않으므로 이유를 한 줄 남긴다
+    const emptyNote: Entry<Payload>[] = [];
+    if (!only && !origin.length) {
+      const why = !originStats.total
+        ? "원본 저장소에 파일 없음(group은 묶어 보여 주기만 하고, proxy 캐시의 파일은 옮기지 않음)"
+        : `원본 파일 ${originStats.total}건이 모두 패키지 파일 경로가 아니라 제외됨(예: ${originStats.sample})`;
+      emptyNote.push(repoItem(repo.name, "missing", why));
+    }
+    return [...emptyNote, ...pairByKey(origin, dest, (a) => a.path)
       .filter((p) => !only || keep(p.key))
       .map((p): Entry<Payload> => {
         const changes: Change[] = [];
@@ -320,7 +339,7 @@ async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entr
           },
           snap: p.origin && comparable ? { origin: sum(p.origin), dest: p.dest ? sum(p.dest) : undefined } : undefined,
         };
-      });
+      })];
   });
   return [...notes, ...perRepo.flat()];
 }
