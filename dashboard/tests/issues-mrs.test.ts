@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 // 실제 data/baseline.json 을 읽지 않게 기준선을 가짜로 둔다
 const baselines = new Map<string, unknown>();
+const written: [string, unknown][] = [];
 vi.mock("@/lib/baseline", async (importOriginal) => ({
   baselineKey: (await importOriginal<typeof import("@/lib/baseline")>()).baselineKey,
   getBaseline: (k: string) => baselines.get(k),
-  setBaselines: () => {},
+  setBaselines: (entries: [string, unknown][]) => written.push(...entries),
 }));
 
 import { hashSnap } from "@/lib/conflict";
@@ -45,11 +46,16 @@ function fakeGl(data: Record<string, unknown>, opts: { failPut?: boolean } = {})
 
 const pair = { rel: "app", origin: { id: 1 }, dest: { id: 2 } };
 
-function fakeCtx(origin: ReturnType<typeof fakeGl>, dest: ReturnType<typeof fakeGl>, destUsers: string[] = []) {
+function fakeCtx(
+  origin: ReturnType<typeof fakeGl>,
+  dest: ReturnType<typeof fakeGl>,
+  destUsers: string[] = [],
+  direction: "forward" | "reverse" = "forward",
+) {
   return {
     origin,
     dest,
-    direction: "forward",
+    direction,
     mapping: { source: "src", target: "tgt" },
     cfg: { options: { preserveAuthor: false } },
     scopes: async () => ({ groups: [], projects: [pair] }),
@@ -136,10 +142,11 @@ describe("대상에 없어 보낼 수 없는 값만 다를 때", () => {
 });
 
 describe("생성 뒤 닫기 실패", () => {
-  const run = async (mod: typeof issues | typeof mrs, o: unknown) => {
+  const run = async (mod: typeof issues | typeof mrs, o: unknown, direction: "forward" | "reverse" = "forward", key = "k") => {
+    written.length = 0;
     const dest = fakeGl({}, { failPut: true });
-    const ctx = fakeCtx(fakeGl({}), dest);
-    const entry = { item: { key: "k", scope: "", title: "", status: "missing", changes: [], syncable: true }, payload: { pair, origin: o } };
+    const ctx = fakeCtx(fakeGl({}), dest, [], direction);
+    const entry = { item: { key, scope: "", title: "", status: "missing", changes: [], syncable: true }, payload: { pair, origin: o } };
     const [r] = await (mod as typeof issues).apply(ctx, [entry as unknown as Entry<never>]);
     return { r, dest };
   };
@@ -156,6 +163,28 @@ describe("생성 뒤 닫기 실패", () => {
     expect(r.ok).toBe(true);
     expect(r.action).toMatch(/^생성 \(대상 번호 !7\) \(이후 단계 실패/);
   });
+
+  // 쓰기 후 검증이 예외로 끝나도 기준선 없음 거짓 충돌이 나지 않게 생성 직후 기준선을 남긴다
+  it("이슈: 생성 직후 항목 키로 원본·대상 기준선을 남긴다", async () => {
+    await run(issues, issue({ state: "closed" }), "forward", "app::#1");
+    expect(written).toHaveLength(1);
+    const [key, base] = written[0] as [string, Record<string, Record<string, string>>];
+    expect(key).toBe("issues|src|tgt|app::#1");
+    expect(base.source.title).toBe(hashSnap({ title: "T" }).title);
+    expect(Object.keys(base.target)).toEqual(Object.keys(base.source));
+  });
+
+  it("MR 정방향: 원본(source) iid 키로 기준선을 남긴다", async () => {
+    await run(mrs, mr({ iid: 3, state: "closed" }), "forward", "app::!3");
+    expect(written.map(([k]) => k)).toEqual(["mrs|src|tgt|app::!3"]);
+    expect(Object.keys((written[0][1] as Record<string, unknown>))).toEqual(["source", "target"]);
+  });
+
+  it("MR 역방향: 방금 만든 source MR의 iid 키로 기준선을 남긴다", async () => {
+    await run(mrs, mr({ iid: 3, state: "closed" }), "reverse", "app::target!3");
+    // 가짜 GitLab은 새 MR을 iid 7로 만든다
+    expect(written.map(([k]) => k)).toEqual(["mrs|src|tgt|app::!7"]);
+  });
 });
 
 describe("MR 제목 변경 후 짝 맞춤", () => {
@@ -170,5 +199,52 @@ describe("MR 제목 변경 후 짝 맞춤", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0].item.status).toBe("different");
     expect(entries[0].item.syncable).toBe(true);
+  });
+
+  it("역방향은 source 쪽 iid 키의 기준선으로 맞춘다", async () => {
+    // 원본(target) !5 제목이 바뀌었고, 대상(source) !1 은 마지막으로 맞춘 뒤 그대로다
+    baselines.set("mrs|src|tgt|app::!1", { source: hashSnap({ title: "old" }) });
+    const ctx = fakeCtx(
+      fakeGl({ "/projects/1/merge_requests": [mr({ iid: 5, title: "new" })] }),
+      fakeGl({ "/projects/2/merge_requests": [mr({ iid: 1, title: "old" })] }),
+      [],
+      "reverse",
+    );
+    const entries = await mrs.plan(ctx);
+    baselines.clear();
+    expect(entries.map((e) => e.item.key)).toEqual(["app::!1"]);
+  });
+
+  it("역방향에서 같은 브랜치에 짝 없는 원본 MR이 둘이면 기준선으로 맞추지 않는다", async () => {
+    baselines.set("mrs|src|tgt|app::!1", { source: hashSnap({ title: "old" }) });
+    const ctx = fakeCtx(
+      fakeGl({ "/projects/1/merge_requests": [mr({ iid: 5, title: "new" }), mr({ iid: 6, title: "other" })] }),
+      fakeGl({ "/projects/2/merge_requests": [mr({ iid: 1, title: "old" })] }),
+      [],
+      "reverse",
+    );
+    const entries = await mrs.plan(ctx);
+    baselines.clear();
+    expect(entries.map((e) => e.item.status).sort()).toEqual(["extra", "missing", "missing"]);
+  });
+});
+
+describe("iid가 어긋난 MR의 기준선 키", () => {
+  // source !1 ↔ target !2 (target에 따로 만든 !1 이 있어 API로 만들 때 번호가 밀림)
+  const source = [mr({ iid: 1, title: "A" })];
+  const target = [mr({ iid: 1, title: "X", source_branch: "x" }), mr({ iid: 2, title: "A" })];
+
+  it("정방향·역방향이 같은 짝에 같은 키(source iid)를 쓴다", async () => {
+    const fwd = await mrs.plan(
+      fakeCtx(fakeGl({ "/projects/1/merge_requests": source }), fakeGl({ "/projects/2/merge_requests": target })),
+    );
+    const rev = await mrs.plan(
+      fakeCtx(fakeGl({ "/projects/1/merge_requests": target }), fakeGl({ "/projects/2/merge_requests": source }), [], "reverse"),
+    );
+    const keyOfA = (es: typeof fwd) => es.find((e) => e.item.status === "same")?.item.key;
+    expect(keyOfA(fwd)).toBe("app::!1");
+    expect(keyOfA(rev)).toBe("app::!1");
+    // 역방향에서 source에 짝이 없는 target !1 은 짝 키와 겹치지 않게 따로 짓는다
+    expect(rev.map((e) => e.item.key).sort()).toEqual(["app::!1", "app::target!1"]);
   });
 });

@@ -1,12 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ALL_MAPPING, INSTANCE_KINDS } from "./all-groups";
 import { DATA_DIR } from "./config";
 import type { Snap } from "./conflict";
 import type { Kind, Side } from "./types";
 
-/** GitLab 종류의 기준선 키. 매핑(source|target)으로 묶어 방향과 무관하게 같은 키를 쓴다 */
-export const baselineKey = (mapping: { source: string; target: string }, kind: Kind, itemKey: string) =>
-  `${kind}|${mapping.source}|${mapping.target}|${itemKey}`;
+/**
+ * GitLab 종류의 기준선 키. 매핑(source|target)으로 묶어 방향과 무관하게 같은 키를 쓴다.
+ * 인스턴스 단위 종류(사용자)는 매핑과 무관하게 고정 키 하나만 쓴다(매핑마다 따로 두면 다른 매핑 화면에서 거짓 충돌이 난다)
+ */
+export const baselineKey = (mapping: { source: string; target: string }, kind: Kind, itemKey: string) => {
+  const m = INSTANCE_KINDS.includes(kind) ? ALL_MAPPING : mapping;
+  return `${kind}|${m.source}|${m.target}|${itemKey}`;
+};
+
+/**
+ * 예전에는 인스턴스 단위 종류도 매핑별 키로 남겼다. 그중 가장 최근 관측을 고정 키로 옮겨
+ * 고친 뒤 첫 비교에서 기준선이 없어 대상 쪽 수정을 놓치지(충돌 판정 누락) 않게 한다
+ */
+function adoptLegacyInstanceKeys(data: Record<string, Baseline>) {
+  for (const [key, value] of Object.entries(data)) {
+    const [kind, source, target] = key.split("|", 3);
+    if (!INSTANCE_KINDS.includes(kind as Kind) || (source === ALL_MAPPING.source && target === ALL_MAPPING.target)) continue;
+    const fixed = baselineKey(ALL_MAPPING, kind as Kind, key.slice(kind.length + source.length + target.length + 3));
+    if ((data[fixed]?.at ?? -1) < (value.at ?? 0)) data[fixed] = value;
+    delete data[key];
+  }
+}
 
 /**
  * 기준선: 항목을 마지막으로 맞췄을 때(또는 처음 같다고 확인했을 때) 양쪽의 필드 해시.
@@ -41,6 +61,7 @@ function load(store: BaselineStore): StoreState {
         console.error(`[기준선] ${file} 을 읽지 못해 ${keep} 로 옮기고 새로 시작합니다: ${(e as Error).message}`);
       }
     }
+    if (store === "gitlab") adoptLegacyInstanceKeys(data);
     st = { data, dirty: false };
     stores[store] = st;
   }

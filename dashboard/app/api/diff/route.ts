@@ -1,11 +1,14 @@
+import { ALL_MAPPING } from "@/lib/all-groups";
 import { handle, parseTarget } from "@/lib/api";
 import { summarize } from "@/lib/diff-core";
+import { lastWrites } from "@/lib/history";
 import { runDiff } from "@/lib/kinds";
 import { runDiffAll } from "@/lib/kinds/all";
 import { singleFlight } from "@/lib/lanes";
 import { withProgress } from "@/lib/progress";
-import { syncStatus } from "@/lib/status";
-import { runToolDiff } from "@/lib/tools";
+import { syncStatus, viewLastWrite } from "@/lib/status";
+import { MAX_ITEMS_PER_RUN, runToolDiff } from "@/lib/tools";
+import type { AnyKind, GroupMapping } from "@/lib/types";
 
 /** 동일 항목이 이보다 많으면 응답에서 빼고 건수만 준다(Nexus 파일 수십만 건 대비) */
 const MAX_SAME_ITEMS = 3000;
@@ -19,12 +22,13 @@ const MAX_DIFF_ITEMS = 2000;
 const flightKey = (kind: string, scope: string, direction: string) => `diff|${kind}|${scope}|${direction}|${syncStatus.done[kind as keyof typeof syncStatus.done] ?? 0}`;
 
 /**
- * 비교를 시작한 서버 시각을 함께 돌려준다. 화면은 저장해 둔 결과가 마지막 동기화(서버 이력 시각)보다
- * 먼저 시작한 비교면 다시 비교한다. 브라우저 시계로 재면 PC 시계가 빠를 때 동기화 전 결과가 남는다
+ * 비교를 시작한 서버 시각과, 그때 이 화면 범위(scope)의 마지막 동기화 시각(basis, 없으면 "")을 함께 돌려준다.
+ * 화면은 /api/status의 지금 값이 basis와 다르면 다시 비교한다(시각 크기를 재지 않아 서버 시계가 뒤로 가도 반복하지 않는다)
  */
-async function stamped<T>(run: () => Promise<T>): Promise<{ at: string; items: T }> {
+async function stamped<T>(kind: AnyKind, scope: GroupMapping, run: () => Promise<T>): Promise<{ at: string; basis: string; items: T }> {
   const at = new Date().toISOString();
-  return { at, items: await run() };
+  const basis = viewLastWrite(lastWrites(), kind, scope) ?? "";
+  return { at, basis, items: await run() };
 }
 
 export const dynamic = "force-dynamic";
@@ -40,8 +44,9 @@ export const GET = handle(async (req) => {
   });
   if (t.tool) {
     const ctx = t.tool;
-    const { at, items: all } = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
-      stamped(() => withProgress(view, () => runToolDiff(ctx))),
+    const scope = { source: ctx.pair.name, target: ctx.pair.name };
+    const { at, basis, items: all } = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
+      stamped(t.kind, scope, () => withProgress(view, () => runToolDiff(ctx))),
     );
     const summary = summarize(all);
     const sameOmitted = summary.same > MAX_SAME_ITEMS;
@@ -51,6 +56,10 @@ export const GET = handle(async (req) => {
       direction: ctx.direction,
       pair: ctx.pair.name,
       comparedAt: at,
+      scope,
+      basis,
+      // 전체 동기화 한 번에 쓰는 최대 건수(나머지는 다음 실행). 확인창 안내용
+      maxPerRun: MAX_ITEMS_PER_RUN[ctx.tool],
       origin: { side: ctx.origin.side, url: ctx.origin.url, root: "" },
       dest: { side: ctx.dest.side, url: ctx.dest.url, root: "" },
       summary,
@@ -62,22 +71,24 @@ export const GET = handle(async (req) => {
   }
   if (t.all) {
     // 루트가 그룹마다 달라 root는 비우고, 항목의 scopeRel에 루트 포함 경로를 담는다
-    const { at, items: res } = await singleFlight(flightKey(t.kind, `all|${t.all.source.url}|${t.all.target.url}`, t.direction), () =>
-      stamped(() => withProgress(view, () => runDiffAll(t.all, t.direction, t.kind))),
+    const { at, basis, items: res } = await singleFlight(flightKey(t.kind, `all|${t.all.source.url}|${t.all.target.url}`, t.direction), () =>
+      stamped(t.kind, ALL_MAPPING, () => withProgress(view, () => runDiffAll(t.all, t.direction, t.kind))),
     );
     const { items, groups } = res;
     const side = (s: "source" | "target") => ({ side: s, url: t.all[s].url, root: "" });
     const [origin, dest] = t.direction === "forward" ? [side("source"), side("target")] : [side("target"), side("source")];
-    return { kind: t.kind, direction: t.direction, all: true, groups, comparedAt: at, origin, dest, summary: summarize(items), items };
+    return { kind: t.kind, direction: t.direction, all: true, groups, comparedAt: at, scope: ALL_MAPPING, basis, origin, dest, summary: summarize(items), items };
   }
   const { ctx } = t;
-  const { at, items } = await singleFlight(flightKey(t.kind, `${ctx.mapping.source}|${ctx.mapping.target}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
-    stamped(() => withProgress(view, () => runDiff(ctx, t.kind))),
+  const { at, basis, items } = await singleFlight(flightKey(t.kind, `${ctx.mapping.source}|${ctx.mapping.target}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
+    stamped(t.kind, ctx.mapping, () => withProgress(view, () => runDiff(ctx, t.kind))),
   );
   return {
     kind: t.kind,
     direction: ctx.direction,
     comparedAt: at,
+    scope: ctx.mapping,
+    basis,
     origin: { side: ctx.origin.side, url: ctx.origin.url, root: ctx.originRoot },
     dest: { side: ctx.dest.side, url: ctx.dest.url, root: ctx.destRoot },
     summary: summarize(items),

@@ -164,6 +164,8 @@ export function assetUrl(repo: string, path: string) {
 /** 메타데이터는 내용 파일을 다 올린 뒤에 올린다 */
 export const isMetadata = (path: string) => /(^|\/)maven-metadata\.xml$/.test(path);
 const dirOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+/** 저장소+디렉터리 범위 키. 저장소 이름에는 / 가 없으므로 "저장소/" 접두어로 그 저장소 하위 전체를 찾을 수 있다 */
+const scopeOf = (repo: string, dir: string) => (dir ? `${repo}/${dir}` : repo);
 
 /** 저장소 단위로만 나오는 안내 항목(파일이 없거나 저장소 자체를 쓸 수 없을 때) */
 /** 화면 항목 필터용 확장자(폴더 이름의 점은 보지 않음) */
@@ -288,6 +290,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const sorted = [...entries].sort((a, b) => Number(isMetadata(a.payload.path)) - Number(isMetadata(b.payload.path)));
   // 대상에 없던 내용 파일을 올리지 못한 디렉터리(과 그 상위)의 메타데이터는 올리지 않는다. 없는 버전을 가리키게 되기 때문이다.
   // 이미 있던 파일의 덮어쓰기 실패(재배포 금지 등)는 그 버전이 대상에 있으므로 메타데이터를 막지 않는다
+  // 키는 저장소를 포함한 범위(scopeOf). 다른 저장소의 같은 경로 메타데이터는 막지 않는다
   const failedDirs: string[] = [];
   return eachEntry(
     sorted,
@@ -297,7 +300,8 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       reportRun(0, `${p.repo} · ${p.path}`, item.key);
       const url = assetUrl(p.repo, p.path);
       if (isMetadata(p.path)) {
-        const dir = dirOf(p.path);
+        // 저장소 루트 메타데이터(dir "")는 범위가 저장소 이름이라 그 저장소의 모든 하위 실패에 막힌다
+        const dir = scopeOf(p.repo, dirOf(p.path));
         if (failedDirs.some((d) => d === dir || d.startsWith(`${dir}/`))) {
           throw new Error("같은 디렉터리의 내용 파일이 실패해 메타데이터를 올리지 않음");
         }
@@ -355,7 +359,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
         }
         sums = h.digest();
       } catch (e) {
-        if (!isMetadata(p.path) && item.status === "missing") failedDirs.push(dirOf(p.path));
+        if (!isMetadata(p.path) && item.status === "missing") failedDirs.push(scopeOf(p.repo, dirOf(p.path)));
         throw e;
       } finally {
         clearInterval(watch);
@@ -378,24 +382,24 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
 }
 
 /**
- * 이번에 쓰지 않는 내용 파일(건수 상한 밖·충돌·쓸 수 없음)이 대상에 없는 디렉터리(과 그 상위)의 메타데이터는 다음 실행으로 미룬다.
- * 먼저 올리면 대상에 없는 버전을 가리키게 된다. 이미 대상에 있는 파일(다름)은 그 버전이 있으므로 막지 않는다
+ * 이번에 쓰지 않는 내용 파일(건수 상한·선택 밖)이 대상에 없는 디렉터리(과 그 상위)의 메타데이터는 다음 실행으로 미룬다.
+ * 먼저 올리면 대상에 없는 버전을 가리키게 된다. 이미 대상에 있는 파일(다름)은 그 버전이 있으므로 막지 않는다.
+ * 앞으로도 자동으로 쓰지 않을 파일(충돌·쓸 수 없음)은 세지 않는다. 세면 그 디렉터리의 메타데이터가 영영 미뤄진다
  */
 function hold(chosen: Entry<Payload>[], planned: Entry<Payload>[]): Entry<Payload>[] {
   const picked = new Set(chosen);
-  const scope = (repo: string, dir: string) => (dir ? `${repo}/${dir}` : repo);
   const pending = new Set<string>();
   for (const e of planned) {
-    if (picked.has(e) || e.item.status !== "missing" || !e.payload.path || isMetadata(e.payload.path)) continue;
+    if (picked.has(e) || e.item.status !== "missing" || !e.item.syncable || e.item.conflict || !e.payload.path || isMetadata(e.payload.path)) continue;
     // 디렉터리와 그 상위를 모두 넣어, 메타데이터 디렉터리 아래 어디든 남은 파일이 있는지 한 번에 찾는다
     for (let d = dirOf(e.payload.path); ; d = dirOf(d)) {
-      const k = scope(e.payload.repo, d);
+      const k = scopeOf(e.payload.repo, d);
       if (pending.has(k)) break;
       pending.add(k);
       if (!d) break;
     }
   }
-  return chosen.filter((e) => !isMetadata(e.payload.path) || !pending.has(scope(e.payload.repo, dirOf(e.payload.path))));
+  return chosen.filter((e) => !isMetadata(e.payload.path) || !pending.has(scopeOf(e.payload.repo, dirOf(e.payload.path))));
 }
 
 export const nexus: ToolModule<Payload> = { plan, apply, hold };

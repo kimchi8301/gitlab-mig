@@ -1,3 +1,5 @@
+import { baselineKey, setBaselines } from "../baseline";
+import { hashSnap } from "../conflict";
 import type { Ctx } from "../context";
 import { noteDelta } from "../diff-core";
 import { GitLabError, remember, type GitLab } from "../gitlab";
@@ -68,6 +70,22 @@ export async function planNotes(
 }
 
 /** 원본 작성자 명의(sudo)로 시도하고, 권한이 없으면 토큰 사용자 명의로 다시 한다 */
+/**
+ * 방금 만든 항목의 기준선을 생성 응답으로 바로 남긴다. 쓰기 후 검증이 예외로 끝나도 다음 비교에서
+ * 기준선 없음("대상이 더 최근에 수정됨") 거짓 충돌로 자동 동기화에서 빠지지 않게 한다. 검증이 성공하면 그 값으로 다시 덮인다.
+ * itemKey: 만든 뒤 짝이 맞춰졌을 때의 항목 키. origin·dest: 비교(plan)의 snap과 같은 필드
+ */
+export function recordCreated(
+  ctx: Ctx,
+  kind: "issues" | "mrs",
+  itemKey: string,
+  origin: Record<string, unknown>,
+  dest: Record<string, unknown>,
+) {
+  const [o, d] = ctx.direction === "forward" ? ["source", "target"] : ["target", "source"];
+  setBaselines([[baselineKey(ctx.mapping, kind, itemKey), { [o]: hashSnap(origin), [d]: hashSnap(dest) }]]);
+}
+
 export async function asAuthor<T>(ctx: Ctx, username: string, fn: (sudo?: string) => Promise<T>): Promise<T> {
   const sudo = ctx.cfg.options.preserveAuthor && (await ctx.destUser(username)) ? username : undefined;
   if (!sudo) return fn();

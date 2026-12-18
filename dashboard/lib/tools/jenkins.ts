@@ -1,4 +1,4 @@
-import { eachEntry, type Entry } from "../context";
+import { eachEntry, STOPPED, type Entry } from "../context";
 import { pairByKey, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
 import { reportRun } from "../lanes";
@@ -170,9 +170,13 @@ const WRITE_PARALLEL = 3;
 
 async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const known = new Map<string, Promise<void>>();
+  // 이번 실행에서 쓰지 못한 항목(경로 → 사유). 그 아래 항목이 ensureFolder로 폴더를 만들어 폴더의 쓰기 직전 확인을 우회하지 않게 한다
+  const failed = new Map<string, string>();
   const write = stopOnAuthError(async (entry: Entry<Payload>) => {
     const { item, payload: p } = entry;
     reportRun(0, item.scope ? `${item.scope} · ${item.title}` : item.title, item.key);
+    const badParent = ancestors(p.path).find((a) => failed.has(a));
+    if (badParent) throw new Error(`상위 폴더 '${badParent}'를 쓰지 못해 쓰지 않음: ${failed.get(badParent)}`);
     // 비교와 쓰기 사이(차례 대기·앞 항목 처리 시간)에 바뀐 항목은 쓰지 않는다. 다음 비교에서 다시 판단한다
     const [originNow, current] = await Promise.all([
       ctx.origin.text(`${jobPrefix(p.path)}/config.xml`, true),
@@ -210,7 +214,11 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   for (const d of [...new Set(entries.map(depth))].sort((a, b) => a - b)) {
     const level = entries.filter((e) => depth(e) === d);
     const done = await mapLimit(level, WRITE_PARALLEL, (e) => eachEntry([e], write, () => ctx.run && ctx.run.progress++));
-    level.forEach((e, i) => results.set(e, done[i]));
+    level.forEach((e, i) => {
+      results.set(e, done[i]);
+      // 얕은 깊이부터 쓰므로 하위 항목을 쓰기 전에 상위 실패가 기록된다(중단은 실패가 아니라 세지 않는다)
+      for (const r of done[i]) if (!r.ok && r.action !== STOPPED) failed.set(e.payload.path, r.message ?? r.action);
+    });
   }
   return entries.flatMap((e) => results.get(e) ?? []);
 }

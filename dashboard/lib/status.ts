@@ -1,4 +1,5 @@
-import type { AnyKind, Direction } from "./types";
+import { ALL_MAPPING, INSTANCE_KINDS } from "./all-groups";
+import type { AnyKind, Direction, GroupMapping, Kind } from "./types";
 
 /**
  * 실행 구역(lane). GitLab·Jenkins·Nexus는 서로 다른 구역에서 돌아 한쪽의 긴 작업이 다른 쪽을 막지 않는다.
@@ -53,9 +54,30 @@ export type SyncStatus = {
   done: Partial<Record<AnyKind, number>>;
   /** 진행 중인 비교의 진행률(%). 키는 "종류|매핑|방향"(/api/diff 요청 값). /api/status 응답에만 있다 */
   compares?: Record<string, number>;
-  /** 종류별 마지막 동기화 시각(ISO, 이력 기준). /api/status 응답에만 있다 */
-  lastWrite?: Partial<Record<AnyKind, string>>;
+  /** 쓰기 범위(writeScope)별 마지막 동기화 시각(ISO, 이력 기준). /api/status 응답에만 있다 */
+  lastWrite?: Record<string, string>;
 };
+
+/**
+ * 마지막 동기화 시각을 나눠 두는 키. GitLab은 "종류|원본 루트|대상 루트", 도구는 "종류|연결 이름|연결 이름"(이력의 mapping 그대로).
+ * mapping이 없으면 그 종류 전체(예: 도구의 기준선 잡기). 방향은 넣지 않는다(어느 방향으로 써도 양쪽 비교 결과가 바뀐다)
+ */
+export const writeScope = (kind: AnyKind, m?: GroupMapping) => (m ? `${kind}|${m.source}|${m.target}` : kind);
+
+/**
+ * 한 비교 화면(종류·매핑)의 결과를 바꾸는 쓰기 중 가장 최근 시각(화면용 순수 함수).
+ * 전체 그룹 모드·인스턴스 종류(사용자)는 어느 매핑의 쓰기든, 그룹 매핑 화면은 그 매핑·종류 전체·전체 그룹 모드(사용자) 쓰기를 본다
+ */
+export function viewLastWrite(map: Record<string, string> | undefined, kind: AnyKind, mapping?: GroupMapping): string | undefined {
+  const any = !mapping || mapping.source === ALL_MAPPING.source || INSTANCE_KINDS.includes(kind as Kind);
+  const own = mapping && [writeScope(kind, mapping), writeScope(kind, ALL_MAPPING)];
+  let last: string | undefined;
+  for (const [k, at] of Object.entries(map ?? {})) {
+    const hit = k === kind || (any ? k.startsWith(`${kind}|`) : own!.includes(k));
+    if (hit && (!last || at > last)) last = at;
+  }
+  return last;
+}
 
 /** 구역에 실행 중이거나 기다리는 작업이 있는지 (화면용 순수 함수) */
 export const laneBusy = (s: SyncStatus, lane: Lane) => s.runs.some((r) => r.lane === lane) || s.lanes[lane].queued > 0;

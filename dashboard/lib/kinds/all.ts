@@ -53,14 +53,14 @@ export async function runDiffAll(cfg: Config, direction: Direction, kind: Kind):
 /**
  * keys가 있으면 접두사로 매핑별로 나누고, 없으면 원본 최상위 그룹 전체를 돈다.
  * 매핑마다 기존 execute를 불러 직렬화·syncEnabled·충돌 규칙을 그대로 따르고, 이력도 매핑별로 남긴다.
- * 돌려주는 값은 화면 표시용 합계이며 이력에는 따로 남기지 않는다.
+ * 돌려주는 값은 화면 표시용 합계이며 이력에는 따로 남기지 않는다. full(전체 동기화)이면 keys가 있어도 충돌 항목은 건너뛴다.
  */
-export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, keys?: string[]): Promise<HistoryEntry> {
+export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, keys?: string[], full = false): Promise<HistoryEntry> {
   if (!loadConfig().options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
   if (isInstanceKind(kind)) {
-    return appendHistory(await execute(new Ctx(cfg, direction, ALL_MAPPING), kind, keys, "manual", "전체 그룹"));
+    return appendHistory(await execute(new Ctx(cfg, direction, ALL_MAPPING), kind, keys, "manual", "전체 그룹", full));
   }
   let jobs: [GroupMapping, string[] | undefined][];
   if (keys) {
@@ -78,7 +78,7 @@ export async function runSyncAll(cfg: Config, direction: Direction, kind: Kind, 
   for (let i = 0; i < jobs.length; i++) {
     const [m, ks] = jobs[i];
     try {
-      const entry = await execute(new Ctx(cfg, direction, m), kind, ks, "manual", `전체 ${i + 1}/${jobs.length} · ${m.source}`);
+      const entry = await execute(new Ctx(cfg, direction, m), kind, ks, "manual", `전체 ${i + 1}/${jobs.length} · ${m.source}`, full);
       // 쓸 것이 없던 그룹까지 이력에 남기면 최상위 그룹 수만큼 빈 줄이 쌓이므로 뺀다
       if (entry.total > 0 || entry.skipped) appendHistory(entry);
       sum.total += entry.total;

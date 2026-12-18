@@ -11,6 +11,7 @@ const git = vi.hoisted(() => ({
   syncLfs: vi.fn(async () => undefined),
   pushLfs: vi.fn(async () => undefined),
   diagnoseLfs: vi.fn(async () => ""),
+  diskShortage: vi.fn((): string | undefined => undefined),
 }));
 vi.mock("@/lib/git", () => ({
   ...git,
@@ -18,7 +19,6 @@ vi.mock("@/lib/git", () => ({
   lsRemote: vi.fn(),
   cacheFreeBytes: () => Number.MAX_SAFE_INTEGER,
   clearOriginCaches: () => undefined,
-  diskShortage: () => undefined,
   removeOriginCache: () => undefined,
 }));
 vi.mock("@/lib/lanes", () => ({ isStopped: () => false, reportRun: () => undefined }));
@@ -241,5 +241,80 @@ describe("repos 대상에만 있는 ref (강제 push 허용 시 삭제·되감�
     expect(git.pushRefs.mock.calls[0][3]).toEqual([":refs/heads/hotfix/x"]);
     expect(git.pushRefs.mock.calls[0][4]).toEqual([`refs/heads/hotfix/x:${other}`]);
     expect(res[0]).toMatchObject({ ok: true, action: "삭제" });
+  });
+});
+
+describe("repos 삭제가 섞인 쓰기", () => {
+  const other = "b".repeat(40);
+  const removeEntry = (name: string) => {
+    const e = refEntry(proj("main"), name);
+    Object.assign((e.payload as { ref: object }).ref, { remove: true, destSha: other });
+    return e;
+  };
+
+  it("LFS 거부 뒤 하나씩 다시 보낼 때 삭제 ref는 삭제 refspec과 lease로 보내고 LFS 객체를 올리지 않는다", async () => {
+    git.localRefs.mockResolvedValue(new Set(["refs/heads/a"]));
+    const lfsFail = (ref: string) => ({ ref, ok: false, summary: "[remote rejected] (LFS objects are missing)" });
+    git.pushRefs
+      .mockResolvedValueOnce([lfsFail("refs/heads/a"), lfsFail("refs/heads/x")])
+      .mockResolvedValueOnce([{ ref: "refs/heads/a", ok: true, summary: "[new branch]" }])
+      .mockResolvedValueOnce([{ ref: "refs/heads/x", ok: true, summary: "[deleted]" }]);
+    git.usesLfs.mockResolvedValueOnce(true);
+    const { ctx } = makeCtx({ destBranch: true });
+    const res = await repos.apply(ctx, [refEntry(proj("main"), "a"), removeEntry("x")]);
+    expect(git.pushRefs.mock.calls[2][3]).toEqual([":refs/heads/x"]);
+    expect(git.pushRefs.mock.calls[2][4]).toEqual([`refs/heads/x:${other}`]);
+    expect(git.pushLfs).toHaveBeenCalledTimes(1);
+    expect(git.pushLfs.mock.calls[0]).toContainEqual(["refs/heads/a"]);
+    expect(res.map((r) => [r.ok, r.action])).toEqual([[true, "push"], [true, "삭제"]]);
+  });
+
+  it("받은 뒤 push할 ref가 원본에서 모두 없어져 삭제만 남으면 LFS를 판정·전송하지 않는다", async () => {
+    git.localRefs.mockResolvedValue(new Set());
+    git.pushRefs.mockResolvedValue([{ ref: "refs/heads/x", ok: false, summary: "[remote rejected] (LFS objects are missing)" }]);
+    const { ctx } = makeCtx({ destBranch: true });
+    const gone = refEntry(proj("main"), "gone");
+    (gone.payload as { lfsSize?: number }).lfsSize = 5;
+    const res = await repos.apply(ctx, [gone, removeEntry("x")]);
+    expect(git.fetchOrigin).toHaveBeenCalledTimes(1);
+    expect(git.usesLfs).not.toHaveBeenCalled();
+    expect(git.syncLfs).not.toHaveBeenCalled();
+    expect(git.pushRefs.mock.calls[0][3]).toEqual([":refs/heads/x"]);
+    expect(res.find((r) => r.key.endsWith("gone"))).toMatchObject({ ok: false, action: "건너뜀" });
+  });
+
+  it("삭제만 하면 디스크 여유를 보지 않는다", async () => {
+    git.diskShortage.mockReturnValue("디스크 부족");
+    try {
+      git.localRefs.mockResolvedValue(new Set());
+      git.pushRefs.mockResolvedValue([{ ref: "refs/heads/x", ok: true, summary: "[deleted]" }]);
+      const { ctx } = makeCtx({ destBranch: true });
+      const res = await repos.apply(ctx, [removeEntry("x")]);
+      expect(git.diskShortage).not.toHaveBeenCalled();
+      expect(res[0]).toMatchObject({ ok: true, action: "삭제" });
+      // 원본을 받아야 하면 그대로 막는다
+      const [blocked] = await repos.apply(ctx, [refEntry(proj("main"), "a")]);
+      expect(blocked).toMatchObject({ ok: false, message: "디스크 부족" });
+    } finally {
+      git.diskShortage.mockReturnValue(undefined);
+    }
+  });
+
+  it("대상이 앞선 브랜치 되감기만 있어도 원본 크기를 읽는다", async () => {
+    const sha = "a".repeat(40);
+    const { lsRemote } = await import("@/lib/git");
+    vi.mocked(lsRemote).mockImplementation(async (url: string) => [{ kind: "branch", name: "main", sha: url.includes("dest") ? other : sha }]);
+    // 대상 쪽 merge-base가 원본 커밋이면 대상이 앞선 것
+    const get = vi.fn(async (p: string) => (p.includes("merge_base") ? { id: sha } : { statistics: { repository_size: 100, lfs_objects_size: 0 } }));
+    const gl = { cacheId: "x", gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get };
+    const ctx = {
+      origin: gl,
+      dest: gl,
+      cfg: { options: { allowForcePush: true } },
+      scopes: async () => ({ groups: [], projects: [{ rel: "p", origin: proj("main"), dest: { ...proj("main"), id: 2, path_with_namespace: "dest/p" } }] }),
+    } as unknown as Ctx;
+    const [e] = await repos.plan(ctx);
+    expect(e.item).toMatchObject({ status: "extra", syncable: true, size: 100 });
+    expect(e.payload.size).toBe(100);
   });
 });

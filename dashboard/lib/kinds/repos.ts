@@ -1,6 +1,6 @@
 import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectInfo, type ProjectPair } from "../context";
 import { isStopped, reportRun } from "../lanes";
-import { pairByKey, refRelation } from "../diff-core";
+import { isSelectable, pairByKey, refRelation } from "../diff-core";
 import { diagnoseLfs, fetchOrigin, initOriginCache, lfsHrefRewrite, localRefs, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
 import { GitLabError, mapLimit, remember, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
@@ -249,8 +249,8 @@ export const repos: KindModule<Payload> = {
         }
         return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha, ...(remove && { remove }) } } };
       });
-      // 크기(쓰기 순서·디스크 확인·LFS 판정용)는 쓸 항목이 있는 프로젝트만 읽는다. 모두 같은 프로젝트는 화면에 크기를 비워 둔다
-      if (entries.some((e) => e.item.syncable && (e.item.status === "missing" || e.item.status === "different"))) {
+      // 크기(쓰기 순서·디스크 확인·LFS 판정용)는 원본을 받아야 하는 쓸 항목(되감기 포함, 삭제 제외)이 있는 프로젝트만 읽는다. 모두 같은 프로젝트는 화면에 크기를 비워 둔다
+      if (entries.some((e) => isSelectable(e.item) && !e.payload.ref?.remove)) {
         const { size, lfsSize } = await projectStats(ctx.origin, pair.origin.id);
         for (const e of entries) {
           e.item.size = size;
@@ -304,16 +304,16 @@ export const repos: KindModule<Payload> = {
           results.push({ key: whole.item.key, title: title(whole), ok: true, action: "빈 프로젝트 생성" });
           continue;
         }
-        // 프로젝트 하나씩 받고 → push하고 → 지운다. 받기 전에 그 프로젝트가 들어갈 자리가 있는지 본다(자동 동기화가 디스크를 채우지 않게)
-        const short = diskShortage(cacheFreeBytes(), group[0].payload.size);
+        // 대상 ref 삭제만 하면 원본을 받을 필요가 없다(큰 저장소를 받지 않게)
+        const removeOnly = !whole && group.every((e) => e.payload.ref!.remove);
+        // 프로젝트 하나씩 받고 → push하고 → 지운다. 받기 전에 그 프로젝트가 들어갈 자리가 있는지 본다(자동 동기화가 디스크를 채우지 않게). 삭제만 하면 받지 않으므로 보지 않는다
+        const short = removeOnly ? undefined : diskShortage(cacheFreeBytes(), group[0].payload.size);
         if (short) {
           dlog("repos.disk-short", { project: rel, detail: short });
           for (const e of group) results.push({ key: e.item.key, title: title(e), ok: false, action: "실패", message: short });
           continue;
         }
         cacheKey = `${ctx.direction}-${origin.id}`;
-        // 대상 ref 삭제만 하면 원본을 받을 필요가 없다(큰 저장소를 받지 않게)
-        const removeOnly = !whole && group.every((e) => e.payload.ref!.remove);
         if (!removeOnly) reportRun(0, `${rel} · git fetch`);
         const { dir, skipped } = removeOnly
           ? { dir: await initOriginCache(cacheKey), skipped: [] as string[] }
@@ -344,12 +344,14 @@ export const repos: KindModule<Payload> = {
         // 삭제는 ":<ref>" refspec. 원본 커밋이 필요 없어 LFS 판정·전송 대상에서도 뺀다
         const refspecs = whole ? ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"] : refs.map((r) => (r.remove ? `:${r.full}` : `${r.full}:${r.full}`));
         const sent = refs.filter((r) => !r.remove).map((r) => r.full);
+        // 받은 뒤 push할 ref가 원본에서 모두 없어져 삭제만 남았으면 LFS를 보내지 않는다(빈 sent는 syncLfs·usesLfs에서 "전체"를 뜻함)
+        const noSend = !whole && !sent.length;
         // 강제 push·삭제는 비교 때 본 커밋이 대상에 그대로 있을 때만 통과한다 (그 사이 올라온 커밋을 지우지 않는다)
         const leases = refs.filter((r) => (r.force || r.remove) && r.destSha).map((r) => `${r.full}:${r.destSha}`);
         // LFS를 쓰는 프로젝트는 객체를 먼저 올린다(없으면 대상이 push를 거부함).
         // 통계는 늦게 갱신되어 0일 수 있으므로 .gitattributes로 먼저 판단하고, 거기 없을 때(LFS를 끈 뒤 이력에만 남은 경우)만 비교 때 읽은 통계를 본다.
         // 통계가 틀려도 대상이 LFS 객체 없음으로 거부하면 아래에서 전체 LFS를 보내고 다시 push한다
-        const lfs = !removeOnly && ((await usesLfs(dir, whole ? [] : sent)) || (group[0].payload.lfsSize ?? 0) > 0);
+        const lfs = !noSend && ((await usesLfs(dir, whole ? [] : sent)) || (group[0].payload.lfsSize ?? 0) > 0);
         const lfsWarnings: string[] = [];
         let remotes: Promise<[LfsRemote, LfsRemote]> | undefined;
         const lfsRemotes = () =>
@@ -369,7 +371,7 @@ export const repos: KindModule<Payload> = {
         if (pushed.some(lfsRejected)) {
           dlog("repos.lfs-rejected", { project: rel, detected: lfs, rejected: pushed.filter(lfsRejected).length });
           // LFS 판정이 없음으로 나왔으면(통계 0·권한 등) 받은 LFS 객체를 모두 올리고 다시 push한다
-          if (!lfs) {
+          if (!lfs && !noSend) {
             reportRun(0, `${rel} · LFS 전송(대상이 LFS 객체 없음으로 거부해 전체 전송)`);
             await sendLfs(true);
             reportRun(0, `${rel} · git push`);
@@ -384,9 +386,11 @@ export const repos: KindModule<Payload> = {
               reportRun(0, `${rel} · ref 하나씩 push ${++i}/${rejected.length}`);
               // 이미 성공한 ref 결과를 잃지 않게 이 ref의 오류는 이 ref 결과에만 붙인다
               try {
+                // 삭제 ref는 LFS 객체가 필요 없어 삭제 refspec과 그 lease로만 다시 보낸다
+                const remove = refs.some((x) => x.full === r.ref && x.remove);
                 // 묶어 올릴 때 빠진 객체 하나로 LFS 전송이 통째로 실패했을 수 있어, 이 ref의 LFS 객체를 먼저 올린다
-                await pushLfs(dir, (await lfsRemotes())[1], [r.ref]);
-                const [one] = await push([`${r.ref}:${r.ref}`], leases.filter((l) => l.startsWith(`${r.ref}:`)));
+                if (!remove) await pushLfs(dir, (await lfsRemotes())[1], [r.ref]);
+                const [one] = await push([remove ? `:${r.ref}` : `${r.ref}:${r.ref}`], leases.filter((l) => l.startsWith(`${r.ref}:`)));
                 if (one) pushed = pushed.map((p) => (p.ref === r.ref ? one : p));
               } catch (e) {
                 pushed = pushed.map((p) => (p.ref === r.ref ? { ...p, summary: `${p.summary} — 하나씩 다시 push 실패: ${(e as Error).message}` } : p));

@@ -9,6 +9,7 @@ import {
   destMilestoneId,
   destUserIds,
   planNotes,
+  recordCreated,
   unsendableFields,
   usernames,
   type UserRef,
@@ -44,6 +45,11 @@ const fields = (m: Mr) => ({
   milestone: m.milestone?.title,
 });
 
+// 기준선 스냅숏 필드(비교의 snap과 생성 직후 기준선이 같은 형식을 쓴다)
+const snapOf = (m: Mr) => ({ ...fields(m), state: m.state });
+
+const sig = (m: Mr) => `${m.source_branch}\n${m.target_branch}`;
+
 const listMrs = (gl: GitLab, id: number) =>
   gl.getAll<Mr>(`/projects/${id}/merge_requests`, { scope: "all", state: "all", order_by: "created_at", sort: "asc" });
 
@@ -66,10 +72,24 @@ export const mrs: KindModule<Payload> = {
           listMrs(ctx.origin, pair.origin!.id),
           pair.dest ? listMrs(ctx.dest, pair.dest.id) : [],
         ]);
+        // 항목 키(= 기준선 키)는 방향과 무관하게 source 쪽 iid로 짓는다. API로 만든 MR은 iid를 정할 수 없어
+        // 원본 쪽 iid로 지으면 정방향·역방향이 서로 다른 짝의 기준선을 읽는다. 역방향에서 source에 짝이 없는 MR은 target iid로 따로 짓는다
+        const forward = ctx.direction === "forward";
+        const keyOf = (o: Mr, d?: Mr) => {
+          const src = forward ? o : d;
+          return src ? `${pair.rel}::!${src.iid}` : `${pair.rel}::target!${o.iid}`;
+        };
         // 원본 제목이 바뀌어 iid·제목으로 못 맞춘 MR은, 마지막으로 맞춘 때(기준선)의 대상 제목이 지금 대상 제목과 같으면 같은 MR로 본다.
-        const destSide = ctx.direction === "forward" ? "target" : "source";
+        // 역방향은 기준선이 대상(source) MR 쪽에 묶여 "그 MR이 마지막으로 맞춘 뒤 그대로"까지만 알 수 있으므로,
+        // 같은 브랜치에 짝 없는 원본 MR이 둘 이상이면 어느 것이 옛 짝인지 몰라 맞추지 않는다
+        const destSide = forward ? "target" : "source";
+        const loose = new Map<string, number>();
+        if (!forward) {
+          for (const [o, d] of matchMrs(origin, dest).pairs) if (!d) loose.set(sig(o), (loose.get(sig(o)) ?? 0) + 1);
+        }
         const knownPair = (o: Mr, d: Mr) => {
-          const prev = getBaseline(baselineKey(ctx.mapping, "mrs", `${pair.rel}::!${o.iid}`))?.[destSide]?.title;
+          if ((loose.get(sig(o)) ?? 0) > 1) return false;
+          const prev = getBaseline(baselineKey(ctx.mapping, "mrs", keyOf(o, d)))?.[destSide]?.title;
           return !!prev && prev === hashSnap({ title: d.title }).title;
         };
         const { pairs, extras } = matchMrs(origin, dest, knownPair);
@@ -77,7 +97,7 @@ export const mrs: KindModule<Payload> = {
         const destHasBranch = async (name: string) =>
           !!(await ctx.dest.getOrNull(`/projects/${pair.dest!.id}/repository/branches/${encodeURIComponent(name)}`));
         const entries = await mapLimit(pairs, 6, async ([o, d]): Promise<Entry<Payload>> => {
-          const item = { key: `${pair.rel}::!${o.iid}`, scope: pair.rel, title: `!${o.iid} ${o.title}` };
+          const item = { key: keyOf(o, d), scope: pair.rel, title: `!${o.iid} ${o.title}` };
           if (!d) {
             let note: string | undefined;
             if (!pair.dest) note = "대상에 프로젝트 없음: 소스 싱크 먼저";
@@ -123,7 +143,7 @@ export const mrs: KindModule<Payload> = {
           return {
             item: { ...item, status: changes.length ? "different" : "same", changes, syncable: fixable, note },
             payload: { pair, origin: o, dest: d, appendFrom: notes.appendFrom, stateEvent },
-            snap: { origin: { ...fields(o), state: o.state }, dest: { ...fields(d), state: d.state } },
+            snap: { origin: snapOf(o), dest: snapOf(d) },
             stamps: {
               originUpdated: o.updated_at,
               destUpdated: d.updated_at,
@@ -169,9 +189,10 @@ export const mrs: KindModule<Payload> = {
           ctx.dest.post<Mr>(list, { ...body, source_branch: o.source_branch, target_branch: o.target_branch }, sudo),
         );
         const destIid = created.iid;
+        // 만든 뒤의 짝 키는 source 쪽 iid(역방향이면 방금 만든 MR)다(plan의 keyOf)
+        recordCreated(ctx, "mrs", `${p.pair.rel}::!${ctx.direction === "forward" ? o.iid : destIid}`, snapOf(o), snapOf(created));
         let action = destIid === o.iid ? "생성" : `생성 (대상 번호 !${destIid})`;
-        // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌려 기준선을 남긴다(실패로 두면 다음 비교에서 거짓 충돌로 자동 동기화에서 빠진다).
-        // 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
+        // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌린다(기준선은 위에서 남겼다). 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
         try {
           if (o.state === "closed") await ctx.dest.put(`${list}/${destIid}`, { state_event: "close" });
           if (o.user_notes_count > 0) {

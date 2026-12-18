@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getBaseline, setBaselines, type Baseline } from "../baseline";
 import { conflictReason, hashSnap, type Snap } from "../conflict";
 import { loadConfig, type Config } from "../config";
@@ -141,7 +142,15 @@ const AFTER_SYNC_TTL_MS = 2 * 60_000;
 type AfterSync = { done: number; at: number; items: DiffItem[] };
 const ga = globalThis as typeof globalThis & { __dxToolAfterSync?: Map<string, AfterSync> };
 const afterSync = (ga.__dxToolAfterSync ??= new Map());
-const viewKey = (ctx: ToolCtx) => `${ctx.tool}|${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}|${ctx.direction}`;
+/**
+ * 연결 설정(주소·계정·토큰·저장소 목록)이 바뀌면 다른 키가 되어 옛 결과를 쓰지 않는다(설정 저장 직후 첫 비교 포함).
+ * 토큰 원문이 키(메모리의 Map 키)에 남지 않게 설정 전체를 해시한 지문을 쓴다
+ */
+const viewKey = (ctx: ToolCtx) => {
+  const { source, target, repositories } = ctx.pair;
+  const print = createHash("sha256").update(JSON.stringify([source, target, repositories])).digest("hex");
+  return `${ctx.tool}|${ctx.pair.name}|${ctx.direction}|${print}`;
+};
 
 function keepAfterSync(ctx: ToolCtx, planned: Entry<unknown>[], ok: ReadonlySet<string>) {
   const key = viewKey(ctx);
@@ -242,9 +251,10 @@ export function executeTool(ctx: ToolCtx, keys?: string[], trigger: "manual" | "
         ok: ok.size,
         failed: results.filter((r) => !r.ok && r.action !== STOPPED).length,
         stopped: stopped || undefined,
+        // 선택 동기화: 고른 것 중 쓰지 않은 항목(충돌·쓸 수 없음·미룬 메타데이터 포함). 자동으로 이어 쓰는 다음 실행이 없으므로 remaining 에 넣지 않는다
         skipped: wanted ? Math.max(0, wanted.size - chosen.length) : 0,
-        // 건수 상한·시간 예산·스위치 끄기로 이번에 쓰지 못하고 다음 실행으로 넘긴 항목
-        remaining: all.length - (results.length - stopped),
+        // 건수 상한·시간 예산·스위치 끄기로 이번에 쓰지 못하고 다음 실행으로 넘긴 항목(전체·자동은 미룬 메타데이터 포함)
+        remaining: (wanted ? chosen.length : all.length) - (results.length - stopped),
         results,
       };
     },

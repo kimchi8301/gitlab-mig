@@ -250,3 +250,10 @@
   - Jenkins·Nexus 비교: 목록·config 읽기가 이미 6개 동시, Nexus 목록은 continuationToken 순차라 코드상 여지 없음
 - 단위 테스트: `tests/diff-cache.test.ts` 9건(가짜 HTTP로 실제 GitLab 클라이언트 사용). 캐시 적중, `updated_at` 변경 시 재조회, 10분 안 갱신 미캐시, 댓글 쓰기 후 무효화(목록 값이 그대로인 최악의 경우), merge-base 없음·제3 조상·오류 미캐시, 모듈을 새로 읽은(재시작) 결과와 같음, 목록 병렬 조회·그룹 없음 오류. 무효화·조건을 지운 변형으로 실패함을 확인
 
+## 전체 기능 재점검 2차 (2026-12-18)
+4개 영역(저장소·메타데이터·API/안전장치·Jenkins/Nexus)을 다시 나눠 점검하고, 나온 결함을 고침. 동작 변경은 `dashboard/README.md`·설계 문서에 반영함.
+
+- 결함 수정 16건. 가장 심각한 것: 전체 동기화가 화면의 항목을 keys로 보내 비교 뒤 새로 생긴 충돌 항목을 덮어쓰던 문제 → `full: true`로 충돌 제외
+- 그 밖: 쓰기 범위별 마지막 동기화 시각·`basis`로 낡은 비교 판정, 대상 ref 삭제만 있는 프로젝트의 원본 받기·크기 조회 생략, 삭제만 남은 push의 LFS 생략, LFS ref별 재push의 삭제 refspec·lease, MR·사용자 기준선 키, 이슈·MR 생성 직후 기준선, maven-metadata.xml 미룸 범위, Jenkins 쓰지 못한 폴더 아래 항목 실패 처리, 도구 비교 재사용 지문, 도구 전체 동기화 확인창 건수·실행당 상한 안내 등
+- 정적 검사·단위 테스트: tsc·lint 통과, `npm test` 26파일 205건 통과. 추가 테스트: `full-sync`, `stale-diff`(재작성), `baseline-keys`, `repos-apply` 4건, `tools-sync` 5건, `issues-mrs` 추가분
+- 확인하지 못한 것: `npm run e2e`(로컬 GitLab 쌍)·`scripts/tools-e2e` 미실행 → 실서버 확인 필요

@@ -21,7 +21,7 @@ function KindRow({ kind, mapping, direction, round }: { kind: Kind; mapping: Map
   const { data, savedAt, error, loading, reload } = useApi<DiffResponse>(`/api/diff?kind=${kind}&mapping=${mapping}&direction=${direction}`, "GET", round);
   const { status } = useAppState();
   // 저장한 결과가 마지막 동기화보다 먼저 시작한 비교면 다시 비교한다(동기화 직후 비교가 끊겼거나 서버를 다시 시작한 경우 옛 건수가 남지 않게)
-  const stale = isStaleDiff(data, savedAt, status?.lastWrite?.[kind]) && !(status && laneBusy(status, laneOf(kind))) && !loading;
+  const stale = isStaleDiff(data, savedAt, status?.lastWrite) && !(status && laneBusy(status, laneOf(kind))) && !loading;
   useEffect(() => {
     if (stale) reload();
   }, [stale, reload]);

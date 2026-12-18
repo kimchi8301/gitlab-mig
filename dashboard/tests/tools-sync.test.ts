@@ -28,8 +28,8 @@ const { syncStatus } = await import("@/lib/status");
 
 type Fake = { json: (u: string) => Promise<unknown>; text: (u: string, a?: boolean) => Promise<string | null>; request: (m: string, u: string, o?: unknown) => Promise<Response | null> };
 
-function makeCtx(tool: "jenkins" | "nexus", origin: Fake, dest: Fake) {
-  const pair: ToolPair = { name: "p", source: { url: "http://s", user: "u", token: "t" }, target: { url: "http://t", user: "u", token: "t" }, repositories: [] };
+function makeCtx(tool: "jenkins" | "nexus", origin: Fake, dest: Fake, over: Partial<ToolPair> = {}) {
+  const pair: ToolPair = { name: "p", source: { url: "http://s", user: "u", token: "t" }, target: { url: "http://t", user: "u", token: "t" }, repositories: [], ...over };
   const cfg = { options: { syncEnabled: true }, jenkins: [pair], nexus: [pair] } as unknown as Config;
   const ctx = new ToolCtx(cfg, tool, "forward", pair);
   Object.assign(ctx, { origin, dest });
@@ -321,5 +321,125 @@ describe("Nexus: 전체 동기화 직후 비교는 목록을 다시 읽지 않�
     finishRun();
     await runToolDiff(ctx);
     expect(origin.lists).toHaveLength(3);
+  });
+});
+
+describe("Nexus: 앞으로도 자동으로 쓰지 않을 파일은 메타데이터를 미루지 않는다", () => {
+  const hold = nexus.hold! as unknown as (c: Entry<P>[], p: Entry<P>[]) => Entry<P>[];
+  const meta = asset("com/ex/app/maven-metadata.xml", "different");
+
+  it("대상에서 삭제됨(충돌)·쓸 수 없는 새 내용 파일은 세지 않는다", () => {
+    const deleted = asset("com/ex/app/1.0/app-1.0.jar", "missing");
+    deleted.item.conflict = "대상에서 삭제됨(마지막 동기화 이후): 동기화하면 다시 생김";
+    const blocked = asset("com/ex/app/3.0/app-3.0.jar", "missing");
+    blocked.item.syncable = false;
+    expect(hold([meta], [deleted, blocked, meta])).toEqual([meta]);
+  });
+
+  it("상한으로 이번에 못 쓴 새 내용 파일은 여전히 미룬다", () => {
+    const later = asset("com/ex/app/2.0/app-2.0.jar", "missing");
+    expect(hold([meta], [later, meta])).toEqual([]);
+  });
+});
+
+describe("Nexus: 내용 파일 실패의 메타데이터 차단 범위", () => {
+  it("같은 저장소의 해당 디렉터리·상위·루트 메타데이터만 막고 다른 저장소는 막지 않는다", async () => {
+    const jar = asset("com/ex/app/1.0/app-1.0.jar", "missing");
+    const metas = [
+      asset("com/ex/app/1.0/maven-metadata.xml", "missing"),
+      asset("maven-metadata.xml", "missing"),
+      asset("com/ex/app/1.0/maven-metadata.xml", "missing", "r2"),
+      asset("maven-metadata.xml", "missing", "r2"),
+    ];
+    const origin: Fake = { json: async () => ({}), text: async () => null, request: async () => new Response("abc") };
+    const puts: string[] = [];
+    const dest: Fake = {
+      json: async () => ({}),
+      text: async () => null,
+      request: async (m, u) => {
+        if (m !== "PUT") return null;
+        if (u.endsWith(".jar")) throw new Error("PUT 실패");
+        puts.push(u);
+        return new Response("");
+      },
+    };
+    const results = await nexus.apply(makeCtx("nexus", origin, dest), [jar, ...metas] as never);
+    const byKey = (e: Entry<P>) => results.find((r) => r.key === e.item.key && r.title.includes(e.payload.repo))!;
+    expect(results.find((r) => r.key === jar.item.key)?.ok).toBe(false);
+    expect(byKey(metas[0])).toMatchObject({ ok: false, message: expect.stringContaining("메타데이터를 올리지 않음") });
+    expect(byKey(metas[1])).toMatchObject({ ok: false, message: expect.stringContaining("메타데이터를 올리지 않음") });
+    expect(byKey(metas[2]).ok).toBe(true);
+    expect(byKey(metas[3]).ok).toBe(true);
+    expect(puts).toEqual(["/repository/r2/com/ex/app/1.0/maven-metadata.xml", "/repository/r2/maven-metadata.xml"]);
+  });
+});
+
+describe("선택 동기화에서 미룬 항목 집계", () => {
+  it("hold 로 빠진 항목은 건너뜀에만 세고 다음 실행으로 넘김(remaining)에는 세지 않는다", async () => {
+    baselines.clear();
+    const lists = (files: string[]): Fake => ({
+      json: async (u) =>
+        u.endsWith("/repositories") ? [{ name: "r", format: "raw", type: "hosted" }] : { items: files.map((p) => ({ path: p, checksum: { sha1: "s" } })), continuationToken: null },
+      text: async () => null,
+      request: async (m) => (m === "GET" ? new Response("abc") : m === "PUT" ? new Response("") : null),
+    });
+    const spy = vi.spyOn(nexus, "hold").mockImplementation((chosen) => chosen.slice(0, 1));
+    try {
+      const res = await executeTool(makeCtx("nexus", lists(["a/x.txt", "a/y.txt"]), lists([])), ["asset:r/a/x.txt", "asset:r/a/y.txt"]);
+      expect(res.ok).toBe(1);
+      expect(res.skipped).toBe(1);
+      expect(res.remaining).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("Nexus: 동기화 직후 비교 결과는 연결 설정이 같을 때만 쓴다", () => {
+  it("토큰·저장소 목록이 바뀐 연결은 목록을 새로 읽고, 키에 토큰 원문을 넣지 않는다", async () => {
+    baselines.clear();
+    const lists: string[] = [];
+    const http = (files: string[]): Fake => ({
+      json: async (u) => {
+        if (u.endsWith("/repositories")) return [{ name: "r", format: "raw", type: "hosted" }];
+        if (u.includes("/v1/assets?")) lists.push(u);
+        return { items: files.map((p) => ({ path: p, checksum: { sha1: "s" } })), continuationToken: null };
+      },
+      text: async () => null,
+      request: async (m) => (m === "GET" ? new Response("abc") : m === "PUT" ? new Response("") : null),
+    });
+    const origin = http(["a/x.txt"]);
+    const dest = http([]);
+    const secret = { url: "http://t", user: "u", token: "secret-token-value" };
+    await executeTool(makeCtx("nexus", origin, dest, { target: secret }));
+    syncStatus.done.nexus = (syncStatus.done.nexus ?? 0) + 1;
+    const keys = [...(globalThis as unknown as { __dxToolAfterSync: Map<string, unknown> }).__dxToolAfterSync.keys()];
+    expect(keys.some((k) => k.includes("secret-token-value"))).toBe(false);
+    const before = lists.length;
+    // 토큰만 바꾼 연결
+    await runToolDiff(makeCtx("nexus", origin, dest, { target: { ...secret, token: "other" } }));
+    expect(lists.length).toBe(before + 2);
+    // 저장소 목록만 바꾼 연결
+    await runToolDiff(makeCtx("nexus", origin, dest, { target: secret, repositories: ["r"] }));
+    expect(lists.length).toBe(before + 4);
+    // 같은 설정이면 동기화 직후 결과를 쓴다
+    await runToolDiff(makeCtx("nexus", origin, dest, { target: secret }));
+    expect(lists.length).toBe(before + 4);
+  });
+});
+
+describe("Jenkins: 같은 실행에서 실패한 폴더 아래 항목", () => {
+  it("폴더가 쓰기 직전 확인에 실패하면 하위 job은 폴더를 만들지 않고 그 사유로 실패한다", async () => {
+    baselines.clear();
+    const origin = fakeJenkins({ F: FOLDER_XML, "F/J": JOB_XML });
+    const dest = fakeJenkins({});
+    // 비교 뒤 원본 폴더 설정이 바뀐다(두 번째 읽기부터 다른 내용)
+    const text = origin.http.text;
+    let reads = 0;
+    origin.http.text = async (u, a) => (u === "/job/F/config.xml" && reads++ > 0 ? FOLDER_XML.replace(">f<", ">g<") : text(u, a));
+    const res = await executeTool(makeCtx("jenkins", origin.http, dest.http), ["job:F", "job:F/J"]);
+    expect(res.results.find((r) => r.key === "job:F")).toMatchObject({ ok: false, message: expect.stringContaining("원본이 바뀌어") });
+    expect(res.results.find((r) => r.key === "job:F/J")).toMatchObject({ ok: false, message: expect.stringContaining("상위 폴더 'F'") });
+    expect(dest.writes).toEqual([]);
   });
 });

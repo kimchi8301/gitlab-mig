@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./config";
-import type { HistoryEntry } from "./types";
+import { writeScope } from "./status";
+import type { GroupMapping, HistoryEntry } from "./types";
 
 const FILE = path.join(DATA_DIR, "history.jsonl");
 
@@ -12,27 +13,28 @@ const MAX_FAILED_RESULTS = 1000;
 const TAIL_BYTES = 4 * 1024 * 1024;
 
 /**
- * 종류별 마지막 동기화 시각(ISO). 화면은 저장해 둔 비교 결과가 이보다 먼저 받은 것이면 다시 비교한다
- * (실행이 끝날 때 화면이 열려 있지 않았거나 서버를 다시 시작해도 옛 건수가 남지 않게). 처음 부를 때 이력 파일에서 읽는다
+ * 쓰기 범위(writeScope: 종류·매핑 또는 연결)별 마지막 동기화 시각(ISO). 비교 응답은 시작할 때 이 값(basis)을 함께 주고,
+ * 화면은 지금 값이 basis와 다르면 다시 비교한다(실행이 끝날 때 화면이 열려 있지 않았거나 서버를 다시 시작해도 옛 건수가 남지 않게).
+ * 처음 부를 때 이력 파일에서 읽는다. 성공 0건 실행은 비교 결과를 바꾸지 않으므로 올리지 않는다
  */
 const g = globalThis as typeof globalThis & { __dxLastWrite?: Record<string, string> };
 export function lastWrites(): Record<string, string> {
   if (!g.__dxLastWrite) {
     g.__dxLastWrite = {};
     // 다른 구역 이력이 많아도 종류마다 마지막 기록을 찾도록 넉넉히 읽는다(파일 끝 4MB 안)
-    for (const h of readHistory(20000)) g.__dxLastWrite[h.kind] ??= h.at;
+    for (const h of readHistory(20000)) if (h.ok > 0) g.__dxLastWrite[writeScope(h.kind, h.mapping)] ??= h.at;
   }
   return g.__dxLastWrite;
 }
 
-/** 이력 없이 비교 결과가 바뀌는 작업(기준선 잡기)도 화면이 다시 비교하게 시각을 올린다 */
-export function markWrite(kind: string) {
-  lastWrites()[kind] = new Date().toISOString();
+/** 이력 없이 비교 결과가 바뀌는 작업(기준선 잡기)도 화면이 다시 비교하게 시각을 올린다. mapping이 없으면 그 종류의 모든 화면 */
+export function markWrite(kind: HistoryEntry["kind"], mapping?: GroupMapping) {
+  lastWrites()[writeScope(kind, mapping)] = new Date().toISOString();
 }
 
 export function appendHistory(entry: Omit<HistoryEntry, "id" | "at">): HistoryEntry {
   const full: HistoryEntry = { id: crypto.randomUUID(), at: new Date().toISOString(), ...entry };
-  lastWrites()[full.kind] = full.at;
+  if (full.ok > 0) lastWrites()[writeScope(full.kind, full.mapping)] = full.at;
   const okResults = entry.results.filter((r) => r.ok);
   const badResults = entry.results.filter((r) => !r.ok);
   const omitted = Math.max(0, okResults.length - MAX_OK_RESULTS) + Math.max(0, badResults.length - MAX_FAILED_RESULTS);

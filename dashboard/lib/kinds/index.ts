@@ -83,8 +83,9 @@ const CREATES_SCOPES = new Set<Kind>(["groups", "repos"]);
  * 동기화를 실행하고 이력에 남길 내용을 돌려준다 (기록은 호출자가 한다).
  * 충돌 항목은 사람이 keys로 직접 고른 경우(manual)에만 덮어쓴다.
  * auto(스케줄러·push-relay)는 keys가 있어도 충돌 항목과 강제 push를 건너뛴다.
+ * full(화면의 전체 동기화)은 화면에 보인 항목을 keys로 보내지만 고른 것이 아니므로, 비교 뒤 새로 생긴 충돌 항목은 건너뛴다.
  */
-export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual", group?: string) {
+export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual", group?: string, full = false) {
   if (!ctx.cfg.options.syncEnabled) {
     throw new UserError("동기화가 꺼져 있습니다. 상단의 동기화 스위치를 켠 뒤 실행하세요.");
   }
@@ -96,7 +97,7 @@ export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual"
     "gitlab",
     // 전체 그룹 모드는 "전체 3/21 · 그룹"처럼 진행 위치를 넘긴다
     { kind, group: group ?? ctx.mapping.source, direction: ctx.direction, trigger },
-    (r) => run(ctx, kind, r, keys, trigger),
+    (r) => run(ctx, kind, r, keys, trigger, full),
     () => {
       // 차례를 기다리는 동안 스위치를 껐으면 쓰지 않는다
       if (!loadConfig().options.syncEnabled) throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
@@ -104,15 +105,16 @@ export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual"
   );
 }
 
-async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[], trigger: "manual" | "auto" = "manual") {
+async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[], trigger: "manual" | "auto" = "manual", full = false) {
   const step = (phase: RunInfo["phase"], items: number) => setPhase(r, phase, items);
   const mod = MODULES[kind];
   const wanted = keys ? new Set(keys) : null;
   // 선택 동기화는 고른 항목의 범위만 다시 비교한다(1건을 골라도 전체 프로젝트를 비교해 오래 걸리지 않게)
   if (wanted) ctx.focus = focusOf(kind, wanted);
-  // 충돌 항목은 사람이 직접 고른 경우에만 쓴다(자동 실행은 keys가 있어도 건너뜀)
+  // 충돌 항목은 사람이 직접 고른 경우에만 쓴다(자동 실행·전체 동기화는 keys가 있어도 건너뜀)
+  const picked = !!wanted && trigger === "manual" && !full;
   const chosen = (await plan(ctx, kind)).filter(
-    (e) => writable(e.item) && (!wanted || wanted.has(e.item.key)) && (!e.item.conflict || (!!wanted && trigger === "manual")),
+    (e) => writable(e.item) && (!wanted || wanted.has(e.item.key)) && (!e.item.conflict || picked),
   );
   step("write", chosen.length);
   const results = await mod.apply(ctx, chosen);
@@ -155,7 +157,7 @@ async function run(ctx: Ctx, kind: Kind, r: RunInfo, keys?: string[], trigger: "
   };
 }
 
-export async function runSync(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual"): Promise<HistoryEntry> {
-  const entry = await execute(ctx, kind, keys, trigger);
+export async function runSync(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual" | "auto" = "manual", full = false): Promise<HistoryEntry> {
+  const entry = await execute(ctx, kind, keys, trigger, undefined, full);
   return appendHistory(trigger === "auto" ? { ...entry, trigger } : entry);
 }

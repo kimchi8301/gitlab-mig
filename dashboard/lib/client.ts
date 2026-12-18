@@ -1,15 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { AnyKind, DiffItem, Direction, Side, Summary } from "./types";
+import { viewLastWrite } from "./status";
+import type { AnyKind, DiffItem, Direction, GroupMapping, Side, Summary } from "./types";
 
 export type DiffResponse = {
   kind: AnyKind;
   direction: Direction;
   /** Jenkins·Nexus 응답: 연결 쌍 이름 */
   pair?: string;
-  /** 서버가 이 비교를 시작한 시각(ISO). 마지막 동기화 시각과 비교해 저장한 결과가 낡았는지 가린다 */
+  /** 서버가 이 비교를 시작한 시각(ISO). basis가 없는 옛 저장 결과에서만 마지막 동기화 시각과 비교한다 */
   comparedAt?: string;
+  /** 이 비교의 쓰기 범위(GitLab 매핑, 전체 그룹 모드는 "*", 도구는 연결 이름) */
+  scope?: GroupMapping;
+  /** 비교를 시작할 때 이 범위의 마지막 동기화 시각(없으면 ""). /api/status의 지금 값과 다르면 낡은 결과다 */
+  basis?: string;
+  /** 도구: 전체 동기화 한 번에 쓰는 최대 건수(나머지는 다음 실행) */
+  maxPerRun?: number;
   /** 동일 항목이 많아 items에서 뺐으면 true (건수는 summary.same) */
   sameOmitted?: boolean;
   /** 차이 항목이 많아 items에서 잘라낸 건수(도구) */
@@ -127,16 +134,20 @@ export function clearSavedResults() {
   for (const k of Object.keys(localStorage)) if (k.startsWith(STORE_PREFIX)) localStorage.removeItem(k);
 }
 
-/** 저장해 둔 비교 결과(없으면 undefined). 비교를 새로 보내지 않고, 저장 결과가 바뀌면 다시 그린다 */
 /**
- * 보여 주는 비교 결과가 마지막 동기화보다 먼저 시작한 것인지. 서버가 준 비교 시작 시각으로 재고,
- * 그 값이 없는 옛 저장 결과만 받은 시각(브라우저 시계)으로 잰다
+ * 보여 주는 비교 결과 뒤에 이 화면 범위의 동기화가 있었는지. lastWrite는 /api/status의 범위별 마지막 동기화 시각이다(아직 못 읽었으면 undefined).
+ * 서버가 준 basis(비교 시작 때의 값)와 지금 값이 다르면 낡은 것으로 본다(시계와 무관).
+ * basis가 없는 옛 저장 결과만 비교 시작 시각(없으면 받은 시각, 브라우저 시계)이 마지막 동기화보다 먼저인지로 잰다
  */
-export function isStaleDiff(data: DiffResponse | undefined, savedAt: string | undefined, lastWrite: string | undefined) {
-  const at = data?.comparedAt ?? savedAt;
-  return !!lastWrite && !!at && at < lastWrite;
+export function isStaleDiff(data: DiffResponse | undefined, savedAt: string | undefined, lastWrite: Record<string, string> | undefined) {
+  if (!data || !lastWrite) return false;
+  const current = viewLastWrite(lastWrite, data.kind, data.scope);
+  if (data.scope && data.basis !== undefined) return (current ?? "") !== data.basis;
+  const at = data.comparedAt ?? savedAt;
+  return !!current && !!at && at < current;
 }
 
+/** 저장해 둔 비교 결과(없으면 undefined). 비교를 새로 보내지 않고, 저장 결과가 바뀌면 다시 그린다 */
 export function useSavedResult<T>(url: string | null): T | undefined {
   const subscribe = useCallback((cb: () => void) => {
     window.addEventListener(SAVED_EVENT, cb);

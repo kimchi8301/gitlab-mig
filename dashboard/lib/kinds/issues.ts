@@ -7,6 +7,7 @@ import {
   destMilestoneId,
   destUserIds,
   planNotes,
+  recordCreated,
   unsendableFields,
   usernames,
   type UserRef,
@@ -118,7 +119,7 @@ export const issues: KindModule<Payload> = {
   },
 
   apply(ctx, entries) {
-    return eachEntry(entries, async ({ payload: p }) => {
+    return eachEntry(entries, async ({ item, payload: p }) => {
       const o = p.origin!;
       const projectId = p.pair.dest!.id;
       const destBase = `/projects/${projectId}/issues/${o.iid}`;
@@ -133,16 +134,17 @@ export const issues: KindModule<Payload> = {
         due_date: o.due_date ?? "",
       };
       if (!p.dest) {
-        await asAuthor(ctx, o.author.username, (sudo) =>
-          ctx.dest.post(
+        const created = await asAuthor(ctx, o.author.username, (sudo) =>
+          ctx.dest.post<Issue>(
             `/projects/${projectId}/issues`,
             { ...body, iid: o.iid, created_at: o.created_at, issue_type: o.issue_type },
             sudo,
           ),
         );
+        // iid를 원본과 같게 만들므로 짝의 항목 키는 그대로다
+        recordCreated(ctx, "issues", item.key, fields(o), fields(created));
         let action = "생성";
-        // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌려 기준선을 남긴다(실패로 두면 다음 비교에서 거짓 충돌로 자동 동기화에서 빠진다).
-        // 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
+        // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌린다(기준선은 위에서 남겼다). 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
         try {
           if (o.state === "closed") await ctx.dest.put(destBase, { state_event: "close" });
           if (o.user_notes_count > 0) {

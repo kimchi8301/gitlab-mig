@@ -284,8 +284,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   // 같은 구역의 실행이 모두 끝난 뒤 한 번만 다시 비교한다(전체 그룹 자동 실행처럼 짧은 실행이 이어질 때 비교를 거듭 보내지 않게)
   useOnSyncDone(() => !loading && reload(), { kind, whenIdle: true, group: tool ? config?.[kind]?.[pair]?.name : undefined });
   // 저장해 둔 비교가 마지막 동기화보다 먼저 보낸 것이면 다시 비교한다(실행이 끝날 때 이 화면이 없었거나 서버를 다시 시작한 경우)
-  const lastWrite = status?.lastWrite?.[kind];
-  const staleSaved = isStaleDiff(data, savedAt, lastWrite) && !(status && laneBusy(status, laneOf(kind))) && !loading && !running;
+  const staleSaved = isStaleDiff(data, savedAt, status?.lastWrite) && !(status && laneBusy(status, laneOf(kind))) && !loading && !running;
   useEffect(() => {
     if (staleSaved) reload();
   }, [staleSaved, reload]);
@@ -420,7 +419,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
           ? `${KIND_LABELS[serverRun.kind]} 동기화(${serverRun.trigger === "auto" ? "자동" : "수동"}, ${serverRun.group})가 서버에서 실행 중입니다. 끝나면 표를 다시 비교하고 버튼이 풀립니다.${writing ? ` (${writing.progress}/${writing.items}건${nowText ? ` · ${nowText}` : ""})` : ""}`
           : null;
 
-  const run = async (keys: string[] | undefined) => {
+  const run = async (keys: string[] | undefined, full = false) => {
     setConfirm(null);
     setRunning(true);
     setRequestedAt(Date.now());
@@ -430,7 +429,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       const result = await api<HistoryEntry>("/api/sync", {
         method: "POST",
         // 도구는 연결 이름도 보내, 그 사이 연결 순서가 바뀌었으면 서버가 거부하게 한다
-        body: { kind, mapping: mappingIndex, direction, keys, pair: tool ? config?.[kind][pair]?.name : undefined },
+        body: { kind, mapping: mappingIndex, direction, keys, full: full || undefined, pair: tool ? config?.[kind][pair]?.name : undefined },
       });
       setLastRun(result);
       setSelected(new Set());
@@ -792,11 +791,16 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {KIND_LABELS[kind]} {confirm?.keys.length}건 동기화
+              {KIND_LABELS[kind]} {confirm?.all ? fullCount : confirm?.keys.length}건 동기화
             </DialogTitle>
             <DialogDescription>
               {data?.origin.side}({data?.origin.url})의 내용을 {data?.dest.side}({data?.dest.url})에 씁니다. 대상의
               기존 값은 덮어쓰며, 삭제는 하지 않습니다.
+              {tool && confirm?.all && data?.maxPerRun && fullCount > data.maxPerRun && (
+                <span className="mt-2 block">
+                  이번 실행은 최대 {data.maxPerRun}건만 쓰고, 나머지는 다음 실행(자동 동기화 또는 다시 전체 동기화)에서 이어서 씁니다.
+                </span>
+              )}
               {confirm?.all && conflictKeys.size > 0 && (
                 <span className="mt-2 block">
                   충돌 항목 {conflictKeys.size}건은 제외됩니다. 덮어쓰려면 표에서 직접 체크해 &quot;선택 동기화&quot;를 누르세요.
@@ -817,7 +821,8 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             <Button
               className={cn(direction === "reverse" && "bg-orange-600 hover:bg-orange-600/90")}
               // 도구의 전체 동기화는 키를 보내지 않는다. 서버가 다시 비교해 충돌 아닌 항목을 고르고 실행당 상한만큼 쓴다(표가 잘려 있어도 전체가 대상)
-              onClick={() => confirm && run(tool && confirm.all ? undefined : confirm.keys)}
+              // GitLab 전체 동기화는 보인 항목을 키로 보내되 full로 알려, 비교 뒤 새로 생긴 충돌 항목은 서버가 쓰지 않게 한다
+              onClick={() => confirm && run(tool && confirm.all ? undefined : confirm.keys, confirm.all)}
             >
               {data?.dest.side}에 쓰기
             </Button>
