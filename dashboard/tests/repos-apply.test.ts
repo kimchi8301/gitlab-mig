@@ -71,7 +71,7 @@ describe("repos.apply", () => {
     const { ctx, put } = makeCtx({ destBranch: true });
     const res = await repos.apply(ctx, [refEntry(proj("dev"), "dev")]);
     expect(res[0].ok).toBe(true);
-    expect(put).toHaveBeenCalledWith("/projects/t%2Fp", { default_branch: "main" });
+    expect(put).toHaveBeenCalledWith("/projects/1", { default_branch: "main" });
   });
 
   it("대상에 기본 브랜치가 없으면 바꾸지 않는다", async () => {

@@ -30,10 +30,12 @@ const lfsRejected = (r: { ok: boolean; summary: string }) => !r.ok && /LFS objec
  * LFS 전송에 쓸 원격. GitLab이 알려 주는 저장소 주소(http_url_to_repo, external_url 기준)가 연결 설정 주소와 다르면
  * LFS href를 연결 설정 주소로 바꿔 보내게 한다(이관 중 external_url을 컷오버 도메인으로 둔 경우)
  */
-async function lfsRemote(gl: GitLab, path: string, push: boolean): Promise<LfsRemote> {
-  const p = await gl.get<{ path_with_namespace: string; http_url_to_repo?: string }>(`/projects/${encodeURIComponent(path)}`);
-  const suffix = `${p.path_with_namespace}.git`;
-  const base = gl.gitUrl(p.path_with_namespace).slice(0, -suffix.length);
+async function lfsRemote(gl: GitLab, id: number, push: boolean): Promise<LfsRemote> {
+  // 경로(%2F 인코딩)로 조회하면 앞단 프록시가 경로를 풀어 302로 돌려보내는 서버가 있어 숫자 id로 조회한다
+  const p = await gl.get<{ path_with_namespace: string; http_url_to_repo?: string }>(`/projects/${id}`);
+  const path = p.path_with_namespace;
+  const suffix = `${path}.git`;
+  const base = gl.gitUrl(path).slice(0, -suffix.length);
   const external = p.http_url_to_repo?.endsWith(suffix) ? p.http_url_to_repo.slice(0, -suffix.length) : undefined;
   const rewrite = lfsHrefRewrite(base, external, push);
   if (rewrite.length) dlog("lfs.href-rewrite", { project: path, from: external, to: base });
@@ -295,8 +297,9 @@ export const repos: KindModule<Payload> = {
       try {
         const whole = group.find((e) => !e.payload.ref);
         let created = false;
+        let destId = pair.dest?.id;
         if (!pair.dest) {
-          await createProject(ctx, rel, origin);
+          destId = await createProject(ctx, rel, origin);
           created = true;
         }
         const destPath = joinPath(ctx.destRoot, rel);
@@ -355,7 +358,7 @@ export const repos: KindModule<Payload> = {
         const lfsWarnings: string[] = [];
         let remotes: Promise<[LfsRemote, LfsRemote]> | undefined;
         const lfsRemotes = () =>
-          (remotes ??= Promise.all([lfsRemote(ctx.origin, origin.path_with_namespace, false), lfsRemote(ctx.dest, destPath, true)]));
+          (remotes ??= Promise.all([lfsRemote(ctx.origin, origin.id, false), lfsRemote(ctx.dest, destId!, true)]));
         const sendLfs = async (all: boolean) => {
           const [o, d] = await lfsRemotes();
           const w = await syncLfs(dir, o, d, all || whole ? [] : sent);
@@ -410,8 +413,8 @@ export const repos: KindModule<Payload> = {
           try {
             const onDest =
               pushed.some((r) => r.ok && r.ref === fullRef("branch", db)) ||
-              (!created && !!(await ctx.dest.getOrNull(`/projects/${encodeURIComponent(destPath)}/repository/branches/${encodeURIComponent(db)}`)));
-            if (onDest) await ctx.dest.put(`/projects/${encodeURIComponent(destPath)}`, { default_branch: db });
+              (!created && !!(await ctx.dest.getOrNull(`/projects/${destId}/repository/branches/${encodeURIComponent(db)}`)));
+            if (onDest) await ctx.dest.put(`/projects/${destId}`, { default_branch: db });
           } catch (e) {
             defaultWarn = `기본 브랜치(${db}) 설정 실패: ${(e as Error).message}`;
           }
@@ -451,14 +454,15 @@ export const repos: KindModule<Payload> = {
   },
 };
 
-async function createProject(ctx: Ctx, rel: string, origin: ProjectInfo) {
+async function createProject(ctx: Ctx, rel: string, origin: ProjectInfo): Promise<number> {
   const parentRel = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
   const namespaceId = await ctx.ensureDestGroup(parentRel);
-  await ctx.dest.post("/projects", {
+  const p = await ctx.dest.post<{ id: number }>("/projects", {
     name: origin.name,
     path: origin.path,
     namespace_id: namespaceId,
     description: origin.description ?? undefined,
     visibility: origin.visibility,
   });
+  return p.id;
 }

@@ -257,3 +257,9 @@
 - 그 밖: 쓰기 범위별 마지막 동기화 시각·`basis`로 낡은 비교 판정, 대상 ref 삭제만 있는 프로젝트의 원본 받기·크기 조회 생략, 삭제만 남은 push의 LFS 생략, LFS ref별 재push의 삭제 refspec·lease, MR·사용자 기준선 키, 이슈·MR 생성 직후 기준선, maven-metadata.xml 미룸 범위, Jenkins 쓰지 못한 폴더 아래 항목 실패 처리, 도구 비교 재사용 지문, 도구 전체 동기화 확인창 건수·실행당 상한 안내 등
 - 정적 검사·단위 테스트: tsc·lint 통과, `npm test` 26파일 205건 통과. 추가 테스트: `full-sync`, `stale-diff`(재작성), `baseline-keys`, `repos-apply` 4건, `tools-sync` 5건, `issues-mrs` 추가분
 - 확인하지 못한 것: `npm run e2e`(로컬 GitLab 쌍)·`scripts/tools-e2e` 미실행 → 실서버 확인 필요
+
+## 소스 싱크 302·대소문자 겹침 ref 수정 (2026-12-19)
+- 증상 1: 원본 `GET /projects/<경로>` → 302 리다이렉트로 실패. LFS 원격 확인이 `%2F` 인코딩 경로로 조회하던 부분 → 숫자 id 조회로 바꿈(대상 기본 브랜치 조회·설정도 id)
+- 증상 2: `hotfix` 브랜치가 대소문자만 다른 ref와 겹쳐 건너뜀 → git 2.45 이상이면 캐시를 reftable 형식으로 다시 만들어 모두 받음
+- 확인: Windows(git 2.55, git-lfs 3.7.1)에서 reftable 캐시로 `hotfix`·`HOTFIX`·`Hotfix/x` fetch·push·`git lfs` 명령 동작 확인. `tests/git-case-collision.test.ts`가 대소문자 무시 캐시에서 두 ref를 모두 받는지 검사
+- 정적 검사·단위 테스트: tsc·lint 통과, `npm test` 26파일 205건 통과. e2e 미실행 → 운영 서버 git 버전(2.45 이상인지) 확인 필요

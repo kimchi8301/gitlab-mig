@@ -43,8 +43,8 @@ describe("caseCollisions", () => {
 });
 
 describe("fetchOrigin 대소문자 겹침", () => {
-  it("대소문자를 무시하는 캐시에서는 겹치는 ref만 빼고 받는다", async () => {
-    const { fetchOrigin, localRefs } = await import("@/lib/git");
+  it("대소문자를 무시하는 캐시에서는 reftable로 모두 받고, git이 낮으면 겹치는 ref만 뺀다", async () => {
+    const { fetchOrigin, localRefs, supportsReftable } = await import("@/lib/git");
     const { dir, skipped } = await fetchOrigin("case-test", origin, {});
     // 설정이 없으면(Linux) git config가 1로 끝난다
     const ignoreCase = (() => {
@@ -55,11 +55,11 @@ describe("fetchOrigin 대소문자 겹침", () => {
       }
     })();
     const refs = await localRefs(dir);
-    if (ignoreCase) {
+    if (ignoreCase && !(await supportsReftable())) {
       expect(skipped.sort()).toEqual(["refs/heads/Feature", "refs/heads/feature"]);
       expect([...refs]).toEqual(["refs/heads/main"]);
     } else {
-      // 대소문자를 가리는 파일시스템(Linux)은 그대로 모두 받는다
+      // 대소문자를 가리는 파일시스템(Linux)이나 reftable 캐시는 모두 받는다
       expect(skipped).toEqual([]);
       expect(git(dir, "rev-parse", "refs/heads/Feature")).toBe(shaA);
       expect(git(dir, "rev-parse", "refs/heads/feature")).toBe(shaB);

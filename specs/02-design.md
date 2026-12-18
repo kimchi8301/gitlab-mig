@@ -78,7 +78,8 @@ type DiffItem = {
 | 원본에 ref 없음 | extra | 대상에만 있음. `allowForcePush`면 충돌(골라서 대상에서 삭제). 대상 기본 브랜치는 삭제 불가 |
 
 - 삭제는 `:refs/...` refspec + `--force-with-lease=<ref>:<비교 때 SHA>`, 되감기는 강제 push와 같은 lease. 충돌이라 전체·자동·`auto` 실행에서 빠진다. 삭제만 고른 프로젝트는 원본을 fetch하지 않는다.
-- 원본 캐시가 대소문자 무시 파일시스템(Windows 등)이면 대소문자만 다른 브랜치·태그(`Feature`/`feature`, `Foo/x`·`foo/y`)는 fetch·push하지 않고 "건너뜀". 나머지 ref는 정상 처리.
+- 원본 캐시가 대소문자 무시 파일시스템(Windows 등)이고 대소문자만 다른 브랜치·태그(`Feature`/`feature`, `Foo/x`·`foo/y`)가 있으면 그 캐시를 reftable 형식(git 2.45+)으로 다시 만들어 모두 fetch·push함. git 2.45 미만이면 그 ref만 "건너뜀", 나머지는 정상 처리.
+- GitLab 프로젝트 단건 조회(LFS 원격·기본 브랜치)는 숫자 id로 함. `%2F` 경로를 프록시가 풀어 302를 돌려주는 서버 대응
 - 대상 기본 브랜치가 원본과 다르고 대상에 그 브랜치가 있으면 매 실행 맞춘다. 실패해도 push 결과는 성공, 문구만 붙는다. ref별 재push가 실패해도 이미 성공한 ref 결과는 유지. 새 프로젝트에 받은 ref가 없으면 push하지 않는다.
 
 ### 댓글 규칙

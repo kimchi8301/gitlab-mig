@@ -243,10 +243,6 @@ export function caseCollisions(names: string[]): string[] {
   return names.filter((n) => prefixes(n).some((p) => seen.get(p.toLowerCase())!.size > 1));
 }
 
-/**
- * 원본의 브랜치·태그를 로컬 bare 저장소로 가져온다.
- * 캐시가 대소문자를 무시하면(core.ignorecase, Windows·macOS) 겹치는 ref는 받지 않고 skipped로 돌려준다(push하지 않음)
- */
 /** 원본 캐시 자리에 빈 bare 저장소를 만든다(있으면 그대로). 대상 ref 삭제만 할 때는 받지 않고 이것만 쓴다 */
 export async function initOriginCache(cacheKey: string): Promise<string> {
   const dir = originCacheDir(cacheKey);
@@ -258,10 +254,37 @@ export async function initOriginCache(cacheKey: string): Promise<string> {
   return dir;
 }
 
+/** reftable ref 저장 형식(git 2.45+)을 쓸 수 있으면 true. ref를 파일이 아닌 표에 적어 대소문자를 무시하는 파일시스템에서도 Hotfix·hotfix를 함께 담는다 */
+let reftable: Promise<boolean> | undefined;
+export function supportsReftable(): Promise<boolean> {
+  return (reftable ??= git(["--version"], {}).then((r) => {
+    const m = /(\d+)\.(\d+)/.exec(r.stdout);
+    return !!m && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 45));
+  }));
+}
+
+/**
+ * 원본의 브랜치·태그를 로컬 bare 저장소로 가져온다.
+ * 캐시가 대소문자를 무시하면(core.ignorecase, Windows·macOS) 겹치는 ref는 reftable 캐시로 함께 받는다.
+ * git이 2.45 미만이라 reftable을 못 쓰면 겹치는 ref는 받지 않고 skipped로 돌려준다(push하지 않음)
+ */
 export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Auth): Promise<{ dir: string; skipped: string[] }> {
-  const dir = await initOriginCache(cacheKey);
+  let dir = await initOriginCache(cacheKey);
   const ignoreCase = (await git(["config", "--bool", "core.ignorecase"], {}, dir)).stdout.trim() === "true";
-  const skipped = ignoreCase ? caseCollisions((await lsRemote(originUrl, auth)).map((r) => `refs/${r.kind === "branch" ? "heads" : "tags"}/${r.name}`)) : [];
+  let skipped = ignoreCase ? caseCollisions((await lsRemote(originUrl, auth)).map((r) => `refs/${r.kind === "branch" ? "heads" : "tags"}/${r.name}`)) : [];
+  // 겹치는 ref가 있으면 캐시를 reftable 형식으로 다시 만들어 모두 받는다(이미 reftable이면 겹침 없이 받힘). git이 낮으면 겹치는 ref만 빼고 받는다
+  if (skipped.length && (await supportsReftable())) {
+    const format = (await git(["rev-parse", "--show-ref-format"], {}, dir)).stdout.trim();
+    if (format !== "reftable") {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      dir = originCacheDir(cacheKey);
+      fs.mkdirSync(dir, { recursive: true });
+      const init = await git(["init", "--bare", "--quiet", "--ref-format=reftable", dir], {});
+      if (init.code !== 0) throw new Error(`git init(reftable) 실패: ${init.stderr}`);
+    }
+    dlog("git.case-collision", { repo: cacheKey, refs: skipped, reftable: true });
+    skipped = [];
+  }
   if (skipped.length) dlog("git.case-collision", { repo: cacheKey, skipped });
   const res = await git(
     // 제외 refspec(^…)은 git 2.29부터
