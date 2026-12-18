@@ -8,6 +8,8 @@
 #
 # 전제: 소스 싱크로 대상 저장소에 커밋(브랜치·태그)이 있고, 사용자·라벨·마일스톤도 먼저 맞춰 둠
 # FALLBACK_USER  대상에 없는 작성자 대신 쓸 사용자(기본: Ghost 사용자). 본문 앞에 원래 작성자를 적음
+# SKIP_PROJECTS  넣지 않을 프로젝트 전체 경로(쉼표 구분, 대소문자 무시). 그룹 경로를 적으면 그 하위 프로젝트 전체를 뺌
+#   예: SKIP_PROJECTS=grp/legacy-app,old-group
 #
 # 같은 번호의 MR이 대상에 이미 있으면 건너뜀(다시 실행해도 안전). 알림·웹훅·파이프라인은 만들지 않음
 
@@ -16,6 +18,11 @@ require 'json'
 data = JSON.parse(File.read(ENV.fetch('IN')))
 dry = ENV.fetch('DRY_RUN', '1') != '0'
 fallback_name = ENV['FALLBACK_USER'].to_s.strip
+skip_paths = ENV['SKIP_PROJECTS'].to_s.split(',').map { |p| p.strip.delete_prefix('/').delete_suffix('/').downcase }.reject(&:empty?)
+skip_project = lambda do |path|
+  p = path.to_s.downcase
+  skip_paths.any? { |s| p == s || p.start_with?("#{s}/") }
+end
 
 stats = Hash.new(0)
 problems = []
@@ -31,6 +38,10 @@ parse_time = ->(s) { s.present? ? Time.zone.parse(s) : nil }
 
 data.each do |m|
   tag = "#{m['project']}!#{m['iid']}"
+  if skip_project.(m['project'])
+    stats[:skipped_by_setting] += 1
+    next
+  end
   project = Project.find_by_full_path(m['project'])
   unless project
     stats[:no_project] += 1
@@ -167,5 +178,6 @@ rescue StandardError => e
 end
 
 puts(dry ? '점검(DRY_RUN=1): 실제로 넣지 않음' : '넣기 완료')
+puts "제외 프로젝트(SKIP_PROJECTS): #{skip_paths.join(', ')}" if skip_paths.any?
 puts "전체 #{data.size}건: #{stats.map { |k, v| "#{k}=#{v}" }.join(', ')}"
 problems.each { |p| puts "  - #{p}" }

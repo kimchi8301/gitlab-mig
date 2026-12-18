@@ -35,6 +35,7 @@
    ```bash
    sudo IN=/tmp/merged_mrs.json gitlab-rails runner /path/import_merged_mrs.rb            # 점검(DRY_RUN=1 기본)
    sudo IN=/tmp/merged_mrs.json DRY_RUN=0 gitlab-rails runner /path/import_merged_mrs.rb  # 넣기
+   sudo IN=/tmp/merged_mrs.json SKIP_PROJECTS=grp/app1,old-group gitlab-rails runner /path/import_merged_mrs.rb  # 특정 프로젝트·그룹 제외
    ```
 5. 결과 줄의 `created`·`exists`·`failed`와 경고 목록 확인. 대시보드 MR 탭을 다시 비교해 "동일"인지 확인
 6. 끝나면 양쪽 `/tmp/merged_mrs.json` 삭제
