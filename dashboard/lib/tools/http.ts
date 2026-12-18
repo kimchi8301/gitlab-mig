@@ -12,6 +12,8 @@ export class ToolError extends Error {
   ) {
     super(message);
   }
+  /** Jenkins CSRF 보호로 거부됨(403 "No valid crumb"). crumb을 받아 한 번 다시 보낸다 */
+  crumbMissing = false;
 }
 
 type ReqOpts = {
@@ -26,20 +28,26 @@ type ReqOpts = {
 };
 
 /** 동기화 스위치로 끊긴 요청. 다시 보내지 않는다 */
-const STOP_STATUS = 499;
+export const STOP_STATUS = 499;
 
 /**
- * 인증·권한 오류(401·403)가 나면 남은 항목은 요청하지 않고 같은 사유로 실패시킨다
- * (권한이 없는 대상에 수백 건을 하나씩 보내 실패시키며 오래 걸리지 않게)
+ * 인증 오류(401)가 나면 남은 항목은 요청하지 않고 같은 사유로 실패시킨다
+ * (권한이 없는 대상에 수백 건을 하나씩 보내 실패시키며 오래 걸리지 않게).
+ * 권한 오류(403)는 항목이 속한 범위(scopeOf: Nexus 저장소, Jenkins 최상위 폴더)의 남은 항목만 막는다(한 저장소·폴더 권한이 실행 전체를 막지 않게)
  */
-export function stopOnAuthError<E>(fn: (e: E) => Promise<string>): (e: E) => Promise<string> {
+export function stopOnAuthError<E>(fn: (e: E) => Promise<string>, scopeOf: (e: E) => string): (e: E) => Promise<string> {
   let denied: string | undefined;
+  const deniedScopes = new Map<string, string>();
   return async (e) => {
-    if (denied) throw new Error(`앞 항목의 권한 오류로 시도하지 않음: ${denied}`);
+    if (denied) throw new Error(`앞 항목의 인증 오류로 시도하지 않음: ${denied}`);
+    const scope = scopeOf(e);
+    const scopeDenied = deniedScopes.get(scope);
+    if (scopeDenied) throw new Error(`같은 범위(${scope}) 앞 항목의 권한 오류로 시도하지 않음: ${scopeDenied}`);
     try {
       return await fn(e);
     } catch (err) {
-      if (err instanceof ToolError && (err.status === 401 || err.status === 403)) denied = err.message;
+      if (err instanceof ToolError && err.status === 401) denied = err.message;
+      if (err instanceof ToolError && err.status === 403) deniedScopes.set(scope, err.message);
       throw err;
     }
   };
@@ -49,6 +57,8 @@ export function stopOnAuthError<E>(fn: (e: E) => Promise<string>): (e: E) => Pro
 export class ToolHttp {
   readonly url: string;
   private auth: string;
+  /** Jenkins CSRF crumb 헤더(쿠키 세션 포함). 비밀번호 인증에서 403 "No valid crumb"을 받으면 한 번 받아 둔다 */
+  private crumb?: Promise<Record<string, string>>;
 
   constructor(
     public side: Side,
@@ -64,17 +74,41 @@ export class ToolHttp {
    */
   async request(method: string, path: string, opts: ReqOpts = {}): Promise<Response | null> {
     if (!path.startsWith("/")) throw new Error(`잘못된 요청 경로: ${path}`);
-    const retries = method === "GET" ? 2 : 0;
+    // 읽기(GET·HEAD)만 다시 보낸다. 쓰기 직전 HEAD 확인이 일시 오류 한 번에 실패하지 않게
+    const retries = method === "GET" || method === "HEAD" ? 2 : 0;
+    let crumbRetried = false;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await hostGate(this.url, () => this.once(method, path, opts));
+        const crumb = this.crumb && method !== "GET" && method !== "HEAD" ? await this.crumb : undefined;
+        const o = crumb ? { ...opts, headers: { ...opts.headers, ...crumb } } : opts;
+        return await hostGate(this.url, () => this.once(method, path, o));
       } catch (e) {
+        // CSRF crumb이 없어 거부되면 crumb(과 그 세션 쿠키)을 받아 한 번 다시 보낸다. 스트림 본문은 다시 보낼 수 없어 제외한다
+        if (e instanceof ToolError && e.crumbMissing && !crumbRetried && !(opts.body instanceof ReadableStream)) {
+          crumbRetried = true;
+          this.crumb = this.fetchCrumb();
+          this.crumb.catch(() => (this.crumb = undefined));
+          attempt--;
+          continue;
+        }
         // 연결 실패·5xx·429만 다시 보낸다. 15분짜리 목록 조회가 페이지 하나의 일시 오류로 통째로 버려지지 않게
         const transient = e instanceof ToolError && (e.status === 0 || e.status === 429 || e.status >= 500);
         if (!transient || attempt >= retries) throw e;
         await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
       }
     }
+  }
+
+  /** /crumbIssuer/api/json에서 crumb을 받는다. crumb은 세션에 묶이므로 받은 쿠키도 함께 보낸다 */
+  private async fetchCrumb(): Promise<Record<string, string>> {
+    const res = (await hostGate(this.url, () => this.once("GET", "/crumbIssuer/api/json", { headers: { Accept: "application/json" } })))!;
+    const { crumb, crumbRequestField } = (await res.json()) as { crumb?: string; crumbRequestField?: string };
+    if (!crumb || !crumbRequestField) throw new ToolError(this.side, 403, `${this.side} CSRF crumb을 받지 못함`);
+    const cookie = res.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    return cookie ? { [crumbRequestField]: crumb, Cookie: cookie } : { [crumbRequestField]: crumb };
   }
 
   private async once(method: string, path: string, opts: ReqOpts): Promise<Response | null> {
@@ -114,13 +148,16 @@ export class ToolHttp {
     }
     if (!res.ok) {
       // 응답 본문이 요청 헤더를 되돌려 주는 경우에도 인증값이 오류·이력에 남지 않게 가린다
-      const text = (await res.text().catch(() => ""))
+      const raw = await res.text().catch(() => "");
+      const text = raw
         .replace(/<[^>]+>/g, " ")
         .replace(/(Basic|Bearer)\s+[A-Za-z0-9+/=._-]+/gi, "$1 ***")
         .replace(/\s+/g, " ")
         .trim();
       const where = path.split("?")[0];
-      throw new ToolError(this.side, res.status, `${this.side} ${method} ${where} → ${res.status} ${text.slice(0, 200)}`);
+      const err = new ToolError(this.side, res.status, `${this.side} ${method} ${where} → ${res.status} ${text.slice(0, 200)}`);
+      err.crumbMissing = res.status === 403 && /crumb/i.test(raw);
+      throw err;
     }
     return res;
   }

@@ -10,7 +10,7 @@ import {
   splitKeys,
 } from "../all-groups";
 import { loadConfig, type Config } from "../config";
-import { Ctx, UserError } from "../context";
+import { Ctx, scheduledForDeletion, UserError } from "../context";
 import { mapLimit, type GitLab } from "../gitlab";
 import { appendHistory } from "../history";
 import type { DiffItem, Direction, GroupMapping, HistoryEntry, Kind, SyncResult } from "../types";
@@ -19,9 +19,13 @@ import { execute, runDiff } from "./index";
 /** 매핑(최상위 그룹)을 동시에 몇 개까지 비교할지. 매핑 안에서도 이미 병렬로 읽으므로 작게 둔다 */
 const MAPPING_PARALLEL = 2;
 
-async function topPaths(gl: GitLab): Promise<string[]> {
-  const groups = await gl.getAll<{ full_path: string }>("/groups", { top_level_only: true, all_available: true });
-  return groups.map((g) => g.full_path);
+export async function topPaths(gl: GitLab): Promise<string[]> {
+  const groups = await gl.getAll<{ full_path: string } & Parameters<typeof scheduledForDeletion>[0]>("/groups", {
+    top_level_only: true,
+    all_available: true,
+  });
+  // 삭제 예약된 최상위 그룹은 곧 사라지므로 매핑을 만들지 않는다
+  return groups.filter((g) => !scheduledForDeletion(g)).map((g) => g.full_path);
 }
 
 /** 원본(방향 기준) 최상위 그룹마다 같은 경로의 매핑을 만든다. withDest면 대상에만 있는 경로도 구한다 */

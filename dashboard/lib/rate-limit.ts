@@ -4,13 +4,14 @@ import type { Side } from "./types";
  * GitLab 엔드포인트별 요청 제한에 걸리지 않도록 보내는 속도를 맞춘다.
  * 값은 공식 문서의 기본값(인증 요청은 사용자별, 1분 기준)이다.
  *   https://docs.gitlab.com/rate_limits/api/users/      GET /users/:id/keys 120, gpg_keys 120
- *   https://docs.gitlab.com/rate_limits/api/groups/     GET /groups/:id 400, GET /groups/:id/projects 600
+ *   https://docs.gitlab.com/rate_limits/api/groups/     GET /groups 200, GET /groups/:id 400, GET /groups/:id/projects 600
  *   https://docs.gitlab.com/rate_limits/api/projects/   GET /projects/:id 400
- *   https://docs.gitlab.com/rate_limits/content_creation/  댓글 생성 300
+ *   https://docs.gitlab.com/rate_limits/content_creation/  댓글 생성 300 (이슈 생성 제한은 기본 꺼짐이라 넣지 않음)
  * 관리자가 인스턴스에서 값을 낮췄다면 429가 날 수 있어, 그때는 호출부가 Retry-After 만큼 기다렸다 다시 보낸다.
  */
-const RULES: { method: string; path: RegExp; perMinute: number }[] = [
+export const RULES: { method: string; path: RegExp; perMinute: number }[] = [
   { method: "GET", path: /^\/users\/\d+\/(keys|gpg_keys)(\/\d+)?$/, perMinute: 120 },
+  { method: "GET", path: /^\/groups$/, perMinute: 200 },
   { method: "GET", path: /^\/groups\/[^/]+$/, perMinute: 400 },
   { method: "GET", path: /^\/groups\/[^/]+\/projects$/, perMinute: 600 },
   { method: "GET", path: /^\/projects\/[^/]+$/, perMinute: 400 },

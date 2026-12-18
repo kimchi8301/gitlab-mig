@@ -143,6 +143,10 @@ export class GitLab {
     return (await this.raw("PUT", path, { body: body ?? {}, query })).body as T;
   }
 
+  async del(path: string): Promise<void> {
+    await this.raw("DELETE", path);
+  }
+
   gitUrl(pathWithNamespace: string) {
     return `${this.url}/${pathWithNamespace}.git`;
   }

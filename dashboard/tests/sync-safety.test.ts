@@ -93,6 +93,24 @@ describe("실행기", () => {
     expect(entry.skipped).toBe(1);
   });
 
+  it("차례를 기다리는 동안 강제 push 허용을 끄면 요청 때 설정이 아니라 꺼진 값으로 쓴다", async () => {
+    const { execute } = await import("@/lib/kinds");
+    const { runInLane } = await import("@/lib/lanes");
+    const { patchOptions } = await import("@/lib/config");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const blocker = runInLane("gitlab", "gitlab", { kind: "groups", group: "g", direction: "forward", trigger: "manual" }, () => held);
+    const ctx = await ctxOf();
+    expect(ctx.cfg.options.allowForcePush).toBe(true);
+    const waiting = execute(ctx, "groups", ["clean"], "manual");
+    patchOptions({ allowForcePush: false });
+    release();
+    await blocker;
+    await waiting;
+    expect(fake.forceSeen).toBe(false);
+    patchOptions({ allowForcePush: true });
+  });
+
   it("쓰기 뒤 검증이 실패해도 쓴 결과를 돌려주고 검증 실패를 표시한다", async () => {
     const { execute } = await import("@/lib/kinds");
     fake.failVerify = true;

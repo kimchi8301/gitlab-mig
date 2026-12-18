@@ -4,7 +4,7 @@ import path from "node:path";
 import { DATA_DIR } from "./config";
 import { dlog, tail } from "./debug-log";
 import { hostGate } from "./host-limit";
-import { progressReporter } from "./lanes";
+import { isStopped, progressReporter } from "./lanes";
 
 type Auth = Record<string, string>;
 
@@ -176,7 +176,8 @@ export const authHint = (stderr: string) =>
       ? " — 서버가 404를 줌: 토큰 계정이 이 프로젝트를 볼 수 없거나, 이 서버의 git 설정(credential.helper·url.*.insteadOf·프록시 환경변수)이 다른 계정·주소로 요청을 보냄"
       : "";
 
-export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string };
+/** peeled: 주석 태그가 가리키는 커밋(ls-remote의 ^{} 줄). 가벼운 태그·브랜치는 sha가 곧 커밋이라 비워 둔다 */
+export type RemoteRef = { kind: "branch" | "tag"; name: string; sha: string; peeled?: string };
 
 /**
  * 원격 저장소의 브랜치·태그 목록. REST 브랜치 목록 API는 응답이 수십 초 캐시되어
@@ -191,11 +192,17 @@ export async function lsRemote(url: string, auth: Auth): Promise<RemoteRef[]> {
 
 export function parseLsRemote(stdout: string): RemoteRef[] {
   const out: RemoteRef[] = [];
+  const peeled = new Map<string, string>();
   for (const line of stdout.split("\n")) {
     const m = /^([0-9a-f]{40,64})\trefs\/(heads|tags)\/(.+)$/.exec(line.trim());
-    // 주석 태그의 ^{} 줄(가리키는 커밋)은 건너뛰고 태그 객체 SHA로 비교한다
-    if (!m || m[3].endsWith("^{}")) continue;
-    out.push({ kind: m[2] === "heads" ? "branch" : "tag", name: m[3], sha: m[1] });
+    if (!m) continue;
+    // 주석 태그의 ^{} 줄(가리키는 커밋)은 항목으로 두지 않고 태그 객체 SHA로 비교한다. 커밋은 peeled로 붙인다(충돌 팝업의 커밋 조회용)
+    if (m[3].endsWith("^{}")) peeled.set(m[3].slice(0, -3), m[1]);
+    else out.push({ kind: m[2] === "heads" ? "branch" : "tag", name: m[3], sha: m[1] });
+  }
+  for (const r of out) {
+    const c = r.kind === "tag" ? peeled.get(r.name) : undefined;
+    if (c) r.peeled = c;
   }
   return out;
 }
@@ -243,6 +250,14 @@ export function caseCollisions(names: string[]): string[] {
   return names.filter((n) => prefixes(n).some((p) => seen.get(p.toLowerCase())!.size > 1));
 }
 
+/**
+ * Windows(NTFS)에서 파일 이름에 쓸 수 없는데 git ref 이름에는 쓸 수 있는 문자(" < > |)가 든 ref.
+ * 파일 방식 ref 저장소에서는 이런 ref 하나 때문에 fetch 전체가 "cannot lock ref … Invalid argument"로 실패한다
+ */
+export function windowsInvalidRefs(names: string[]): string[] {
+  return names.filter((n) => /["<>|]/.test(n));
+}
+
 /** 원본 캐시 자리에 빈 bare 저장소를 만든다(있으면 그대로). 대상 ref 삭제만 할 때는 받지 않고 이것만 쓴다 */
 export async function initOriginCache(cacheKey: string): Promise<string> {
   const dir = originCacheDir(cacheKey);
@@ -265,15 +280,16 @@ export function supportsReftable(): Promise<boolean> {
 
 /**
  * 원본의 브랜치·태그를 로컬 bare 저장소로 가져온다.
- * 캐시가 대소문자를 무시하면(core.ignorecase, Windows·macOS) 겹치는 ref는 reftable 캐시로 함께 받는다.
- * git이 2.45 미만이라 reftable을 못 쓰면 겹치는 ref는 받지 않고 skipped로 돌려준다(push하지 않음)
+ * 캐시가 대소문자를 무시하면(core.ignorecase, Windows·macOS) git 2.45 이상에서는 처음부터 reftable 캐시로 받는다.
+ * ref를 파일로 두지 않아 대소문자만 다른 ref, Windows에서 못 쓰는 문자(" < > |)가 든 ref도 함께 받는다.
+ * 비교 뒤 원본에 새로 생긴 이런 ref도 받히도록 겹침 여부와 관계없이 reftable로 만든다.
+ * git이 2.45 미만이면 그런 ref는 받지 않고 skipped로 돌려준다(push하지 않음)
  */
 export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Auth): Promise<{ dir: string; skipped: string[] }> {
   let dir = await initOriginCache(cacheKey);
   const ignoreCase = (await git(["config", "--bool", "core.ignorecase"], {}, dir)).stdout.trim() === "true";
-  let skipped = ignoreCase ? caseCollisions((await lsRemote(originUrl, auth)).map((r) => `refs/${r.kind === "branch" ? "heads" : "tags"}/${r.name}`)) : [];
-  // 겹치는 ref가 있으면 캐시를 reftable 형식으로 다시 만들어 모두 받는다(이미 reftable이면 겹침 없이 받힘). git이 낮으면 겹치는 ref만 빼고 받는다
-  if (skipped.length && (await supportsReftable())) {
+  let skipped: string[] = [];
+  if (ignoreCase && (await supportsReftable())) {
     const format = (await git(["rev-parse", "--show-ref-format"], {}, dir)).stdout.trim();
     if (format !== "reftable") {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -282,10 +298,12 @@ export async function fetchOrigin(cacheKey: string, originUrl: string, auth: Aut
       const init = await git(["init", "--bare", "--quiet", "--ref-format=reftable", dir], {});
       if (init.code !== 0) throw new Error(`git init(reftable) 실패: ${init.stderr}`);
     }
-    dlog("git.case-collision", { repo: cacheKey, refs: skipped, reftable: true });
-    skipped = [];
+  } else if (ignoreCase || process.platform === "win32") {
+    const names = (await lsRemote(originUrl, auth)).map((r) => `refs/${r.kind === "branch" ? "heads" : "tags"}/${r.name}`);
+    const bad = new Set([...(ignoreCase ? caseCollisions(names) : []), ...(process.platform === "win32" ? windowsInvalidRefs(names) : [])]);
+    skipped = names.filter((n) => bad.has(n));
+    if (skipped.length) dlog("git.case-collision", { repo: cacheKey, skipped });
   }
-  if (skipped.length) dlog("git.case-collision", { repo: cacheKey, skipped });
   const res = await git(
     // 제외 refspec(^…)은 git 2.29부터
     ["fetch", "--prune", "--force", "--progress", originUrl, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", ...skipped.map((r) => `^${r}`)],
@@ -360,6 +378,8 @@ export async function syncLfs(dir: string, origin: LfsRemote, dest: LfsRemote, r
   const rewrite = origin.rewrite ?? [];
   let fetched = await git([...rewrite, ...lfsEndpoint(origin.url), ...fetchArgs], env, dir, 0);
   if (fetched.code !== 0) {
+    // 스위치를 꺼 끊긴 받기를 실패로 보고 다른 주소로 다시 받지 않는다
+    stopIfOff();
     const viaConfig = await git([...rewrite, ...fetchArgs], env, dir, 0);
     if (viaConfig.code === 0) fetched = viaConfig;
   }
@@ -377,6 +397,7 @@ export async function syncLfs(dir: string, origin: LfsRemote, dest: LfsRemote, r
  * git-lfs는 올릴 객체 하나라도 로컬에 없으면 아무것도 올리지 않으므로, 실패하면 ref를 나눠 다시 올린다(호출자)
  */
 export async function pushLfs(dir: string, dest: LfsRemote, refs: string[]): Promise<string | undefined> {
+  stopIfOff();
   const pushed = await git(
     [...(dest.rewrite ?? []), ...lfsEndpoint(dest.url, true), "lfs", "push", "dxdest", ...(refs.length ? refs : ["--all"])],
     { ...lfsAuth(dest.auth, dest.url), GIT_LFS_FORCE_PROGRESS: "1" },
@@ -453,6 +474,11 @@ export async function diagnoseLfs(dir: string, dest: { url: string; auth: Auth }
   return `LFS 진단: 대상에 없는 객체 ${missing.length}개(${head(missing)}) 중 ${missing.length - notFetched.length}개는 원본에서 받았는데 대상에 올라가지 않음 → 대상 계정의 쓰기 권한·LFS 설정 확인 필요${notFetched.length ? `, ${notFetched.length}개는 원본에서도 받지 못함` : ""}`;
 }
 
+/** 동기화 스위치를 껐으면 대상에 쓰기 전에 멈춘다. 호출자(repos)는 isStopped()로 이 예외를 STOPPED 결과로 바꾼다 */
+function stopIfOff() {
+  if (isStopped()) throw new Error("동기화 스위치를 꺼 쓰는 도중 중지함");
+}
+
 /** 원본 서버에 없는 객체(404)는 oid를 뽑아 알린다. 그 밖의 오류는 끝부분만 */
 export function lfsFetchWarning(stderr: string): string {
   const missing = [...new Set([...stderr.matchAll(/\[([0-9a-f]{64})\][^\n]*(?:does not exist|404)/gi)].map((m) => m[1].slice(0, 12)))];
@@ -469,6 +495,7 @@ export async function pushRefs(
   refspecs: string[],
   leases: string[] = [],
 ): Promise<PushResult[]> {
+  stopIfOff();
   const res = await git(
     ["push", "--porcelain", "--progress", ...leases.map((l) => `--force-with-lease=${l}`), destUrl, ...refspecs],
     auth,

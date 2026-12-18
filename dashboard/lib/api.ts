@@ -23,7 +23,16 @@ function rejection(req: NextRequest): string | null {
   const hostname = host.replace(/:\d+$/, "");
   if (!ALLOWED_HOSTS.has(hostname)) return `허용하지 않은 Host: ${host}`;
   const origin = req.headers.get("origin");
-  if (origin && new URL(origin).host.toLowerCase() !== host) return "다른 출처에서 온 요청입니다.";
+  if (origin) {
+    // 샌드박스 iframe·file: 페이지는 Origin을 "null"로 보낸다. URL로 읽을 수 없는 값도 다른 출처로 보고 거부한다
+    let originHost = "";
+    try {
+      originHost = new URL(origin).host.toLowerCase();
+    } catch {
+      // 읽을 수 없으면 빈 값으로 두어 아래에서 거부한다
+    }
+    if (originHost !== host) return "다른 출처에서 온 요청입니다.";
+  }
   const site = req.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") return "다른 사이트에서 온 요청입니다.";
   const type = req.headers.get("content-type");
@@ -60,8 +69,10 @@ export function handle(fn: (req: NextRequest) => Promise<unknown>) {
 /**
  * mapping이 "all"이면 ctx 대신 설정을 돌려준다(전체 그룹 모드, kinds/all.ts).
  * kind가 jenkins·nexus면 mapping은 도구 연결 쌍 번호이고 tool에 ToolCtx를 담는다(GitLab 연결은 없어도 된다).
+ * GitLab 매핑 번호와 함께 source·target 경로를 주면 번호가 가리키는 매핑이 같은지 확인한다
+ * (다른 탭에서 매핑 순서를 바꾸거나 지운 직후 엉뚱한 그룹에 쓰지 않게. 도구의 pair와 같은 방식, 안 주면 확인하지 않음)
  */
-export function parseTarget(input: { kind?: unknown; mapping?: unknown; direction?: unknown; pair?: unknown }) {
+export function parseTarget(input: { kind?: unknown; mapping?: unknown; direction?: unknown; pair?: unknown; source?: unknown; target?: unknown }) {
   const direction = input.direction as Direction;
   if (direction !== "forward" && direction !== "reverse") throw new UserError("direction은 forward 또는 reverse");
   if (isTool(input.kind)) {
@@ -74,5 +85,10 @@ export function parseTarget(input: { kind?: unknown; mapping?: unknown; directio
   if (input.mapping === ALL) return { kind, direction, tool: undefined, all: readyConfig(), ctx: undefined } as const;
   const mapping = Number(input.mapping ?? 0);
   if (!Number.isInteger(mapping) || mapping < 0) throw new UserError(`mapping은 0 이상의 정수 또는 "${ALL}"`);
-  return { kind, direction, tool: undefined, all: undefined, ctx: makeCtx(mapping, direction) } as const;
+  const ctx = makeCtx(mapping, direction);
+  const differs = (want: unknown, have: string) => want !== undefined && want !== have;
+  if (differs(input.source, ctx.mapping.source) || differs(input.target, ctx.mapping.target)) {
+    throw new UserError(`그룹 매핑 목록이 바뀌었습니다(${mapping}번은 '${ctx.mapping.source} → ${ctx.mapping.target}'). 화면을 새로 고친 뒤 다시 실행하세요.`);
+  }
+  return { kind, direction, tool: undefined, all: undefined, ctx } as const;
 }

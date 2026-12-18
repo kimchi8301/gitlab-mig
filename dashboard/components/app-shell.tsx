@@ -33,10 +33,13 @@ const PHASE_TEXT = { compare: "쓸 항목 확인 중", write: "쓰는 중", veri
 
 const LANE_LABEL: Record<Lane, string> = { gitlab: "GitLab", jenkins: "Jenkins", nexus: "Nexus" };
 
+const RESULT_TEXT = { ok: "완료", failed: "실패 있음(이력 참고)", stopped: "중단됨" };
+
 /** 구역 하나의 상태: 실행 중인 작업(여러 개일 수 있음), 대기 건수, 다음·최근 자동 실행 */
 function LaneStatusText({ lane, status, enabled, interval }: { lane: Lane; status: SyncStatus; enabled: boolean; interval: number }) {
   const runs = status.runs.filter((r) => r.lane === lane);
   const ls = status.lanes[lane];
+  const recent = status.recent?.[lane];
   return (
     <span className="flex flex-wrap items-center gap-x-2" data-lane={lane}>
       <span className="font-semibold">{LANE_LABEL[lane]}</span>
@@ -52,6 +55,17 @@ function LaneStatusText({ lane, status, enabled, interval }: { lane: Lane; statu
         ))
       ) : (
         <span className="text-emerald-800/80 dark:text-emerald-300/80">대기 중</span>
+      )}
+      {/* 실행한 화면을 떠났어도 결과를 알 수 있게 가장 최근에 끝난 실행을 남긴다(서버 메모리, 재시작하면 사라짐) */}
+      {!runs.length && recent && (
+        <span>
+          · 최근 끝남: {KIND_LABELS[recent.kind]} · {recent.trigger === "auto" ? "자동" : "수동"} · {recent.group} ·{" "}
+          <span className={cn(recent.result === "failed" && "font-semibold text-red-700 dark:text-red-300")}>
+            {RESULT_TEXT[recent.result]}
+            {recent.ok !== undefined && ` (성공 ${recent.ok}${recent.failed ? ` · 실패 ${recent.failed}` : ""})`}
+          </span>{" "}
+          · {clock(recent.endedAt)}
+        </span>
       )}
       {!!ls.queued && <span>· 차례 기다림 {ls.queued}건</span>}
       {enabled && interval > 0 && !ls.autoRunning && ls.nextAutoAt && <span>· 다음 자동 {clock(ls.nextAutoAt)}</span>}
@@ -139,7 +153,8 @@ function IntervalInput({ value, disabled, onCommit }: { value: number; disabled:
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { config, updateOptions, mappingIndex, setMappingIndex, direction, setDirection, status, statusError, configError } = useAppState();
+  const { config, updateOptions, mappingIndex, setMappingIndex, direction, setDirection, status, statusError, configError, interrupted, dismissInterrupted } =
+    useAppState();
   const reverse = direction === "reverse";
   const toolPage = pathname.startsWith("/jenkins") || pathname.startsWith("/nexus");
   const mappings = config?.groupMappings ?? [];
@@ -257,6 +272,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         {configError && (
           <div className="border-b border-red-200 bg-red-50 px-6 py-2 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
             설정을 읽지 못했습니다: {configError}
+          </div>
+        )}
+        {interrupted.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-red-200 bg-red-50 px-6 py-2 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+            <span>
+              서버가 재시작되어 실행이 중단됨:{" "}
+              {interrupted.map((r) => `${KIND_LABELS[r.kind]}(${r.trigger === "auto" ? "자동" : "수동"}, ${r.group}, ${clock(r.startedAt)} 시작)`).join(", ")}. 쓴
+              항목은 이력에 남지 않았을 수 있으니 다시 비교한 뒤 필요하면 다시 실행하세요.
+            </span>
+            <Button size="sm" variant="ghost" className="h-6 px-2" onClick={dismissInterrupted}>
+              닫기
+            </Button>
           </div>
         )}
         {(syncEnabled || !!status?.runs.length) && (

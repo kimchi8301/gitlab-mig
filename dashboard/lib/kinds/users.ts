@@ -56,15 +56,25 @@ const linked = (u: User) =>
 
 // LDAP에서 비활성화된 사용자는 ldap_blocked 로 나온다. 대상에서는 차단(blocked)으로 맞추고,
 // 대상에 LDAP이 연결되면 GitLab이 로그인·동기화 때 스스로 ldap_blocked 로 바꾼다.
-const stateOf = (u: User) => (u.state === "ldap_blocked" ? "blocked" : u.state);
+const stateOf = (u: { state: string }) => (u.state === "ldap_blocked" ? "blocked" : u.state);
 
-/** 원본 상태로 맞추는 API 동작. 지원하지 않는 전환이면 null */
-function stateAction(from: string, to: string): string | null {
-  if (to === "blocked") return "block";
-  if (to === "deactivated") return "deactivate";
-  if (to === "active") return from === "blocked" ? "unblock" : from === "deactivated" ? "activate" : null;
+/** 대상에 만들 수 있는 원본 상태. 만든 뒤 차단·비활성화를 적용한다(banned·blocked_pending_approval 등은 만들지 않는다) */
+const CREATABLE = new Set(["active", "blocked", "deactivated"]);
+
+/**
+ * 원본 상태로 맞추는 API 동작(순서대로 호출). 지원하지 않는 전환이면 null.
+ * from은 대상의 실제 상태(ldap_blocked 그대로). 차단된 사용자는 바로 비활성화할 수 없어(403) 차단을 푼 뒤 비활성화한다
+ */
+export function stateAction(from: string, to: string): string[] | null {
+  if (from === "ldap_blocked") return null;
+  if (to === "blocked") return ["block"];
+  if (to === "deactivated") return from === "blocked" ? ["unblock", "deactivate"] : ["deactivate"];
+  if (to === "active") return from === "blocked" ? ["unblock"] : from === "deactivated" ? ["activate"] : null;
   return null;
 }
+
+/** 만료일이 지난 SSH 키. GitLab이 만료된 키 등록을 거부하므로 비교·쓰기에서 뺀다 */
+const expired = (k: SshKey, now: number) => !!k.expires_at && Date.parse(k.expires_at) <= now;
 
 /**
  * 만들기가 409(이메일·username 사용 중)로 거부됐을 때 대상에서 그 값을 쓰는 사용자를 찾는다.
@@ -108,7 +118,9 @@ export const users: KindModule<Payload> = {
       let missingKeys: SshKey[] = [];
       if (p.origin) {
         // 양쪽은 서로 다른 서버라 함께 읽는다
-        const [oKeys, dKeys] = await Promise.all([keysOf(ctx.origin, p.origin.id), p.dest ? keysOf(ctx.dest, p.dest.id) : []]);
+        const [allKeys, dKeys] = await Promise.all([keysOf(ctx.origin, p.origin.id), p.dest ? keysOf(ctx.dest, p.dest.id) : []]);
+        const now = Date.now();
+        const oKeys = allKeys.filter((k) => !expired(k, now));
         const have = new Set(dKeys.map(keyId));
         missingKeys = oKeys.filter((k) => !have.has(keyId(k)));
         if (p.dest && missingKeys.length) {
@@ -120,7 +132,9 @@ export const users: KindModule<Payload> = {
         p.origin && p.dest && stateOf(p.origin) !== stateOf(p.dest) && !stateAction(p.dest.state, stateOf(p.origin))
           ? `상태 전환 미지원: ${p.dest.state} → ${p.origin.state}` +
             (p.dest.state === "ldap_blocked" ? " (LDAP에서 사용자를 다시 활성화하면 풀린다)" : "")
-          : undefined;
+          : p.origin && !p.dest && !CREATABLE.has(stateOf(p.origin))
+            ? `원본 상태(${p.origin.state})로는 대상에 만들 수 없음: 활성 계정이 생기지 않게 건너뜀`
+            : undefined;
       // 원본 기본 이메일을 대상의 다른 계정이 보조 이메일로 갖고 있으면 새로 만들지 않는다(GitLab이 409로 거부하고, 같은 사람일 수 있음)
       const owner = status === "missing" && p.origin?.email ? await secondaryOwner(ctx.dest, p.origin.email) : undefined;
       const secondary = owner && `대상 계정 ${owner.username}(id ${owner.id})의 보조 이메일로 쓰임 → 새로 만들지 않음. 같은 사람이면 그대로 두고, 다른 사람이면 대상에서 보조 이메일을 정리한 뒤 다시 비교`;
@@ -151,7 +165,8 @@ export const users: KindModule<Payload> = {
       const want = linked(o);
       const have = new Map(p.dest ? linked(p.dest).map((i) => [i.provider, i.extern_uid]) : []);
       let id = p.dest?.id;
-      let destState = p.dest ? stateOf(p.dest) : "active";
+      // 대상의 실제 상태(ldap_blocked 그대로). 비교는 stateOf로 한다
+      let destState = p.dest ? p.dest.state : "active";
       if (!p.dest) {
         // 비밀번호는 서버가 임의로 만든다. LDAP 연동 사용자는 LDAP으로, 그 외에는 '비밀번호 찾기'로 로그인한다.
         const created = await ctx.dest
@@ -169,7 +184,7 @@ export const users: KindModule<Payload> = {
             throw e instanceof GitLabError && e.status === 409 ? new GitLabError(e.side, 409, `${e.message} — ${await takenBy(ctx.dest, o)}`) : e;
           });
         id = created.id;
-        destState = stateOf(created);
+        destState = created.state;
         if (want[0]) have.set(want[0].provider, want[0].extern_uid);
       } else if (o.username !== p.dest.username || o.name !== p.dest.name || !!o.external !== !!p.dest.external) {
         await ctx.dest.put(`/users/${id}`, { username: o.username, name: o.name, external: !!o.external });
@@ -179,9 +194,8 @@ export const users: KindModule<Payload> = {
       for (const i of changed) {
         await ctx.dest.put(`/users/${id}`, { provider: i.provider, extern_uid: i.extern_uid });
       }
-      if (stateOf(o) !== destState) {
-        const action = stateAction(destState, stateOf(o));
-        if (action) await ctx.dest.post(`/users/${id}/${action}`);
+      if (stateOf(o) !== stateOf({ state: destState })) {
+        for (const action of stateAction(destState, stateOf(o)) ?? []) await ctx.dest.post(`/users/${id}/${action}`);
       }
       try {
         for (const k of p.missingKeys) {

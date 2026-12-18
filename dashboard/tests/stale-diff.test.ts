@@ -70,6 +70,20 @@ describe("viewLastWrite", () => {
     expect(viewLastWrite(map, "users", A)).toBe("2026-12-18T03:00:00.000Z");
   });
 
+  it("그룹 매핑 화면은 source 경로가 상위·하위로 겹치는 매핑(전체 그룹 모드의 최상위 그룹 쓰기 포함)의 쓰기도 본다", () => {
+    const sub: GroupMapping = { source: "a/sub", target: "t/sub" };
+    const m = {
+      [writeScope("labels", { source: "a", target: "a" })]: "2026-12-18T05:00:00.000Z",
+      [writeScope("labels", { source: "ab", target: "ab" })]: "2026-12-18T06:00:00.000Z",
+    };
+    // 하위 매핑 화면은 전체 그룹 모드가 남긴 상위 그룹 "a" 쓰기를 본다. 이름만 앞부분이 같은 "ab"는 겹치지 않는다
+    expect(viewLastWrite(m, "labels", sub)).toBe("2026-12-18T05:00:00.000Z");
+    // 상위 매핑 화면은 하위 매핑의 쓰기를 본다
+    expect(viewLastWrite({ [writeScope("labels", sub)]: "2026-12-18T07:00:00.000Z" }, "labels", A)).toBe("2026-12-18T07:00:00.000Z");
+    // 도구 연결 이름은 겹침으로 보지 않는다
+    expect(viewLastWrite({ [writeScope("jenkins", { source: "p1/x", target: "p1/x" })]: "2026-12-18T07:00:00.000Z" }, "jenkins", { source: "p1", target: "p1" })).toBeUndefined();
+  });
+
   it("범위 없이 올린 값(도구 기준선 잡기)은 그 종류의 모든 화면에 걸린다", () => {
     expect(viewLastWrite(map, "jenkins", { source: "p1", target: "p1" })).toBe("2026-12-18T04:00:00.000Z");
     expect(viewLastWrite(map, "nexus", { source: "p1", target: "p1" })).toBeUndefined();

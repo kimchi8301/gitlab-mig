@@ -22,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api, isStaleDiff, useApi, type DiffResponse } from "@/lib/client";
+import { api, destructiveCounts, isStaleDiff, useApi, type DiffResponse } from "@/lib/client";
 import { mappingLabel } from "@/lib/all-groups";
 import { isActionable, isSelectable } from "@/lib/diff-core";
 import { KIND_LABELS, STATUS_LABELS, TOOLS, type AnyKind, type DiffItem, type HistoryEntry, type Status, type Tool } from "@/lib/types";
@@ -385,6 +385,8 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   const { actionable, conflictKeys, noBaseline } = base;
   // 표가 잘려 있으면(도구) 전체 동기화 건수는 서버 요약의 값을 쓴다
   const fullCount = tool && data?.truncated ? (data.summary.syncable ?? actionable.length) : actionable.length;
+  // 강제 push를 켜고 고른 대상 전용 ref(삭제)·"대상이 앞섬" 브랜치(되감기). 확인창에서 경고한다
+  const destructive = confirm ? destructiveCounts(items, confirm.keys) : { remove: 0, rewind: 0 };
   const filtered = visible.length !== listed.length || scopeOn || !!sizeBucket || typeOn || statusOn || !!q;
   const allPicked = visibleActionable.length > 0 && visibleActionable.every((i) => selected.has(i.key));
   const hiddenPicked = picked.filter((k) => !visibleKeys.has(k)).length;
@@ -425,11 +427,23 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     setRequestedAt(Date.now());
     // 서버가 요청을 받아 실행 상태를 바꾼 직후에 한 번 읽어 단계 표시가 늦지 않게 한다
     setTimeout(refreshStatus, 400);
+    // 표를 비교한 매핑(옛 저장 결과에 없으면 화면 설정의 매핑)
+    const shownMapping = !tool && typeof mappingIndex === "number" ? (data?.scope ?? config?.groupMappings[mappingIndex]) : undefined;
     try {
       const result = await api<HistoryEntry>("/api/sync", {
         method: "POST",
-        // 도구는 연결 이름도 보내, 그 사이 연결 순서가 바뀌었으면 서버가 거부하게 한다
-        body: { kind, mapping: mappingIndex, direction, keys, full: full || undefined, pair: tool ? config?.[kind][pair]?.name : undefined },
+        // 도구는 연결 이름을, GitLab 그룹 매핑은 표를 비교한 매핑의 source·target 경로를 함께 보내
+        // 그 사이 다른 탭에서 순서가 바뀌거나 지워졌으면 서버가 거부하게 한다
+        body: {
+          kind,
+          mapping: mappingIndex,
+          direction,
+          keys,
+          full: full || undefined,
+          pair: tool ? config?.[kind][pair]?.name : undefined,
+          source: shownMapping?.source,
+          target: shownMapping?.target,
+        },
       });
       setLastRun(result);
       setSelected(new Set());
@@ -795,7 +809,20 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
             </DialogTitle>
             <DialogDescription>
               {data?.origin.side}({data?.origin.url})의 내용을 {data?.dest.side}({data?.dest.url})에 씁니다. 대상의
-              기존 값은 덮어쓰며, 삭제는 하지 않습니다.
+              기존 값은 덮어쓰며{destructive.remove + destructive.rewind > 0 ? "," : ", 삭제는 하지 않습니다."}
+              {destructive.remove + destructive.rewind > 0 && (
+                <span className="font-medium text-red-700 dark:text-red-300">
+                  {" "}
+                  대상에서{" "}
+                  {[
+                    destructive.remove > 0 && `${destructive.remove}건 삭제(대상에만 있는 브랜치·태그)`,
+                    destructive.rewind > 0 && `${destructive.rewind}건 되감기(대상이 앞선 브랜치를 원본 커밋으로)`,
+                  ]
+                    .filter(Boolean)
+                    .join("·")}
+                  를 합니다. 대상에만 있는 커밋은 사라집니다.
+                </span>
+              )}
               {tool && confirm?.all && data?.maxPerRun && fullCount > data.maxPerRun && (
                 <span className="mt-2 block">
                   이번 실행은 최대 {data.maxPerRun}건만 쓰고, 나머지는 다음 실행(자동 동기화 또는 다시 전체 동기화)에서 이어서 씁니다.

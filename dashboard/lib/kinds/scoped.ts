@@ -8,6 +8,8 @@ type Spec<T> = {
   keyOf(t: T): string;
   fields(t: T): Record<string, unknown>;
   secret?: ReadonlySet<string>;
+  /** 대상 값을 읽을 수 없어 비교에서 빼는 필드 */
+  unreadable?(dest: T): string[];
   /** 동기화할 수 없으면 사유를 돌려준다 */
   blocker?(ctx: Ctx, origin: T, dest: T | undefined): Promise<string | undefined>;
   create(ctx: Ctx, destBase: string, origin: T): Promise<void>;
@@ -32,7 +34,11 @@ function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
         const destBase = s.destId ? baseOf(s, s.destId) : "";
         return Promise.all(
           pairByKey(origin, dest, spec.keyOf).map(async (p) => {
-            const changes = p.origin && p.dest ? fieldChanges(spec.fields(p.origin), spec.fields(p.dest), spec.secret) : [];
+            const skip = p.dest ? (spec.unreadable?.(p.dest) ?? []) : [];
+            const changes =
+              p.origin && p.dest
+                ? fieldChanges(spec.fields(p.origin), spec.fields(p.dest), spec.secret).filter((c) => !skip.includes(c.field))
+                : [];
             const status = statusOf(p, changes);
             let note: string | undefined;
             if (!s.destId) note = `대상에 ${s.type === "group" ? "그룹" : "프로젝트"} 없음: 먼저 생성 필요`;
@@ -160,6 +166,8 @@ export const variables = scopedKind<Variable>({
     description: v.description,
   }),
   secret: new Set(["value"]),
+  // 대상의 숨김 변수(EE)는 값이 null로 와 늘 달라 보이므로 값은 비교하지 않는다(다른 필드를 쓸 때는 원본 값으로 덮는다)
+  unreadable: (d) => (d.hidden ? ["value"] : []),
   blocker: async (_ctx, o) => (o.hidden ? "숨김 변수: API로 값을 읽을 수 없음" : undefined),
   create: async (ctx, base, o) => {
     await ctx.dest.post(`${base}/variables`, variableBody(o));

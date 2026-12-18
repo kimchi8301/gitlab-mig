@@ -64,7 +64,7 @@ export function joinPath(root: string, rel: string) {
 
 /** GitLab 지연 삭제 표시(EE 17.x, 18.0부터 모든 등급). marked_for_deletion_at은 옛 이름 */
 type DeletionMark = { marked_for_deletion_on?: string | null; marked_for_deletion_at?: string | null };
-const scheduledForDeletion = (x: DeletionMark) => !!(x.marked_for_deletion_on ?? x.marked_for_deletion_at);
+export const scheduledForDeletion = (x: DeletionMark) => !!(x.marked_for_deletion_on ?? x.marked_for_deletion_at);
 
 const nullIf404 = (e: unknown) => {
   if (e instanceof GitLabError && e.status === 404) return null;
@@ -75,28 +75,36 @@ async function listSide(gl: GitLab, root: string) {
   // 그룹 id를 먼저 읽지 않고 경로로 세 목록을 함께 읽는다(왕복 한 번 줄임). 그룹이 없으면 셋 다 404다
   const g = `/groups/${enc(root)}`;
   const [rootGroup, descendants, projects] = await Promise.all([
-    gl.getOrNull<GroupInfo>(g, { with_projects: false }),
+    gl.getOrNull<GroupInfo & DeletionMark>(g, { with_projects: false }),
     gl.getAll<GroupInfo & DeletionMark>(`${g}/descendant_groups`).catch(nullIf404),
     gl.getAll<ProjectInfo & DeletionMark>(`${g}/projects`, { include_subgroups: true, with_shared: false }).catch(nullIf404),
   ]);
-  if (!rootGroup || !descendants || !projects) return { groups: [] as GroupInfo[], projects: [] as ProjectInfo[] };
   // 삭제 예약(지연 삭제)된 그룹·프로젝트는 "…-deletion_scheduled-<id>"로 이름이 바뀐 채 남는다. 곧 사라질 것이라 비교에서 뺀다.
-  // 예약된 그룹 아래 프로젝트는 따로 표시되지 않을 수 있어 경로로도 뺀다
-  const gone = descendants.filter(scheduledForDeletion).map((g) => `${g.full_path}/`);
+  // 루트 그룹이 예약됐으면 그룹이 없는 것으로 본다
+  if (!rootGroup || !descendants || !projects || scheduledForDeletion(rootGroup)) {
+    return { groups: [] as GroupInfo[], projects: [] as ProjectInfo[] };
+  }
+  // 예약된 그룹 아래 하위 그룹·프로젝트는 따로 표시되지 않을 수 있어 경로로도 뺀다(GitLab 경로는 대소문자 무시)
+  const gone = descendants.filter(scheduledForDeletion).map((g) => `${g.full_path.toLowerCase()}/`);
+  const under = (path: string) => gone.some((g) => path.toLowerCase().startsWith(g));
   return {
-    groups: [rootGroup, ...descendants.filter((g) => !scheduledForDeletion(g))],
-    projects: projects.filter((p) => !scheduledForDeletion(p) && !gone.some((g) => p.path_with_namespace.startsWith(g))),
+    groups: [rootGroup, ...descendants.filter((g) => !scheduledForDeletion(g) && !under(g.full_path))],
+    projects: projects.filter((p) => !scheduledForDeletion(p) && !under(p.path_with_namespace)),
   };
 }
 
-function pairUp<T>(origin: T[], dest: T[], relOf: (t: T, side: "origin" | "dest") => string) {
+/** 상대 경로로 짝짓는다. GitLab 경로는 대소문자를 구분하지 않으므로 소문자로 맞추고, rel은 원본(없으면 대상) 경로 그대로 둔다 */
+export function pairUp<T>(origin: T[], dest: T[], relOf: (t: T, side: "origin" | "dest") => string) {
   const map = new Map<string, { rel: string; origin?: T; dest?: T }>();
-  for (const o of origin) map.set(relOf(o, "origin"), { rel: relOf(o, "origin"), origin: o });
+  for (const o of origin) {
+    const rel = relOf(o, "origin");
+    map.set(rel.toLowerCase(), { rel, origin: o });
+  }
   for (const d of dest) {
     const rel = relOf(d, "dest");
-    const p = map.get(rel);
+    const p = map.get(rel.toLowerCase());
     if (p) p.dest = d;
-    else map.set(rel, { rel, dest: d });
+    else map.set(rel.toLowerCase(), { rel, dest: d });
   }
   return [...map.values()].sort((a, b) => a.rel.localeCompare(b.rel));
 }
@@ -175,23 +183,28 @@ export class Ctx {
     return p;
   }
 
-  /** 대상에 그룹이 없으면 상위부터 만든다. 원본 그룹의 이름·설명·공개범위를 따른다. */
+  /**
+   * 대상에 그룹이 없으면 상위부터 만든다. 원본 그룹의 이름·설명·공개범위를 따른다.
+   * 하위 그룹 경로를 %2F로 인코딩해 조회하면 일부 프록시가 302를 돌려주므로, 상위 그룹 id의 하위 그룹 목록에서 찾는다
+   */
   async ensureDestGroup(rel: string): Promise<number> {
     const full = joinPath(this.destRoot, rel);
-    const existing = await this.dest.getOrNull<GroupInfo>(`/groups/${enc(full)}`, { with_projects: false });
-    if (existing) return existing.id;
-    const { groups } = await this.scopes();
-    const src = groups.find((g) => g.rel === rel)?.origin;
     const segments = full.split("/");
     const path = segments.pop()!;
     let parentId: number | undefined;
     if (rel) {
       parentId = await this.ensureDestGroup(rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
-    } else if (segments.length) {
-      const parent = await this.dest.getOrNull<GroupInfo>(`/groups/${enc(segments.join("/"))}`);
-      if (!parent) throw new UserError(`대상에 상위 그룹 '${segments.join("/")}'이 없습니다.`);
-      parentId = parent.id;
+    } else {
+      for (const seg of segments) {
+        const found = await this.destChildGroup(parentId, seg);
+        if (found === undefined) throw new UserError(`대상에 상위 그룹 '${segments.join("/")}'이 없습니다.`);
+        parentId = found;
+      }
     }
+    const existing = await this.destChildGroup(parentId, path);
+    if (existing !== undefined) return existing;
+    const { groups } = await this.scopes();
+    const src = groups.find((g) => g.rel === rel)?.origin;
     const created = await this.dest.post<GroupInfo>("/groups", {
       name: src?.name ?? path,
       path,
@@ -200,6 +213,15 @@ export class Ctx {
       parent_id: parentId,
     });
     return created.id;
+  }
+
+  /** 대상에서 parentId(없으면 최상위) 바로 아래 경로가 path인 그룹 id. 검색은 부분 일치라 경로로 다시 거른다 */
+  private async destChildGroup(parentId: number | undefined, path: string): Promise<number | undefined> {
+    const list =
+      parentId === undefined
+        ? await this.dest.getAll<GroupInfo>("/groups", { search: path, top_level_only: true, all_available: true })
+        : await this.dest.getAll<GroupInfo>(`/groups/${parentId}/subgroups`, { search: path, all_available: true });
+    return list.find((g) => g.path.toLowerCase() === path.toLowerCase())?.id;
   }
 }
 

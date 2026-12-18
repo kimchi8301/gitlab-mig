@@ -147,6 +147,22 @@ export function isStaleDiff(data: DiffResponse | undefined, savedAt: string | un
   return !!current && !!at && at < current;
 }
 
+/**
+ * 고른 키 중 대상에서 지우거나 되감는 항목 수(확인창 경고용). 강제 push를 켠 저장소 ref만 해당한다(lib/kinds/repos.ts):
+ * 대상 전용 브랜치·태그(원본 쪽 커밋 "없음")는 삭제, "대상이 앞섬" 브랜치는 원본 커밋으로 되감기
+ */
+export function destructiveCounts(items: DiffItem[], keys: Iterable<string>): { remove: number; rewind: number } {
+  const want = new Set(keys);
+  let remove = 0;
+  let rewind = 0;
+  for (const i of items) {
+    if (i.status !== "extra" || !want.has(i.key)) continue;
+    if (i.changes.some((c) => c.from === "없음")) remove++;
+    else rewind++;
+  }
+  return { remove, rewind };
+}
+
 /** 저장해 둔 비교 결과(없으면 undefined). 비교를 새로 보내지 않고, 저장 결과가 바뀌면 다시 그린다 */
 export function useSavedResult<T>(url: string | null): T | undefined {
   const subscribe = useCallback((cb: () => void) => {

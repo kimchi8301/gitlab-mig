@@ -7,7 +7,7 @@ import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
 
 type RefKind = "branch" | "tag";
-type Ref = { kind: RefKind; name: string; sha: string };
+type Ref = { kind: RefKind; name: string; sha: string; peeled?: string };
 /** ref가 없으면 프로젝트 전체(생성 + 모든 브랜치·태그) */
 type Payload = {
   pair: ProjectPair;
@@ -21,6 +21,7 @@ type Payload = {
 };
 
 const short = (sha: string) => sha.slice(0, 10);
+const STOP_MSG = "동기화 스위치를 꺼 쓰는 도중 중지함";
 const fullRef = (kind: RefKind, name: string) => `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
 const KIND_LABEL: Record<RefKind, string> = { branch: "브랜치", tag: "태그" };
 
@@ -58,7 +59,8 @@ const isSha = (s: string) => /^[0-9a-f]{40,64}$/.test(s);
 
 /**
  * 충돌 팝업에 보여줄 커밋 정보. 표시용이라 못 읽으면 비워 둔다.
- * current: ref가 이 저장소의 현재 ref가 가리키는 커밋 SHA면 true(캐시함). 태그 이름·존재 확인용 조회는 캐시하지 않는다
+ * current: ref가 이 저장소의 현재 ref가 가리키는 커밋 SHA면 true(캐시함). 존재 확인용 조회는 캐시하지 않는다.
+ * 이름(%2F 인코딩)으로 조회하면 앞단 프록시가 302로 돌려보내는 서버가 있어 SHA로만 조회한다
  */
 async function commitInfo(gl: GitLab, projectId: number, ref: string, current = false): Promise<CommitInfo | undefined> {
   const cacheable = current && isSha(ref);
@@ -115,17 +117,19 @@ async function explainConflict(
   ctx: Ctx,
   pair: ProjectPair,
   r: Ref,
-  originSha: string,
-  destSha: string,
+  originRef: Ref,
+  destRef: Ref,
   baseInOrigin: string | null,
   baseInDest: string | null,
 ): Promise<NonNullable<DiffItem["conflictDetail"]>> {
   const o = pair.origin!.id;
   const d = pair.dest!.id;
-  // 태그는 이름으로 읽어 태그 객체가 아닌 가리키는 커밋을 얻는다
+  const originSha = originRef.sha;
+  const destSha = destRef.sha;
+  // 주석 태그는 비교 때 받은 가리키는 커밋(peeled)으로 읽는다. 가벼운 태그는 sha가 곧 커밋이다
   const [oc, dc] = await Promise.all([
-    commitInfo(ctx.origin, o, r.kind === "tag" ? r.name : originSha, r.kind !== "tag"),
-    commitInfo(ctx.dest, d, r.kind === "tag" ? r.name : destSha, r.kind !== "tag"),
+    commitInfo(ctx.origin, o, originRef.peeled ?? originSha, true),
+    commitInfo(ctx.dest, d, destRef.peeled ?? destSha, true),
   ]);
   const rows = [{ field: "커밋", from: fmtCommit(oc), to: fmtCommit(dc) }];
   let cause: string;
@@ -246,7 +250,7 @@ export const repos: KindModule<Payload> = {
             item.note =
               (r.kind === "tag" ? "태그가 다른 커밋을 가리킴" : "분기됨") +
               (force ? ": 강제 push로 덮어씀" : ": 설정에서 강제 push 허용 필요");
-            item.conflictDetail = await explainConflict(ctx, pair, r, p.origin.sha, p.dest.sha, baseInOrigin, baseInDest);
+            item.conflictDetail = await explainConflict(ctx, pair, r, p.origin, p.dest, baseInOrigin, baseInDest);
           }
         }
         return { item, payload: { pair, ref: { kind: r.kind, name: r.name, force: needForce, destSha: p.dest?.sha, ...(remove && { remove }) } } };
@@ -321,7 +325,8 @@ export const repos: KindModule<Payload> = {
         const { dir, skipped } = removeOnly
           ? { dir: await initOriginCache(cacheKey), skipped: [] as string[] }
           : await fetchOrigin(cacheKey, ctx.origin.gitUrl(origin.path_with_namespace), ctx.origin.gitAuthEnv());
-        const caseMsg = (refs: string[]) => `대소문자만 다른 ref와 겹쳐 이 서버(대소문자 무시 파일시스템)에서 받을 수 없음 → push하지 않음: ${refs.join(", ")}`;
+        const caseMsg = (refs: string[]) =>
+          `대소문자만 다른 ref와 겹치거나 Windows에서 못 쓰는 문자(" < > |)가 들어 이 서버에서 받을 수 없음(git 2.45 이상이면 받음) → push하지 않음: ${refs.join(", ")}`;
         // 비교한 뒤 원본에서 지워진 ref(병합 후 삭제된 hotfix 브랜치 등)는 받은 저장소에 없다.
         // 하나라도 섞이면 git push가 "src refspec ... does not match any"로 나머지 ref까지 통째로 거부하므로 빼고 올린다
         const have = await localRefs(dir);
@@ -400,6 +405,8 @@ export const repos: KindModule<Payload> = {
               }
             }
           }
+          // 스위치를 꺼 하나씩 다시 보내기를 멈췄으면 진단·기본 브랜치 설정 없이 끝낸다(아래 catch가 STOPPED로 보고)
+          if (isStopped()) throw new Error(STOP_MSG);
           // 그래도 거부된 ref가 있으면 대상에 없는 객체와 원본에서 받았는지를 직접 확인해 사유에 붙인다
           const diagnosis = pushed.some(lfsRejected) ? await diagnoseLfs(dir, { url: ctx.dest.gitUrl(destPath), auth: ctx.dest.gitAuthEnv() }) : "";
           const hint = [diagnosis, ...(lfsWarnings.length ? lfsWarnings : [LFS_MISSING_HINT])].filter(Boolean).join(" / ");
@@ -410,10 +417,13 @@ export const repos: KindModule<Payload> = {
         let defaultWarn: string | undefined;
         const db = origin.default_branch;
         if (db && (created || pair.dest!.default_branch !== db)) {
+          if (isStopped()) throw new Error(STOP_MSG);
           try {
+            // 브랜치 이름(%2F 인코딩)을 경로에 넣으면 앞단 프록시가 302로 돌려보내는 서버가 있어 검색 쿼리로 찾고 이름이 정확히 같은지 본다
             const onDest =
               pushed.some((r) => r.ok && r.ref === fullRef("branch", db)) ||
-              (!created && !!(await ctx.dest.getOrNull(`/projects/${destId}/repository/branches/${encodeURIComponent(db)}`)));
+              (!created &&
+                (await ctx.dest.getAll<{ name: string }>(`/projects/${destId}/repository/branches`, { search: `^${db}` })).some((b) => b.name === db));
             if (onDest) await ctx.dest.put(`/projects/${destId}`, { default_branch: db });
           } catch (e) {
             defaultWarn = `기본 브랜치(${db}) 설정 실패: ${(e as Error).message}`;
@@ -442,8 +452,10 @@ export const repos: KindModule<Payload> = {
           });
         }
       } catch (err) {
+        // 스위치를 꺼 끊긴 git(fetch·LFS·push)도 실패가 아니라 중단으로 보고한다
+        const stopped = isStopped();
         for (const e of group) {
-          results.push({ key: e.item.key, title: title(e), ok: false, action: "실패", message: (err as Error).message });
+          results.push({ key: e.item.key, title: title(e), ok: false, action: stopped ? STOPPED : "실패", message: stopped ? STOP_MSG : (err as Error).message });
         }
       } finally {
         if (cacheKey) removeOriginCache(cacheKey);

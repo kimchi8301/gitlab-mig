@@ -5,7 +5,7 @@ import { mapLimit } from "../gitlab";
 import { progressReporter, reportRun } from "../lanes";
 import type { Change, DiffItem } from "../types";
 import type { ToolCtx, ToolModule } from "./context";
-import { stopOnAuthError, ToolError, type ToolHttp } from "./http";
+import { STOP_STATUS, stopOnAuthError, ToolError, type ToolHttp } from "./http";
 
 /**
  * Nexus hosted 저장소의 파일(asset) 비교·동기화.
@@ -32,6 +32,8 @@ const IDLE_MS = 10 * 60_000;
 /** 메타데이터처럼 작은 파일 읽기 */
 const SMALL_FILE_TIMEOUT_MS = 10 * 60_000;
 const MB = 1024 * 1024;
+/** 검색으로 확인할 수 없는 "다름" 파일을 쓰기 직전에 내려받아 체크섬을 확인하는 크기 상한. 넘으면 쓰지 않고 실패한다 */
+export const RECHECK_MAX_BYTES = 64 * MB;
 
 type AssetPage = {
   items: { path: string; checksum?: { sha1?: string; md5?: string }; fileSize?: number }[];
@@ -203,19 +205,30 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
     const destRepo = destByName.get(repo.name);
     const destUsable = destRepo?.type === "hosted" && destRepo.format === repo.format;
     const onlyPaths = only ? [...only].filter((k) => k.startsWith("asset:") && repoOfKey(k) === repo.name).map((k) => k.slice(`asset:${repo.name}/`.length)) : null;
-    const found = onlyPaths ? await findAssets(ctx, repo, destUsable, onlyPaths) : undefined;
-    const [origin, dest] = found
-      ? [found.origin, found.dest]
-      : await Promise.all([
-          listAssets(ctx.origin, repo.name, repo.format),
-          destUsable ? listAssets(ctx.dest, repo.name, repo.format) : Promise.resolve([]),
-        ]);
+    // 고른 메타데이터의 디렉터리(와 하위 버전 디렉터리) 항목은 고르지 않았어도 남긴다. 실행기의 hold가 대상에 없는 내용 파일을 보고 메타데이터를 미룬다
+    const metaDirs = (onlyPaths ?? []).filter(isMetadata).map(dirOf);
+    const keep = (path: string) => only?.has(keyOf(repo.name, path)) || metaDirs.some((d) => !d || path.startsWith(`${d}/`));
+    let origin: Asset[];
+    let dest: Asset[];
+    try {
+      const found = onlyPaths ? await findAssets(ctx, repo, destUsable, onlyPaths) : undefined;
+      [origin, dest] = found
+        ? [found.origin, found.dest]
+        : await Promise.all([
+            listAssets(ctx.origin, repo.name, repo.format),
+            destUsable ? listAssets(ctx.dest, repo.name, repo.format) : Promise.resolve([]),
+          ]);
+    } catch (e) {
+      // 저장소 하나의 목록을 못 읽었다고 비교 전체를 멈추지 않는다. 동기화 스위치를 꺼 끊긴 것은 그대로 올린다
+      if (e instanceof ToolError && e.status === STOP_STATUS) throw e;
+      return [repoItem(repo.name, "missing", `파일 목록을 읽지 못해 비교하지 않음: ${(e as Error).message}`)];
+    }
     let blocked: string | undefined;
     if (!destRepo) blocked = "대상에 같은 이름의 저장소 없음: 대상에 hosted 저장소를 먼저 만드세요";
     else if (!destUsable) blocked = `대상 저장소 유형이 다름: ${destRepo.format}/${destRepo.type}`;
     else if (!PUT_FORMATS.has(repo.format)) blocked = `${repo.format} 형식은 자동 업로드를 지원하지 않음(수동 이관)`;
     return pairByKey(origin, dest, (a) => a.path)
-      .filter((p) => !only || only.has(keyOf(repo.name, p.key)))
+      .filter((p) => !only || keep(p.key))
       .map((p): Entry<Payload> => {
         const changes: Change[] = [];
         let note = p.origin ? blocked : undefined;
@@ -279,11 +292,31 @@ function hashing(body: ReadableStream<Uint8Array> | null, onChunk: (bytes: numbe
   return { stream, digest: () => ({ sha1: sha1.digest("hex"), md5: md5.digest("hex") }) };
 }
 
-async function checksumOf(ctx: ToolCtx, url: string): Promise<Asset | null> {
+/** 대상 파일을 내려받아 체크섬을 낸다(없으면 null). maxBytes를 넘으면 받기를 멈추고 실패한다 */
+async function checksumOf(ctx: ToolCtx, url: string, maxBytes = Infinity): Promise<Asset | null> {
   const res = await ctx.dest.request("GET", url, { allow404: true, timeoutMs: SMALL_FILE_TIMEOUT_MS });
   if (!res) return null;
-  const buf = Buffer.from(await res.arrayBuffer());
-  return { path: url, sha1: createHash("sha1").update(buf).digest("hex"), md5: createHash("md5").update(buf).digest("hex") };
+  const tooBig = () => new Error(`대상 파일이 ${maxBytes / MB}MB를 넘어 쓰기 전 확인을 할 수 없어 쓰지 않음(수동 확인)`);
+  if (Number(res.headers.get("content-length")) > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    throw tooBig();
+  }
+  const sha1 = createHash("sha1");
+  const md5 = createHash("md5");
+  let size = 0;
+  if (res.body) {
+    const reader = res.body.getReader();
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      size += r.value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw tooBig();
+      }
+      sha1.update(r.value);
+      md5.update(r.value);
+    }
+  }
+  return { path: url, sha1: sha1.digest("hex"), md5: md5.digest("hex") };
 }
 
 async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
@@ -292,91 +325,102 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   // 이미 있던 파일의 덮어쓰기 실패(재배포 금지 등)는 그 버전이 대상에 있으므로 메타데이터를 막지 않는다
   // 키는 저장소를 포함한 범위(scopeOf). 다른 저장소의 같은 경로 메타데이터는 막지 않는다
   const failedDirs: string[] = [];
+  const write = async (entry: Entry<Payload>) => {
+    const { item, payload: p } = entry;
+    // 화면 상단과 표에 지금 쓰는 파일을 보여 준다
+    reportRun(0, `${p.repo} · ${p.path}`, item.key);
+    const url = assetUrl(p.repo, p.path);
+    if (isMetadata(p.path)) {
+      // 저장소 루트 메타데이터(dir "")는 범위가 저장소 이름이라 그 저장소의 모든 하위 실패에 막힌다
+      const dir = scopeOf(p.repo, dirOf(p.path));
+      if (failedDirs.some((d) => d === dir || d.startsWith(`${dir}/`))) {
+        throw new Error("같은 디렉터리의 내용 파일이 실패해 메타데이터를 올리지 않음");
+      }
+      // 메타데이터는 대상 CI가 배포하며 바꿀 수 있다. 비교 이후 대상이 바뀌었으면 덮어써 대상 버전을 지우지 않게 쓰지 않는다(작은 파일이라 비용이 적다)
+      const now = await checksumOf(ctx, url);
+      const planned = p.plannedDest;
+      const changed = planned ? !now || checksumDiff(planned, now) !== null : now !== null;
+      if (changed) throw new Error("비교 이후 대상 메타데이터가 바뀌어 쓰지 않음(다시 비교 후 실행)");
+    } else {
+      // 비교와 쓰기 사이(차례 대기·앞 파일 전송 시간)에 대상에서 생기거나 바뀐 파일은 덮어쓰지 않는다. 다음 비교에서 다시 판단한다
+      const exists = await ctx.dest.request("HEAD", url, { allow404: true });
+      if (item.status === "missing" && exists) throw new Error("비교 이후 대상에 생겨 쓰지 않음(다시 비교 후 실행)");
+      if (item.status === "different") {
+        if (!exists) throw new Error("비교 이후 대상에서 사라져 쓰지 않음(다시 비교 후 실행)");
+        // 검색으로 판단할 수 없으면(찾을 수 없는 경로·색인 지연) 내려받아 체크섬을 본다(상한을 넘으면 쓰지 않음)
+        const found = await findAsset(ctx.dest, p.repo, p.format ?? "", p.path);
+        const now = found === undefined ? await checksumOf(ctx, url, RECHECK_MAX_BYTES) : found;
+        if (!now || !p.plannedDest || checksumDiff(p.plannedDest, now) !== null) {
+          throw new Error("비교 이후 대상 파일이 바뀌어 쓰지 않음(다시 비교 후 실행)");
+        }
+      }
+    }
+    let sums: { sha1: string; md5: string };
+    // 받은 바이트가 IDLE_MS 동안 없을 때만 끊는다. 보낸 크기는 상단 상태 줄에 보여 준다
+    const idle = new AbortController();
+    let last = Date.now();
+    let sent = 0;
+    const show = progressReporter();
+    const watch = setInterval(() => {
+      if (Date.now() - last > IDLE_MS) idle.abort(new Error(`${IDLE_MS / 60_000}분 동안 전송이 없어 중단함`));
+      else if (Date.now() - last >= 60_000) show(`${(sent / MB).toFixed(1)} MB 전송 · ${Math.floor((Date.now() - last) / 60_000)}분째 진행 없음`);
+    }, 5000);
+    try {
+      const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: idle.signal }))!;
+      last = Date.now();
+      const total = Number(src.headers.get("content-length")) || 0;
+      const h = hashing(src.body, (n) => {
+        last = Date.now();
+        sent += n;
+        show(`${(sent / MB).toFixed(1)}${total ? ` / ${(total / MB).toFixed(1)}` : ""} MB 전송`);
+      });
+      try {
+        // 원본 Content-Type 을 그대로 보내면 form 형식일 때 서버가 본문을 폼으로 읽어 버린다
+        await ctx.dest.request("PUT", url, {
+          body: h.stream,
+          headers: { "Content-Type": "application/octet-stream" },
+          timeoutMs: 0,
+          signal: idle.signal,
+        });
+      } catch (e) {
+        await src.body?.cancel().catch(() => undefined);
+        if (e instanceof ToolError && (e.status === 400 || e.status === 409) && item.status === "different") {
+          e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
+        }
+        throw e;
+      }
+      sums = h.digest();
+    } finally {
+      clearInterval(watch);
+      show(undefined);
+    }
+    // 확인: 쓴 내용의 체크섬을 양쪽 값으로 남긴다(원본에서 그 순간 받은 내용 = 대상에 쓴 내용).
+    // 목록에 없던 종류의 체크섬은 비교 값과 모양을 맞추려고 비운다
+    const snap = { sha1: p.has?.sha1 ? sums.sha1 : "", md5: p.has?.md5 ? sums.md5 : "" };
+    // 메타데이터는 대상이 받은 뒤 다시 만들 수 있어, 작은 파일이니 대상 값을 다시 읽어 남긴다
+    let destSnap = snap;
+    if (isMetadata(p.path)) {
+      const now = await checksumOf(ctx, url);
+      if (now) destSnap = { sha1: p.has?.sha1 ? now.sha1! : "", md5: p.has?.md5 ? now.md5! : "" };
+    }
+    entry.after = { origin: snap, dest: destSnap };
+    return item.status === "missing" ? "업로드" : "덮어씀";
+  };
   return eachEntry(
     sorted,
-    stopOnAuthError(async (entry) => {
-      const { item, payload: p } = entry;
-      // 화면 상단과 표에 지금 쓰는 파일을 보여 준다
-      reportRun(0, `${p.repo} · ${p.path}`, item.key);
-      const url = assetUrl(p.repo, p.path);
-      if (isMetadata(p.path)) {
-        // 저장소 루트 메타데이터(dir "")는 범위가 저장소 이름이라 그 저장소의 모든 하위 실패에 막힌다
-        const dir = scopeOf(p.repo, dirOf(p.path));
-        if (failedDirs.some((d) => d === dir || d.startsWith(`${dir}/`))) {
-          throw new Error("같은 디렉터리의 내용 파일이 실패해 메타데이터를 올리지 않음");
-        }
-        // 메타데이터는 대상 CI가 배포하며 바꿀 수 있다. 비교 이후 대상이 바뀌었으면 덮어써 대상 버전을 지우지 않게 쓰지 않는다(작은 파일이라 비용이 적다)
-        const now = await checksumOf(ctx, url);
-        const planned = p.plannedDest;
-        const changed = planned ? !now || checksumDiff(planned, now) !== null : now !== null;
-        if (changed) throw new Error("비교 이후 대상 메타데이터가 바뀌어 쓰지 않음(다시 비교 후 실행)");
-      } else {
-        // 비교와 쓰기 사이(차례 대기·앞 파일 전송 시간)에 대상에서 생기거나 바뀐 파일은 덮어쓰지 않는다. 다음 비교에서 다시 판단한다
-        const exists = await ctx.dest.request("HEAD", url, { allow404: true });
-        if (item.status === "missing" && exists) throw new Error("비교 이후 대상에 생겨 쓰지 않음(다시 비교 후 실행)");
-        if (item.status === "different") {
-          if (!exists) throw new Error("비교 이후 대상에서 사라져 쓰지 않음(다시 비교 후 실행)");
-          // 검색 색인에 없어 확인할 수 없으면(undefined) 비교 때 값을 믿고 쓴다
-          const now = await findAsset(ctx.dest, p.repo, p.format ?? "", p.path);
-          if (now !== undefined && (!now || !p.plannedDest || checksumDiff(p.plannedDest, now) !== null)) {
-            throw new Error("비교 이후 대상 파일이 바뀌어 쓰지 않음(다시 비교 후 실행)");
-          }
-        }
-      }
-      let sums: { sha1: string; md5: string };
-      // 받은 바이트가 IDLE_MS 동안 없을 때만 끊는다. 보낸 크기는 상단 상태 줄에 보여 준다
-      const idle = new AbortController();
-      let last = Date.now();
-      let sent = 0;
-      const show = progressReporter();
-      const watch = setInterval(() => {
-        if (Date.now() - last > IDLE_MS) idle.abort(new Error(`${IDLE_MS / 60_000}분 동안 전송이 없어 중단함`));
-        else if (Date.now() - last >= 60_000) show(`${(sent / MB).toFixed(1)} MB 전송 · ${Math.floor((Date.now() - last) / 60_000)}분째 진행 없음`);
-      }, 5000);
-      try {
-        const src = (await ctx.origin.request("GET", url, { timeoutMs: 0, signal: idle.signal }))!;
-        last = Date.now();
-        const total = Number(src.headers.get("content-length")) || 0;
-        const h = hashing(src.body, (n) => {
-          last = Date.now();
-          sent += n;
-          show(`${(sent / MB).toFixed(1)}${total ? ` / ${(total / MB).toFixed(1)}` : ""} MB 전송`);
-        });
+    stopOnAuthError(
+      async (entry) => {
         try {
-          // 원본 Content-Type 을 그대로 보내면 form 형식일 때 서버가 본문을 폼으로 읽어 버린다
-          await ctx.dest.request("PUT", url, {
-            body: h.stream,
-            headers: { "Content-Type": "application/octet-stream" },
-            timeoutMs: 0,
-            signal: idle.signal,
-          });
+          return await write(entry);
         } catch (e) {
-          await src.body?.cancel().catch(() => undefined);
-          if (e instanceof ToolError && (e.status === 400 || e.status === 409) && item.status === "different") {
-            e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
-          }
+          // 대상에 없던 내용 파일이 어떤 이유로든(쓰기 직전 확인 포함) 올라가지 못하면 그 디렉터리의 메타데이터를 막는다
+          if (!isMetadata(entry.payload.path) && entry.item.status === "missing") failedDirs.push(scopeOf(entry.payload.repo, dirOf(entry.payload.path)));
           throw e;
         }
-        sums = h.digest();
-      } catch (e) {
-        if (!isMetadata(p.path) && item.status === "missing") failedDirs.push(scopeOf(p.repo, dirOf(p.path)));
-        throw e;
-      } finally {
-        clearInterval(watch);
-        show(undefined);
-      }
-      // 확인: 쓴 내용의 체크섬을 양쪽 값으로 남긴다(원본에서 그 순간 받은 내용 = 대상에 쓴 내용).
-      // 목록에 없던 종류의 체크섬은 비교 값과 모양을 맞추려고 비운다
-      const snap = { sha1: p.has?.sha1 ? sums.sha1 : "", md5: p.has?.md5 ? sums.md5 : "" };
-      // 메타데이터는 대상이 받은 뒤 다시 만들 수 있어, 작은 파일이니 대상 값을 다시 읽어 남긴다
-      let destSnap = snap;
-      if (isMetadata(p.path)) {
-        const now = await checksumOf(ctx, url);
-        if (now) destSnap = { sha1: p.has?.sha1 ? now.sha1! : "", md5: p.has?.md5 ? now.md5! : "" };
-      }
-      entry.after = { origin: snap, dest: destSnap };
-      return item.status === "missing" ? "업로드" : "덮어씀";
-    }),
+      },
+      // 403은 같은 저장소의 남은 항목만 막는다
+      (e) => e.payload.repo,
+    ),
     () => ctx.run && ctx.run.progress++,
   );
 }

@@ -3,7 +3,7 @@ import { parseLsRemote, parsePorcelain, remoteMessages, lastProgress, stripProgr
 
 describe("parseLsRemote", () => {
   const sha = (c: string) => c.repeat(40);
-  it("브랜치·태그를 읽고 주석 태그의 ^{} 줄은 건너뛴다", () => {
+  it("브랜치·태그를 읽고 주석 태그의 ^{} 줄은 항목 대신 가리키는 커밋(peeled)으로 붙인다", () => {
     const out = [
       `${sha("a")}\trefs/heads/main`,
       `${sha("b")}\trefs/heads/feature/x`,
@@ -14,7 +14,7 @@ describe("parseLsRemote", () => {
     expect(parseLsRemote(out)).toEqual([
       { kind: "branch", name: "main", sha: sha("a") },
       { kind: "branch", name: "feature/x", sha: sha("b") },
-      { kind: "tag", name: "v1.0", sha: sha("c") },
+      { kind: "tag", name: "v1.0", sha: sha("c"), peeled: sha("d") },
     ]);
   });
   it("빈 저장소는 빈 배열", () => expect(parseLsRemote("")).toEqual([]));

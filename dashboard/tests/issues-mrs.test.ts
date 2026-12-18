@@ -248,3 +248,66 @@ describe("iid가 어긋난 MR의 기준선 키", () => {
     expect(rev.map((e) => e.item.key).sort()).toEqual(["app::!1", "app::target!1"]);
   });
 });
+
+describe("작성자 명의(sudo) 생성에서 GitLab이 iid를 버릴 때", () => {
+  /** sudo로 보내면 iid를 버리고 다음 번호(next)를 주는 가짜 GitLab. adminKeepsIid가 거짓이면 관리자 명의도 버린다 */
+  function droppingGl(opts: { adminKeepsIid?: boolean; failDelete?: boolean } = {}) {
+    const gl = fakeGl({});
+    let next = 50;
+    const calls = gl.calls;
+    return Object.assign(gl, {
+      cacheId: `drop-${Math.random()}`,
+      async post(path: string, body: Record<string, unknown>, sudo?: string) {
+        calls.push({ method: "post", path, body: { ...body, sudo } });
+        const keep = !sudo && opts.adminKeepsIid !== false;
+        return { ...body, iid: keep ? body.iid : next++ };
+      },
+      async del(path: string) {
+        calls.push({ method: "del", path });
+        if (opts.failDelete) throw new Error("403");
+      },
+    });
+  }
+  const run = async (dest: ReturnType<typeof droppingGl>) => {
+    written.length = 0;
+    const ctx = fakeCtx(fakeGl({}), dest, ["alice"]);
+    (ctx.cfg.options as { preserveAuthor: boolean }).preserveAuthor = true;
+    const entry = { item: { key: "app::#1", scope: "", title: "", status: "missing", changes: [], syncable: true }, payload: { pair, origin: issue() } };
+    const [r] = await issues.apply(ctx, [entry as unknown as Entry<never>]);
+    return r;
+  };
+
+  it("다른 번호로 생긴 이슈를 지우고 관리자 명의로 원본 번호에 다시 만든다", async () => {
+    const dest = droppingGl();
+    const r = await run(dest);
+    expect(r.ok).toBe(true);
+    expect(dest.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "post /projects/2/issues",
+      "del /projects/2/issues/50",
+      "post /projects/2/issues",
+    ]);
+    expect(dest.calls[2].body?.sudo).toBeUndefined();
+    expect(written.map(([k]) => k)).toEqual(["issues|src|tgt|app::#1"]);
+  });
+
+  it("지우기에 실패해도 원본 번호로 다시 만들고 수동 삭제를 안내한다(다음 회차에 또 만들지 않음)", async () => {
+    const r = await run(droppingGl({ failDelete: true }));
+    expect(r.ok).toBe(true);
+    expect(r.action).toMatch(/#50.*수동 삭제 필요/);
+  });
+
+  it("관리자 명의로도 번호를 지정할 수 없으면 지우고 실패로 돌리며, 그 프로젝트에는 더 만들지 않는다", async () => {
+    const dest = droppingGl({ adminKeepsIid: false });
+    const r = await run(dest);
+    expect(r.ok).toBe(false);
+    expect(written).toHaveLength(0);
+    expect(dest.calls.filter((c) => c.method === "del").map((c) => c.path)).toEqual([
+      "/projects/2/issues/50",
+      "/projects/2/issues/51",
+    ]);
+    const before = dest.calls.length;
+    const again = await run(dest);
+    expect(again.ok).toBe(false);
+    expect(dest.calls.length).toBe(before);
+  });
+});

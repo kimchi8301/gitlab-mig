@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, useApi } from "@/lib/client";
-import { laneBusy, LANES, laneOf, type SyncStatus } from "@/lib/status";
+import { laneBusy, LANES, laneOf, lostByRestart, type RunInfo, type SyncStatus } from "@/lib/status";
 import { KINDS, type AnyKind, type Direction, type Options, type PublicConfig } from "@/lib/types";
 
 export type MappingChoice = number | "all";
@@ -25,6 +25,9 @@ type AppState = {
   statusError: boolean;
   /** 실행을 시작하거나 끝낸 직후, 다음 폴링을 기다리지 않고 상태를 바로 다시 읽는다 */
   refreshStatus(): void;
+  /** 서버가 재시작되어 끝을 알리지 못하고 사라진 실행(화면이 마지막으로 본 실행 중 목록). 닫으면 비운다 */
+  interrupted: RunInfo[];
+  dismissInterrupted(): void;
 };
 
 const Ctx = createContext<AppState | null>(null);
@@ -52,12 +55,24 @@ function useStored(key: string, fallback: string): [string, (v: string) => void]
 }
 
 const STATUS_POLL_MS = 3000;
+/** 이 탭이 마지막으로 본 실행 목록과 서버 시작 시각. 새로고침해도 서버 재시작을 알아차리게 탭 저장소에 둔다 */
+const SEEN_KEY = "dx.seenRuns";
+type Seen = Pick<SyncStatus, "runs" | "serverStartedAt">;
+
+function readSeen(): Seen | null {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(SEEN_KEY) ?? "null") as Seen | null;
+  } catch {
+    return null;
+  }
+}
 /** 실행 중에는 단계가 빨리 바뀌므로 더 자주 읽는다 */
 const STATUS_POLL_BUSY_MS = 1000;
 
 // 스위치를 끈 뒤에도 이미 시작된 실행은 끝까지 돌기 때문에 켬/끔과 관계없이 항상 읽는다
 function useSyncStatus() {
   const [state, setState] = useState<{ status: SyncStatus | null; error: boolean }>({ status: null, error: false });
+  const [interrupted, setInterrupted] = useState<RunInfo[]>([]);
   const [nudge, setNudge] = useState(0);
   const busy = !!state.status && LANES.some((l) => laneBusy(state.status!, l));
   // 마지막으로 반영한 응답. 같은 응답이면 상태를 바꾸지 않아 화면(비교 표 등)을 다시 그리지 않는다
@@ -71,6 +86,14 @@ function useSyncStatus() {
           const text = JSON.stringify(status);
           if (text === lastText.current) return;
           lastText.current = text;
+          // 서버 시작 시각이 바뀌었으면 그 전에 보던 실행은 끝을 알리지 못하고 사라졌다(서버 재시작)
+          const lost = lostByRestart(readSeen(), status);
+          if (lost.length) setInterrupted(lost);
+          try {
+            window.sessionStorage.setItem(SEEN_KEY, JSON.stringify({ runs: status.runs, serverStartedAt: status.serverStartedAt } satisfies Seen));
+          } catch {
+            // 저장하지 못하면 재시작 안내만 못 한다
+          }
           setState({ status, error: false });
         },
         // 실패하면 마지막 값을 "대기 중"으로 보여주지 않도록 비운다
@@ -88,7 +111,8 @@ function useSyncStatus() {
     };
   }, [busy, nudge]);
   const refresh = useCallback(() => setNudge((n) => n + 1), []);
-  return { ...state, refresh };
+  const dismissInterrupted = useCallback(() => setInterrupted([]), []);
+  return { ...state, refresh, interrupted, dismissInterrupted };
 }
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
@@ -98,7 +122,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   // 매핑을 지워 범위를 벗어나면 첫 번째로, 매핑이 없으면 전체 그룹으로 되돌린다
   const index: MappingChoice =
     mapping === "all" ? "all" : Number(mapping) < count ? Number(mapping) : count > 0 ? 0 : "all";
-  const { status, error: statusError, refresh: refreshStatus } = useSyncStatus();
+  const { status, error: statusError, refresh: refreshStatus, interrupted, dismissInterrupted } = useSyncStatus();
 
   const updateOptions = async (patch: Partial<Options>) => {
     if (!config) return false;
@@ -126,6 +150,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         status,
         statusError,
         refreshStatus,
+        interrupted,
+        dismissInterrupted,
       }}
     >
       {children}

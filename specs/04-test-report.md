@@ -263,3 +263,10 @@
 - 증상 2: `hotfix` 브랜치가 대소문자만 다른 ref와 겹쳐 건너뜀 → git 2.45 이상이면 캐시를 reftable 형식으로 다시 만들어 모두 받음
 - 확인: Windows(git 2.55, git-lfs 3.7.1)에서 reftable 캐시로 `hotfix`·`HOTFIX`·`Hotfix/x` fetch·push·`git lfs` 명령 동작 확인. `tests/git-case-collision.test.ts`가 대소문자 무시 캐시에서 두 ref를 모두 받는지 검사
 - 정적 검사·단위 테스트: tsc·lint 통과, `npm test` 26파일 205건 통과. e2e 미실행 → 운영 서버 git 버전(2.45 이상인지) 확인 필요
+
+## 전체 기능 재점검 3차 (2026-12-19)
+4개 영역(저장소·메타데이터·API/화면·Jenkins/Nexus)을 다시 점검해 나온 결함 32건(사용자 보고 1건 포함: 실행 중 다른 메뉴로 옮긴 뒤 진행 표시 유실)을 고침. 바뀐 동작은 `dashboard/README.md`·설계 문서 "재점검 3차" 절에 정리함.
+
+- 가장 심각한 것: 스위치를 꺼도 진행 중 프로젝트의 LFS·push 계속, Nexus 메타데이터만 고르거나 내용 파일 확인이 실패해도 메타데이터 업로드, 이슈 iid가 버려지면 매 회차 중복 생성, 차단된 사용자가 활성 계정으로 생성, 확인창의 삭제 미표시
+- 정적 검사·단위 테스트: tsc·lint 통과, `npm test` 29파일 258건 통과. 새 테스트 `api-guards`·`git-stop`·`kinds-guards`, 기존 `repos-apply`·`issues-mrs`·`diff-core`·`tools-sync`·`tools-auth`·`stale-diff`·`sync-safety`·`git-case-collision` 보강
+- 확인하지 못한 것: 로컬 GitLab 쌍이 내려가 있어 GitLab 동작에 기대는 수정(sudo 시 iid·created_at 무시, 만료 SSH 키 거부)은 방어적으로만 고침. 화면 변경(확인창 경고·최근 실행·재시작 안내)은 브라우저 미확인. e2e·tools-e2e 미실행

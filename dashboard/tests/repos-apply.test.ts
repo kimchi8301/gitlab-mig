@@ -21,10 +21,13 @@ vi.mock("@/lib/git", () => ({
   clearOriginCaches: () => undefined,
   removeOriginCache: () => undefined,
 }));
-vi.mock("@/lib/lanes", () => ({ isStopped: () => false, reportRun: () => undefined }));
+// 동기화 스위치 상태: stop.after번째 확인부터 꺼진 것으로 본다(Infinity면 켜짐)
+const stop = vi.hoisted(() => ({ after: Infinity, calls: 0 }));
+vi.mock("@/lib/lanes", () => ({ isStopped: () => ++stop.calls > stop.after, reportRun: () => undefined }));
 vi.mock("@/lib/debug-log", () => ({ dlog: () => undefined }));
 
 const { repos } = await import("@/lib/kinds/repos");
+const { STOPPED } = await import("@/lib/context");
 
 const proj = (default_branch: string | null): ProjectInfo => ({
   id: 1,
@@ -38,17 +41,18 @@ const proj = (default_branch: string | null): ProjectInfo => ({
 
 function makeCtx(opts: { put?: () => Promise<unknown>; destBranch?: boolean } = {}) {
   const put = vi.fn(opts.put ?? (async () => ({})));
-  const getOrNull = vi.fn(async () => (opts.destBranch ? { name: "main" } : null));
+  // 브랜치 검색(^main)은 이름이 main으로 시작하는 브랜치를 모두 돌려준다
+  const getAll = vi.fn(async () => (opts.destBranch ? [{ name: "main-old" }, { name: "main" }] : [{ name: "main-old" }]));
   const gl = {
     gitUrl: (p: string) => `http://x/${p}.git`,
     gitAuthEnv: () => ({}),
     get: vi.fn(async () => ({ statistics: { lfs_objects_size: 0 }, path_with_namespace: "g/p" })),
-    getOrNull,
+    getAll,
     put,
     post: vi.fn(async () => ({})),
   };
   const ctx = { direction: "forward", destRoot: "t", origin: gl, dest: gl, ensureDestGroup: async () => 1 } as unknown as Ctx;
-  return { ctx, put, getOrNull };
+  return { ctx, put, getAll };
 }
 
 const refEntry = (dest: ProjectInfo | undefined, name: string): Entry<never> =>
@@ -61,6 +65,8 @@ const wholeEntry = (): Entry<never> =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stop.after = Infinity;
+  stop.calls = 0;
   git.fetchOrigin.mockResolvedValue({ dir: "/c", skipped: [] });
 });
 
@@ -68,13 +74,15 @@ describe("repos.apply", () => {
   it("이전 실행에서 못 맞춘 기본 브랜치를 대상에 그 브랜치가 있으면 맞춘다", async () => {
     git.localRefs.mockResolvedValue(new Set(["refs/heads/dev"]));
     git.pushRefs.mockResolvedValue([{ ref: "refs/heads/dev", ok: true, summary: "[new branch]" }]);
-    const { ctx, put } = makeCtx({ destBranch: true });
+    const { ctx, put, getAll } = makeCtx({ destBranch: true });
     const res = await repos.apply(ctx, [refEntry(proj("dev"), "dev")]);
     expect(res[0].ok).toBe(true);
     expect(put).toHaveBeenCalledWith("/projects/1", { default_branch: "main" });
+    // 경로에 브랜치 이름(%2F)을 넣지 않고 검색 쿼리로 찾는다
+    expect(getAll).toHaveBeenCalledWith("/projects/1/repository/branches", { search: "^main" });
   });
 
-  it("대상에 기본 브랜치가 없으면 바꾸지 않는다", async () => {
+  it("검색 결과에 이름이 정확히 같은 브랜치가 없으면(main-old만) 바꾸지 않는다", async () => {
     git.localRefs.mockResolvedValue(new Set(["refs/heads/dev"]));
     git.pushRefs.mockResolvedValue([{ ref: "refs/heads/dev", ok: true, summary: "[new branch]" }]);
     const { ctx, put } = makeCtx({ destBranch: false });
@@ -126,6 +134,67 @@ describe("repos.apply", () => {
     expect(feature.message).toContain("대소문자");
     expect(res.find((r) => r.key.endsWith("main"))!.ok).toBe(true);
     expect(git.pushRefs.mock.calls[0][3]).toEqual(["refs/heads/main:refs/heads/main"]);
+  });
+});
+
+describe("repos 동기화 스위치 끄기", () => {
+  it("끊긴 fetch는 실패가 아니라 중단으로 보고하고 push하지 않는다", async () => {
+    stop.after = 1; // 프로젝트 시작 확인은 통과, 그 뒤 꺼짐
+    git.fetchOrigin.mockRejectedValue(new Error("git fetch 실패: 동기화 스위치를 꺼 중지함"));
+    const { ctx } = makeCtx({ destBranch: true });
+    const res = await repos.apply(ctx, [refEntry(proj("main"), "main")]);
+    expect(res[0]).toMatchObject({ ok: false, action: STOPPED });
+    expect(git.pushRefs).not.toHaveBeenCalled();
+  });
+
+  it("LFS 전송 중 끄면(syncLfs가 멈춤) git push·기본 브랜치 설정을 하지 않고 중단으로 보고한다", async () => {
+    stop.after = 1;
+    git.localRefs.mockResolvedValue(new Set(["refs/heads/main"]));
+    git.usesLfs.mockResolvedValueOnce(true);
+    git.syncLfs.mockRejectedValueOnce(new Error("동기화 스위치를 꺼 쓰는 도중 중지함"));
+    const { ctx, put } = makeCtx({ destBranch: true });
+    const res = await repos.apply(ctx, [refEntry(proj("dev"), "main")]);
+    expect(git.pushRefs).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(res[0]).toMatchObject({ ok: false, action: STOPPED });
+  });
+
+  it("ref 하나씩 다시 보내다 끄면 진단·기본 브랜치 설정 없이 중단으로 끝낸다", async () => {
+    git.localRefs.mockResolvedValue(new Set(["refs/heads/a", "refs/heads/b"]));
+    const lfsFail = (ref: string) => ({ ref, ok: false, summary: "[remote rejected] (LFS objects are missing)" });
+    git.pushRefs.mockResolvedValueOnce([lfsFail("refs/heads/a"), lfsFail("refs/heads/b")]);
+    git.usesLfs.mockResolvedValueOnce(true);
+    stop.after = 1; // 재시도 반복의 첫 확인에서 꺼짐
+    const { ctx, put } = makeCtx({ destBranch: true });
+    const dest = proj("dev");
+    const res = await repos.apply(ctx, ["a", "b"].map((n) => refEntry(dest, n)));
+    expect(git.pushRefs).toHaveBeenCalledTimes(1);
+    expect(git.diagnoseLfs).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(res.map((r) => r.action)).toEqual([STOPPED, STOPPED]);
+  });
+});
+
+describe("repos 충돌 팝업 커밋 조회", () => {
+  it("주석 태그는 이름이 아니라 비교 때 받은 가리키는 커밋 SHA로 조회한다", async () => {
+    const { lsRemote } = await import("@/lib/git");
+    const [o, d, oc, dc] = ["a", "b", "c", "d"].map((c) => c.repeat(40));
+    vi.mocked(lsRemote).mockImplementation(async (url: string) => [
+      url.includes("dest") ? { kind: "tag", name: "rel/v1", sha: d, peeled: dc } : { kind: "tag", name: "rel/v1", sha: o, peeled: oc },
+    ]);
+    const get = vi.fn(async (p: string) => (p.includes("/commits/") ? { id: p.slice(-40), title: "t", author_name: "a", committed_date: "2026-01-01" } : { statistics: {} }));
+    const gl = { cacheId: "tag", gitUrl: (p: string) => `http://x/${p}.git`, gitAuthEnv: () => ({}), get };
+    const ctx = {
+      origin: gl,
+      dest: gl,
+      cfg: { options: { allowForcePush: true } },
+      scopes: async () => ({ groups: [], projects: [{ rel: "p", origin: proj("main"), dest: { ...proj("main"), id: 2, path_with_namespace: "dest/p" } }] }),
+    } as unknown as Ctx;
+    const [e] = await repos.plan(ctx);
+    const commitPaths = get.mock.calls.map(([p]) => p).filter((p) => p.includes("/commits/"));
+    expect(commitPaths).toEqual(expect.arrayContaining([`/projects/1/repository/commits/${oc}`, `/projects/2/repository/commits/${dc}`]));
+    expect(commitPaths.some((p) => p.includes("%2F") || p.includes("rel"))).toBe(false);
+    expect(e.item.conflictDetail?.rows.find((r) => r.field === "커밋")).toMatchObject({ from: expect.stringContaining(oc.slice(0, 10)), to: expect.stringContaining(dc.slice(0, 10)) });
   });
 });
 

@@ -1,4 +1,4 @@
-import { eachEntry, type Entry, type KindModule, type ProjectPair } from "../context";
+import { eachEntry, type Ctx, type Entry, type KindModule, type ProjectPair } from "../context";
 import { fieldChanges, statusOf } from "../diff-core";
 import { mapLimit } from "../gitlab";
 import {
@@ -42,6 +42,22 @@ const fields = (i: Issue) => ({
   confidential: i.confidential,
   due_date: i.due_date,
 });
+
+/**
+ * 번호(iid)를 지정해 만들지 못한 대상 프로젝트(서버 cacheId|프로젝트 id). 토큰 권한이 모자란 경우라
+ * 같은 프로세스에서 다시 만들면 매번 다른 번호로 생겨 중복이 쌓이므로 더 만들지 않는다
+ */
+const iidLocked = new Set<string>();
+
+/** 잘못된 번호로 만든 이슈를 지운다. 실패하면 결과 메시지에 붙일 안내를 돌려준다 */
+async function discardIssue(ctx: Ctx, projectId: number, iid: number): Promise<string> {
+  try {
+    await ctx.dest.del(`/projects/${projectId}/issues/${iid}`);
+    return "";
+  } catch (e) {
+    return ` (잘못된 번호로 만든 대상 #${iid}을 지우지 못함, 수동 삭제 필요: ${(e as Error).message})`;
+  }
+}
 
 export const issues: KindModule<Payload> = {
   async plan(ctx) {
@@ -134,16 +150,35 @@ export const issues: KindModule<Payload> = {
         due_date: o.due_date ?? "",
       };
       if (!p.dest) {
-        const created = await asAuthor(ctx, o.author.username, (sudo) =>
+        const lockKey = `${ctx.dest.cacheId}|${projectId}`;
+        if (iidLocked.has(lockKey)) {
+          throw new Error("이 대상 프로젝트는 번호(iid)를 지정해 이슈를 만들 수 없어 중복을 막으려고 생성을 멈춤(토큰이 관리자·Owner인지 확인 후 서버 재시작)");
+        }
+        const create = (sudo?: string) =>
           ctx.dest.post<Issue>(
             `/projects/${projectId}/issues`,
             { ...body, iid: o.iid, created_at: o.created_at, issue_type: o.issue_type },
             sudo,
-          ),
-        );
+          );
+        let viaSudo = false;
+        let created = await asAuthor(ctx, o.author.username, (sudo) => {
+          viaSudo = !!sudo;
+          return create(sudo);
+        });
+        let action = "생성";
+        // GitLab은 관리자·Owner가 아닌 사용자(sudo)가 보낸 iid·created_at을 버리고 새 번호를 준다.
+        // 다른 번호로 남기면 다음 비교에서 원본 번호가 또 없어 매 회차 중복이 쌓이므로, 지우고 토큰(관리자) 명의로 다시 만든다
+        if (created.iid !== o.iid && viaSudo) {
+          action += await discardIssue(ctx, projectId, created.iid);
+          created = await create();
+          action += " (작성자 명의로는 번호를 지정할 수 없어 관리자 명의로 만듦)";
+        }
+        if (created.iid !== o.iid) {
+          iidLocked.add(lockKey);
+          throw new Error(`번호(iid)를 지정할 수 없어 #${created.iid}로 만들어짐${await discardIssue(ctx, projectId, created.iid) || " → 지움"}. 이 프로젝트의 이슈 생성을 멈춤`);
+        }
         // iid를 원본과 같게 만들므로 짝의 항목 키는 그대로다
         recordCreated(ctx, "issues", item.key, fields(o), fields(created));
-        let action = "생성";
         // 생성 뒤 닫기·댓글이 실패해도 성공으로 돌린다(기준선은 위에서 남겼다). 남은 상태·댓글 차이는 다음 실행에서 갱신으로 다시 쓴다
         try {
           if (o.state === "closed") await ctx.dest.put(destBase, { state_event: "close" });

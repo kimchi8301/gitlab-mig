@@ -45,7 +45,11 @@ export const GET = handle(async (req) => {
   if (t.tool) {
     const ctx = t.tool;
     const scope = { source: ctx.pair.name, target: ctx.pair.name };
-    const { at, basis, items: all } = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
+    // comparedAt은 목록을 실제로 읽은 시각(동기화 직후 넘겨받은 결과면 그 실행이 읽은 시각)
+    const {
+      basis,
+      items: { at, items: all },
+    } = await singleFlight(flightKey(t.kind, `${ctx.pair.name}|${ctx.origin.url}|${ctx.dest.url}`, ctx.direction), () =>
       stamped(t.kind, scope, () => withProgress(view, () => runToolDiff(ctx))),
     );
     const summary = summarize(all);

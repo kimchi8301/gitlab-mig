@@ -138,13 +138,14 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
 
 /**
  * 대상에 상위 폴더가 없으면 위에서부터 원본 폴더 설정(자격증명 제외)으로 만든다.
+ * 비교 때 대상에 없던 폴더(newParents)만 만든다. 비교 때 있던 폴더가 그 사이 지워졌으면 사람이 지운 것일 수 있어 다시 만들지 않고 실패한다.
  * 같은 깊이의 job을 동시에 쓰므로, 같은 폴더를 두 번 만들지 않게 확인·생성 작업(Promise)을 known으로 함께 쓴다
  */
-function ensureFolder(ctx: ToolCtx, path: string, known: Map<string, Promise<void>>): Promise<void> {
+function ensureFolder(ctx: ToolCtx, path: string, known: Map<string, Promise<void>>, newParents: ReadonlySet<string>): Promise<void> {
   if (!path) return Promise.resolve();
   let task = known.get(path);
   if (!task) {
-    task = createFolder(ctx, path, known);
+    task = createFolder(ctx, path, known, newParents);
     known.set(path, task);
     // 실패하면 기억하지 않는다(다음 항목이 다시 시도한다)
     task.catch(() => known.get(path) === task && known.delete(path));
@@ -152,9 +153,10 @@ function ensureFolder(ctx: ToolCtx, path: string, known: Map<string, Promise<voi
   return task;
 }
 
-async function createFolder(ctx: ToolCtx, path: string, known: Map<string, Promise<void>>) {
+async function createFolder(ctx: ToolCtx, path: string, known: Map<string, Promise<void>>, newParents: ReadonlySet<string>) {
   if (await ctx.dest.request("GET", `${jobPrefix(path)}/api/json?tree=name`, { allow404: true })) return;
-  await ensureFolder(ctx, parentOf(path), known);
+  if (!newParents.has(keyOf(path))) throw new Error(`비교 이후 대상에서 상위 폴더 '${path}'가 사라져 쓰지 않음(다시 비교 후 실행)`);
+  await ensureFolder(ctx, parentOf(path), known, newParents);
   const xml = (await ctx.origin.text(`${jobPrefix(path)}/config.xml`))!;
   await ctx.dest.request("POST", `${jobPrefix(parentOf(path))}/createItem?name=${encodeURIComponent(nameOf(path))}`, {
     body: keepDestCredentials(xml, undefined),
@@ -172,6 +174,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const known = new Map<string, Promise<void>>();
   // 이번 실행에서 쓰지 못한 항목(경로 → 사유). 그 아래 항목이 ensureFolder로 폴더를 만들어 폴더의 쓰기 직전 확인을 우회하지 않게 한다
   const failed = new Map<string, string>();
+  // 403은 같은 최상위 폴더의 남은 항목만 막는다(401은 실행 전체)
   const write = stopOnAuthError(async (entry: Entry<Payload>) => {
     const { item, payload: p } = entry;
     reportRun(0, item.scope ? `${item.scope} · ${item.title}` : item.title, item.key);
@@ -191,7 +194,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     const body = keepDestCredentials(p.originXml, current ?? undefined);
     let action: string;
     if (current === null) {
-      await ensureFolder(ctx, parentOf(p.path), known);
+      await ensureFolder(ctx, parentOf(p.path), known, new Set(p.newParents ?? []));
       await ctx.dest.request("POST", `${jobPrefix(parentOf(p.path))}/createItem?name=${encodeURIComponent(nameOf(p.path))}`, {
         body,
         headers: XML,
@@ -206,7 +209,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     const written = await ctx.dest.text(`${jobPrefix(p.path)}/config.xml`, true);
     if (written !== null) entry.after = { origin: { config: p.planned.o }, dest: { config: normalizeConfig(written) } };
     return action;
-  });
+  }, (e) => e.payload.path.split("/")[0]);
   // 폴더를 먼저 만들도록 얕은 깊이부터 차례로 쓰고, 같은 깊이 안에서는 WRITE_PARALLEL개씩 동시에 쓴다.
   // 항목마다 eachEntry를 따로 불러 중지 스위치·시간 예산·실패 처리는 항목 단위로 그대로 둔다. 결과는 입력 순서로 돌려준다
   const depth = (e: Entry<Payload>) => e.payload.path.split("/").length;

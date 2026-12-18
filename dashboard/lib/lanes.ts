@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { syncStatus, type Lane, type RunInfo } from "./status";
+import { syncStatus, type FinishedRun, type Lane, type RunInfo } from "./status";
 import { dlog } from "./debug-log";
 
 /**
@@ -86,6 +86,7 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
     await acquire(lane);
     let run: RunInfo | undefined;
     let outcome: Record<string, unknown> = {};
+    let result: FinishedRun["result"] = "failed";
     try {
       dequeue();
       ready?.();
@@ -95,13 +96,14 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
       // 비교 단계 도중 스위치를 꺼도 쓰기 단계에서 멈추도록, 중단 세대는 실행 시작 시점 값으로 잡는다
       const scope: RunScope = { gen: stopGeneration(), run };
       const r = run;
-      const result = await als.run(scope, () => fn(r));
+      const out = await als.run(scope, () => fn(r));
       // 이력 항목이면 성공·실패 건수와 실패 사유 앞부분을 로그에 남긴다
-      const h = result as { ok?: number; failed?: number; skipped?: number; results?: { ok: boolean; title: string; message?: string }[] };
+      const h = out as { ok?: number; failed?: number; skipped?: number; stopped?: number; results?: { ok: boolean; title: string; message?: string }[] };
       if (typeof h?.ok === "number") {
         outcome = { ok: h.ok, failed: h.failed, skipped: h.skipped, failures: h.results?.filter((x) => !x.ok).slice(0, 20).map((x) => `${x.title}: ${x.message ?? ""}`) };
       }
-      return result;
+      result = h?.failed ? "failed" : h?.stopped ? "stopped" : "ok";
+      return out;
     } catch (e) {
       if (run) dlog("run.error", { id: run.id, kind: start.kind, error: (e as Error).message });
       throw e;
@@ -111,6 +113,13 @@ export function runInLane<T>(lane: Lane, key: string, start: RunStart, fn: (run:
         dlog("run.end", { id: run.id, kind: start.kind, ms: Date.now() - Date.parse(run.startedAt), items: run.items, ...outcome });
         syncStatus.runs = syncStatus.runs.filter((r) => r !== run);
         syncStatus.done[start.kind] = (syncStatus.done[start.kind] ?? 0) + 1;
+        (syncStatus.recent ??= {})[lane] = {
+          ...start,
+          result,
+          ok: outcome.ok as number | undefined,
+          failed: outcome.failed as number | undefined,
+          endedAt: new Date().toISOString(),
+        };
       }
       release(lane);
     }

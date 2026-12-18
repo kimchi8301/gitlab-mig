@@ -183,6 +183,10 @@ export function saveToolPairs(tool: Tool, input: ToolPairInput[]): Config {
       const user = String(p[s]?.user ?? "").trim();
       const token = String(p[s]?.token ?? "").trim();
       if (!/^https?:\/\//.test(url)) throw new Error(`${name} ${s} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
+      // URL에 계정·비밀번호를 넣으면 오류 문구·이력·응답에 그대로 남는다. 문구에도 URL을 넣지 않는다
+      const parsed = URL.parse(url);
+      if (!parsed) throw new Error(`${name} ${s} URL 형식이 올바르지 않습니다.`);
+      if (parsed.username || parsed.password) throw new Error(`${name} ${s} URL에 계정·비밀번호를 넣을 수 없습니다. 계정·토큰 칸에 따로 입력하세요.`);
       if (!user) throw new Error(`${name} ${s} 계정을 입력하세요.`);
       const prevSide = old?.[s];
       if (token) return { url, user, token };

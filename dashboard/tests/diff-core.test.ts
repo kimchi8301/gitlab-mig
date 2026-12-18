@@ -93,6 +93,18 @@ describe("matchMrs", () => {
     expect(matchMrs([mr(5, "new")], [mr(2, "old")]).pairs[0][1]).toBeUndefined();
     expect(matchMrs([mr(5, "new")], [mr(2, "old")], () => false).pairs[0][1]).toBeUndefined();
   });
+  it("iid·브랜치가 같아도 제목이 다르고 같은 제목의 다른 대상 MR이 있으면 그쪽과 짝짓는다", () => {
+    const { pairs, extras } = matchMrs([mr(1, "A")], [mr(1, "X"), mr(2, "A")]);
+    expect(pairs[0][1]?.iid).toBe(2);
+    expect(extras.map((e) => e.iid)).toEqual([1]);
+  });
+  it("대상 MR 제목이 다른 원본 MR 제목과 같으면 번호만 같은 원본과 짝짓지 않는다", () => {
+    const { pairs } = matchMrs([mr(1, "A"), mr(2, "X")], [mr(1, "X")]);
+    expect(pairs.map(([o, d]) => [o.iid, d?.iid])).toEqual([
+      [1, undefined],
+      [2, 1],
+    ]);
+  });
   it("knownPair라도 브랜치 쌍이 다르거나 후보가 여럿이면 맞추지 않는다", () => {
     expect(matchMrs([mr(5, "new", "f")], [mr(2, "old", "g")], () => true).pairs[0][1]).toBeUndefined();
     expect(matchMrs([mr(5, "new")], [mr(2, "old"), mr(3, "old2")], () => true).pairs[0][1]).toBeUndefined();
@@ -105,6 +117,10 @@ describe("noteDelta", () => {
   it("대상이 비어 있으면 처음부터 추가", () => expect(noteDelta(["a"], [])).toEqual({ kind: "append", from: 0 }));
   it("내용이 어긋나면 충돌", () => expect(noteDelta(["a", "b"], ["x"])).toEqual({ kind: "conflict" }));
   it("대상이 더 많으면 충돌", () => expect(noteDelta(["a"], ["a", "b"])).toEqual({ kind: "conflict" }));
+  // 작성자 명의 댓글은 쓴 시각, 관리자 명의 댓글은 원래 시각으로 남아 대상 순서가 어긋날 수 있다
+  it("순서만 다르면 같다", () => expect(noteDelta(["a", "b"], ["b", "a"])).toEqual({ kind: "same" }));
+  it("순서가 다른 앞부분 뒤의 나머지를 추가", () => expect(noteDelta(["a", "b", "c"], ["b", "a"])).toEqual({ kind: "append", from: 2 }));
+  it("같은 본문이 겹쳐도 개수까지 맞아야 한다", () => expect(noteDelta(["a", "b"], ["a", "a"])).toEqual({ kind: "conflict" }));
 });
 
 describe("summarize / isActionable", () => {

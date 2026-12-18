@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import type { Baseline } from "@/lib/baseline";
 import type { Config } from "@/lib/config";
 import type { Entry } from "@/lib/context";
@@ -83,7 +84,7 @@ describe("Jenkins: 대상에서 지운 상위 폴더 아래 새 job", () => {
 
   it("비교에서 하위 새 job도 충돌로 두고, 전체 동기화는 폴더를 다시 만들지 않는다", async () => {
     const { ctx, writes } = setup();
-    const items = await runToolDiff(ctx);
+    const { items } = await runToolDiff(ctx);
     expect(items.find((i) => i.key === "job:F")?.conflict).toContain("대상에서 삭제됨");
     expect(items.find((i) => i.key === "job:F/J")?.conflict).toContain("상위 'F'");
     const res = await executeTool(ctx);
@@ -299,11 +300,11 @@ describe("Nexus: 전체 동기화 직후 비교는 목록을 다시 읽지 않�
     finishRun();
     expect(res.ok).toBe(1);
     expect(origin.lists).toHaveLength(1);
-    const after = await runToolDiff(ctx);
+    const { items: after } = await runToolDiff(ctx);
     expect(after.map((i) => [i.title, i.status])).toEqual([["a/x.txt", "same"], ["a/y.txt", "same"]]);
     expect(origin.lists).toHaveLength(1);
     // 한 번 쓰면 버린다: 다시 비교하면 실제 목록을 읽는다(대상에 x 가 없으므로 없음)
-    expect((await runToolDiff(ctx)).find((i) => i.title === "a/x.txt")?.status).toBe("missing");
+    expect((await runToolDiff(ctx)).items.find((i) => i.title === "a/x.txt")?.status).toBe("missing");
     expect(origin.lists).toHaveLength(2);
   });
 
@@ -440,6 +441,213 @@ describe("Jenkins: 같은 실행에서 실패한 폴더 아래 항목", () => {
     const res = await executeTool(makeCtx("jenkins", origin.http, dest.http), ["job:F", "job:F/J"]);
     expect(res.results.find((r) => r.key === "job:F")).toMatchObject({ ok: false, message: expect.stringContaining("원본이 바뀌어") });
     expect(res.results.find((r) => r.key === "job:F/J")).toMatchObject({ ok: false, message: expect.stringContaining("상위 폴더 'F'") });
+    expect(dest.writes).toEqual([]);
+  });
+});
+
+const { ToolError } = await import("@/lib/tools/http");
+
+/** 목록 API(assets)·검색 없이 메모리 파일로 답하는 가짜 Nexus(maven2). 저장소 이름 → 경로 목록 */
+function fakeRepoNexus(repos: Record<string, string[]>, format = "maven2") {
+  const puts: string[] = [];
+  const http: Fake = {
+    json: async (u) => {
+      if (u.endsWith("/repositories")) return Object.keys(repos).map((name) => ({ name, format, type: "hosted" }));
+      const repo = new URL(u, "http://x").searchParams.get("repository")!;
+      return { items: (repos[repo] ?? []).map((p) => ({ path: p, checksum: { sha1: "s" } })), continuationToken: null };
+    },
+    text: async () => null,
+    request: async (m, u) => {
+      if (m === "PUT") {
+        puts.push(u);
+        return new Response("");
+      }
+      // 있는 파일만 GET·HEAD 에 답한다
+      const [, , repo, ...rest] = u.split("/");
+      if (!repos[repo]?.includes(rest.join("/"))) return null;
+      return new Response(m === "GET" ? "abc" : null);
+    },
+  };
+  return { http, puts };
+}
+
+describe("Nexus: 선택 동기화의 메타데이터 미루기", () => {
+  const meta = "com/ex/app/maven-metadata.xml";
+  const jar1 = "com/ex/app/1.0/app-1.0.jar";
+  const jar2 = "com/ex/app/2.0/app-2.0.jar";
+
+  it("메타데이터만 고르면 하위 버전의 대상에 없는 내용 파일을 보고 보류하고 사유를 남긴다", async () => {
+    baselines.clear();
+    const origin = fakeRepoNexus({ r: [jar1, jar2, meta] });
+    const dest = fakeRepoNexus({ r: [jar1] });
+    const res = await executeTool(makeCtx("nexus", origin.http, dest.http), [`asset:r/${meta}`]);
+    expect(dest.puts).toEqual([]);
+    expect(res.skipped).toBe(1);
+    expect(res.results).toEqual([expect.objectContaining({ key: `asset:r/${meta}`, ok: false, action: "건너뜀", message: expect.stringContaining("메타데이터를 미룸") })]);
+  });
+
+  it("하위 내용 파일이 모두 대상에 있으면 메타데이터를 올린다", async () => {
+    baselines.clear();
+    const origin = fakeRepoNexus({ r: [jar1, meta] });
+    const dest = fakeRepoNexus({ r: [jar1] });
+    const res = await executeTool(makeCtx("nexus", origin.http, dest.http), [`asset:r/${meta}`]);
+    expect(res.ok).toBe(1);
+    expect(dest.puts).toEqual([`/repository/r/${meta}`]);
+  });
+});
+
+describe("Nexus: 내용 파일 쓰기 직전 확인 실패", () => {
+  it("대상에 없던 내용 파일의 HEAD 확인이 실패해도 같은 디렉터리 메타데이터를 올리지 않는다", async () => {
+    const jar = asset("com/ex/app/1.0/app-1.0.jar", "missing");
+    const meta = asset("com/ex/app/1.0/maven-metadata.xml", "missing");
+    const origin: Fake = { json: async () => ({}), text: async () => null, request: async () => new Response("abc") };
+    const puts: string[] = [];
+    const dest: Fake = {
+      json: async () => ({}),
+      text: async () => null,
+      request: async (m, u) => {
+        if (m === "HEAD" && u.endsWith(".jar")) throw new ToolError("target", 0, "연결 실패");
+        if (m === "PUT") puts.push(u);
+        return m === "PUT" ? new Response("") : null;
+      },
+    };
+    const results = await nexus.apply(makeCtx("nexus", origin, dest), [jar, meta] as never);
+    expect(results.map((r) => r.ok)).toEqual([false, false]);
+    expect(results[1].message).toContain("메타데이터를 올리지 않음");
+    expect(puts).toEqual([]);
+  });
+});
+
+describe("Nexus: 검색으로 확인할 수 없는 다름 파일", () => {
+  // maven2 4단 미만 경로는 검색 질의를 만들 수 없다
+  const path = "tools/x.jar";
+  const sha = (s: string) => createHash("sha1").update(s).digest("hex");
+  const run = async (destGet: () => Response) => {
+    const e = asset(path, "different");
+    e.payload.plannedDest = { path, sha1: sha("old") };
+    const origin: Fake = { json: async () => ({}), text: async () => null, request: async () => new Response("new") };
+    const puts: string[] = [];
+    const dest: Fake = {
+      json: async () => ({ items: [], continuationToken: null }),
+      text: async () => null,
+      request: async (m, u) => {
+        if (m === "PUT") return (puts.push(u), new Response(""));
+        return m === "HEAD" ? new Response(null) : destGet();
+      },
+    };
+    const [r] = await nexus.apply(makeCtx("nexus", origin, dest), [e as never]);
+    return { r, puts };
+  };
+
+  it("내려받은 대상 체크섬이 비교 때와 같으면 덮어쓴다", async () => {
+    const { r, puts } = await run(() => new Response("old"));
+    expect(r).toMatchObject({ ok: true, action: "덮어씀" });
+    expect(puts).toHaveLength(1);
+  });
+
+  it("내려받은 대상 체크섬이 바뀌었으면 쓰지 않는다", async () => {
+    const { r, puts } = await run(() => new Response("changed"));
+    expect(r.message).toContain("대상 파일이 바뀌어");
+    expect(puts).toEqual([]);
+  });
+
+  it("크기 상한을 넘으면 내려받지 않고 실패한다", async () => {
+    const { r, puts } = await run(() => new Response("old", { headers: { "content-length": String(1024 ** 3) } }));
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("쓰기 전 확인을 할 수 없어");
+    expect(puts).toEqual([]);
+  });
+});
+
+describe("Nexus: 403은 그 저장소만 막는다", () => {
+  it("한 저장소의 403 뒤에도 다른 저장소 파일은 쓴다", async () => {
+    const a1 = asset("a/1.txt", "missing", "r");
+    const a2 = asset("a/2.txt", "missing", "r");
+    const b1 = asset("a/1.txt", "missing", "r2");
+    const origin: Fake = { json: async () => ({}), text: async () => null, request: async () => new Response("abc") };
+    const puts: string[] = [];
+    const dest: Fake = {
+      json: async () => ({}),
+      text: async () => null,
+      request: async (m, u) => {
+        if (m !== "PUT") return null;
+        if (u.startsWith("/repository/r/")) throw new ToolError("target", 403, "target PUT → 403");
+        puts.push(u);
+        return new Response("");
+      },
+    };
+    const results = await nexus.apply(makeCtx("nexus", origin, dest), [a1, a2, b1] as never);
+    expect(results.map((r) => r.ok)).toEqual([false, false, true]);
+    expect(results[1].message).toContain("같은 범위(r)");
+    expect(puts).toEqual(["/repository/r2/a/1.txt"]);
+  });
+});
+
+describe("Nexus: 저장소 하나의 목록 조회 실패", () => {
+  it("그 저장소만 안내 항목으로 남기고 나머지 저장소는 비교한다", async () => {
+    const origin = fakeRepoNexus({ bad: [], good: ["a/x.txt"] }, "raw");
+    const json = origin.http.json;
+    origin.http.json = async (u) => {
+      if (u.includes("repository=bad")) throw new ToolError("source", 500, "source GET /service/rest/v1/assets → 500");
+      return json(u);
+    };
+    const dest = fakeRepoNexus({ bad: [], good: [] }, "raw");
+    const { items } = await runToolDiff(makeCtx("nexus", origin.http, dest.http));
+    expect(items.find((i) => i.key === "repo:bad")).toMatchObject({ syncable: false, note: expect.stringContaining("파일 목록을 읽지 못해") });
+    expect(items.find((i) => i.key === "asset:good/a/x.txt")?.status).toBe("missing");
+  });
+});
+
+describe("Nexus: 성공 없는 실행은 직후 비교에 넘기지 않는다", () => {
+  it("모두 실패하면 다시 비교가 목록을 새로 읽고, 넘길 때는 목록을 읽은 시각을 비교 시각으로 준다", async () => {
+    baselines.clear();
+    const lists: string[] = [];
+    const http = (files: string[], putFails = false): Fake => ({
+      json: async (u) => {
+        if (u.endsWith("/repositories")) return [{ name: "r", format: "raw", type: "hosted" }];
+        if (u.includes("/v1/assets?")) lists.push(u);
+        return { items: files.map((p) => ({ path: p, checksum: { sha1: "s" } })), continuationToken: null };
+      },
+      text: async () => null,
+      request: async (m) => {
+        if (m === "PUT" && putFails) throw new ToolError("target", 500, "PUT 실패");
+        return m === "GET" ? new Response("abc") : m === "PUT" ? new Response("") : null;
+      },
+    });
+    const ctx = makeCtx("nexus", http(["a/x.txt"]), http([], true), { name: "nofresh" });
+    const res = await executeTool(ctx);
+    syncStatus.done.nexus = (syncStatus.done.nexus ?? 0) + 1;
+    expect(res.ok).toBe(0);
+    const before = lists.length;
+    await runToolDiff(ctx);
+    expect(lists.length).toBe(before + 2);
+
+    // 성공이 있으면 넘기고, 비교 시각은 실행이 목록을 읽은 시각(실행 끝난 뒤가 아님)
+    const ok = makeCtx("nexus", http(["a/x.txt"]), http([]), { name: "fresh" });
+    const t0 = new Date().toISOString();
+    await executeTool(ok);
+    syncStatus.done.nexus = (syncStatus.done.nexus ?? 0) + 1;
+    await new Promise((r) => setTimeout(r, 5));
+    const t1 = new Date().toISOString();
+    const after = await runToolDiff(ok);
+    expect(after.at >= t0 && after.at < t1).toBe(true);
+  });
+});
+
+describe("Jenkins: 비교 때 있던 상위 폴더가 쓰기 전에 사라짐", () => {
+  it("다시 만들지 않고 실패한다", async () => {
+    baselines.clear();
+    const origin = fakeJenkins({ F: FOLDER_XML, "F/J": JOB_XML });
+    const destItems: Record<string, string> = { F: FOLDER_XML };
+    const dest = fakeJenkins(destItems);
+    const text = dest.http.text;
+    // 쓰기 직전 확인(대상 J 읽기) 때 F 를 지운다
+    dest.http.text = async (u, a) => {
+      if (u === "/job/F/job/J/config.xml") delete destItems.F;
+      return text(u, a);
+    };
+    const res = await executeTool(makeCtx("jenkins", origin.http, dest.http), ["job:F/J"]);
+    expect(res.results[0]).toMatchObject({ ok: false, message: expect.stringContaining("상위 폴더 'F'가 사라져") });
     expect(dest.writes).toEqual([]);
   });
 });

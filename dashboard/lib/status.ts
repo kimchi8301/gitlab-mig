@@ -56,7 +56,28 @@ export type SyncStatus = {
   compares?: Record<string, number>;
   /** 쓰기 범위(writeScope)별 마지막 동기화 시각(ISO, 이력 기준). /api/status 응답에만 있다 */
   lastWrite?: Record<string, string>;
+  /** 구역별 가장 최근에 끝난 실행(서버 메모리). 실행한 화면을 떠났어도 결과를 알 수 있게 상단에 보인다 */
+  recent?: Partial<Record<Lane, FinishedRun>>;
+  /** 이 서버 프로세스가 뜬 시각. 바뀌었으면 서버가 재시작되어 그 전에 돌던 실행은 사라진 것이다. /api/status 응답에만 있다 */
+  serverStartedAt?: string;
 };
+
+export type FinishedRun = Pick<RunInfo, "kind" | "group" | "direction" | "trigger"> & {
+  /** ok: 실패 없음, failed: 실패 항목이 있거나 실행 자체가 실패, stopped: 스위치를 꺼 남은 항목을 쓰지 않음 */
+  result: "ok" | "failed" | "stopped";
+  ok?: number;
+  failed?: number;
+  endedAt: string;
+};
+
+/**
+ * 서버가 재시작되어(serverStartedAt이 바뀜) 끝을 알리지 못하고 사라진 실행(화면용 순수 함수).
+ * prev는 화면이 마지막으로 본 상태다(재시작 전 값을 모르면 없음)
+ */
+export function lostByRestart(prev: Pick<SyncStatus, "runs" | "serverStartedAt"> | null | undefined, next: SyncStatus): RunInfo[] {
+  if (!prev?.serverStartedAt || !next.serverStartedAt || prev.serverStartedAt === next.serverStartedAt) return [];
+  return prev.runs;
+}
 
 /**
  * 마지막 동기화 시각을 나눠 두는 키. GitLab은 "종류|원본 루트|대상 루트", 도구는 "종류|연결 이름|연결 이름"(이력의 mapping 그대로).
@@ -64,16 +85,23 @@ export type SyncStatus = {
  */
 export const writeScope = (kind: AnyKind, m?: GroupMapping) => (m ? `${kind}|${m.source}|${m.target}` : kind);
 
+// a와 b가 같은 그룹이거나 한쪽이 다른 쪽의 하위 그룹이면 true
+const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+
 /**
  * 한 비교 화면(종류·매핑)의 결과를 바꾸는 쓰기 중 가장 최근 시각(화면용 순수 함수).
- * 전체 그룹 모드·인스턴스 종류(사용자)는 어느 매핑의 쓰기든, 그룹 매핑 화면은 그 매핑·종류 전체·전체 그룹 모드(사용자) 쓰기를 본다
+ * 전체 그룹 모드·인스턴스 종류(사용자)는 어느 매핑의 쓰기든, 그룹 매핑 화면은 그 매핑·종류 전체·전체 그룹 모드(사용자) 쓰기와
+ * source 경로가 상위·하위로 겹치는 매핑의 쓰기를 본다(전체 그룹 모드 쓰기는 최상위 그룹별 "종류|루트|루트"로 남는다, lib/kinds/all.ts).
+ * 도구(Jenkins·Nexus)는 연결 이름이라 같은 이름만 본다
  */
 export function viewLastWrite(map: Record<string, string> | undefined, kind: AnyKind, mapping?: GroupMapping): string | undefined {
   const any = !mapping || mapping.source === ALL_MAPPING.source || INSTANCE_KINDS.includes(kind as Kind);
   const own = mapping && [writeScope(kind, mapping), writeScope(kind, ALL_MAPPING)];
+  const gitlab = laneOf(kind) === "gitlab";
+  const overlaps = (k: string) => gitlab && k.startsWith(`${kind}|`) && nested(k.split("|")[1], mapping!.source);
   let last: string | undefined;
   for (const [k, at] of Object.entries(map ?? {})) {
-    const hit = k === kind || (any ? k.startsWith(`${kind}|`) : own!.includes(k));
+    const hit = k === kind || (any ? k.startsWith(`${kind}|`) : own!.includes(k) || overlaps(k));
     if (hit && (!last || at > last)) last = at;
   }
   return last;
@@ -89,13 +117,18 @@ const emptyLane = (): LaneStatus => ({ queued: 0, nextAutoAt: null, lastAuto: nu
 const store = globalThis as typeof globalThis & {
   __dxStatus2?: SyncStatus;
   __dxSchedule3?: Record<string, { armed: string; since: number }>;
+  __dxServerStartedAt?: string;
 };
 
 export const syncStatus = (store.__dxStatus2 ??= {
   runs: [],
   lanes: { gitlab: emptyLane(), jenkins: emptyLane(), nexus: emptyLane() },
   done: {},
+  recent: {},
 });
+
+/** 서버 프로세스가 뜬 시각(개발 서버가 모듈을 다시 로드해도 유지) */
+export const serverStartedAt = (store.__dxServerStartedAt ??= new Date().toISOString());
 
 const schedules = (store.__dxSchedule3 ??= {});
 

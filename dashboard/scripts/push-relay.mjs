@@ -79,20 +79,21 @@ async function findMapping(path) {
   let best = null;
   groupMappings.forEach((m, i) => {
     const src = clean(m.source ?? "");
-    if (src && under(path, src) && path !== src && (!best || src.length > best.src.length)) best = { i, src };
+    if (src && under(path, src) && path !== src && (!best || src.length > best.src.length)) best = { i, src, target: clean(m.target ?? "") };
   });
   return best;
 }
 
-// 매핑 번호 → 보낼 키. 대시보드는 한 번에 하나만 실행하므로 여기서도 순서대로 보낸다
+// "매핑 번호|source|target" → { 매핑, 보낼 키 }. 대시보드는 한 번에 하나만 실행하므로 여기서도 순서대로 보낸다
 const pending = new Map();
 let timer = null;
 let running = false;
 
-function enqueue(mapping, keys) {
-  const set = pending.get(mapping) ?? new Set();
-  for (const k of keys) set.add(k);
-  pending.set(mapping, set);
+function enqueue(m, keys) {
+  const id = `${m.i}|${m.src}|${m.target}`;
+  const job = pending.get(id) ?? { m, set: new Set() };
+  for (const k of keys) job.set.add(k);
+  pending.set(id, job);
   if (!timer && !running) timer = setTimeout(flush, DEBOUNCE);
 }
 
@@ -101,15 +102,17 @@ async function flush() {
   running = true;
   try {
     while (pending.size) {
-      const [mapping, set] = pending.entries().next().value;
-      pending.delete(mapping);
+      const [id, { m, set }] = pending.entries().next().value;
+      pending.delete(id);
+      const mapping = m.i;
       const keys = [...set];
       try {
         const r = await dashboard("/api/sync", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          // auto: 사람이 고른 요청이 아니므로 대시보드가 충돌 항목(분기된 브랜치 등)과 강제 push를 건너뛴다
-          body: JSON.stringify({ kind: "repos", mapping, direction: "forward", keys, auto: true }),
+          // auto: 사람이 고른 요청이 아니므로 대시보드가 충돌 항목(분기된 브랜치 등)과 강제 push를 건너뛴다.
+          // source·target: 매핑을 찾은 뒤 대시보드에서 매핑 순서가 바뀌었으면 대시보드가 거부한다(다른 매핑에 쓰지 않게)
+          body: JSON.stringify({ kind: "repos", mapping, source: m.src, target: m.target, direction: "forward", keys, auto: true }),
           signal: AbortSignal.timeout(15 * 60_000),
         });
         log(`동기화 mapping=${mapping} 요청 ${keys.length} 성공 ${r.ok} 실패 ${r.failed} 건너뜀 ${r.skipped}`);
@@ -148,7 +151,7 @@ async function handle(body) {
   // target에 프로젝트가 없을 때만 대시보드가 이 키로 프로젝트를 만든다. 있으면 일치 항목이 없어 무시된다
   keys.push(`${rel}::project`);
   log(`수신 ${body.event_name} ${path} by ${body.user_name ?? body.user_username ?? "?"}: ${keys.slice(0, -1).join(", ")}`);
-  enqueue(m.i, keys);
+  enqueue(m, keys);
 }
 
 const server = http.createServer((req, res) => {

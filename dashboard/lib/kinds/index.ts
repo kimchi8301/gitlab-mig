@@ -99,8 +99,12 @@ export function execute(ctx: Ctx, kind: Kind, keys?: string[], trigger: "manual"
     { kind, group: group ?? ctx.mapping.source, direction: ctx.direction, trigger },
     (r) => run(ctx, kind, r, keys, trigger, full),
     () => {
+      const now = loadConfig().options;
       // 차례를 기다리는 동안 스위치를 껐으면 쓰지 않는다
-      if (!loadConfig().options.syncEnabled) throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
+      if (!now.syncEnabled) throw new UserError("대기하는 동안 동기화가 꺼져 실행하지 않았습니다.");
+      // 기다리는 동안 강제 push 허용을 껐으면 따른다(비교는 이 뒤에 돌므로 대상 전용 ref 삭제·되감기·분기 덮어쓰기 항목이 쓸 수 없는 항목이 된다).
+      // 켜는 쪽은 반영하지 않는다(자동 실행은 꺼진 채로 둔다)
+      if (!now.allowForcePush) ctx.cfg.options.allowForcePush = false;
     },
   );
 }
