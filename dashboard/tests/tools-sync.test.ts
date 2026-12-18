@@ -301,7 +301,8 @@ describe("Nexus: 전체 동기화 직후 비교는 목록을 다시 읽지 않�
     expect(res.ok).toBe(1);
     expect(origin.lists).toHaveLength(1);
     const { items: after } = await runToolDiff(ctx);
-    expect(after.map((i) => [i.title, i.status])).toEqual([["a/x.txt", "same"], ["a/y.txt", "same"]]);
+    // 가짜 서버는 설정 API를 흉내 내지 않으므로 설정 항목(읽기 실패 안내)은 빼고 본다
+    expect(after.filter((i) => !i.key.startsWith("config")).map((i) => [i.title, i.status])).toEqual([["a/x.txt", "same"], ["a/y.txt", "same"]]);
     expect(origin.lists).toHaveLength(1);
     // 한 번 쓰면 버린다: 다시 비교하면 실제 목록을 읽는다(대상에 x 가 없으므로 없음)
     expect((await runToolDiff(ctx)).items.find((i) => i.title === "a/x.txt")?.status).toBe("missing");

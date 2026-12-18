@@ -2,10 +2,16 @@ import { eachEntry, type Ctx, type KindModule, type Scope } from "../context";
 import { fieldChanges, pairByKey, statusOf } from "../diff-core";
 import { enc, mapLimit, type GitLab } from "../gitlab";
 
-/** 그룹·프로젝트 양쪽에 같은 모양으로 있는 리소스(라벨·마일스톤·변수·멤버)의 공통 처리 */
-type Spec<T> = {
+/** 그룹·프로젝트 양쪽에 같은 모양으로 있는 리소스(라벨·마일스톤·변수·멤버·배포 키)의 공통 처리 */
+export type Spec<T> = {
   list(gl: GitLab, type: Scope["type"], base: string): Promise<T[]>;
   keyOf(t: T): string;
+  /** 프로젝트에만 있는 리소스(배포 키)면 그룹 범위는 읽지 않는다 */
+  projectOnly?: boolean;
+  /** 화면 제목. 없으면 짝 맞춤 키 */
+  titleOf?(t: T): string;
+  /** 비교에서 뺄 항목(원본, 대상에만 있으면 대상 기준). 예: 만료된 배포 키 */
+  ignore?(t: T): boolean;
   fields(t: T): Record<string, unknown>;
   secret?: ReadonlySet<string>;
   /** 대상 값을 읽을 수 없어 비교에서 빼는 필드 */
@@ -20,11 +26,13 @@ type Payload<T> = { destBase: string; origin?: T; dest?: T };
 
 const baseOf = (s: Scope, id: number) => `/${s.type}s/${id}`;
 
-function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
+export function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
   return {
     async plan(ctx) {
       // focus는 항목 키의 범위 부분("group:경로"·"project:경로")
-      const scopes = (await ctx.originScopes()).filter((s) => !ctx.focus || ctx.focus.has(`${s.type}:${s.rel}`));
+      const scopes = (await ctx.originScopes()).filter(
+        (s) => (!spec.projectOnly || s.type === "project") && (!ctx.focus || ctx.focus.has(`${s.type}:${s.rel}`)),
+      );
       const perScope = await mapLimit(scopes, 6, async (s) => {
         // 양쪽은 서로 다른 서버라 함께 읽는다
         const [origin, dest] = await Promise.all([
@@ -33,7 +41,9 @@ function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
         ]);
         const destBase = s.destId ? baseOf(s, s.destId) : "";
         return Promise.all(
-          pairByKey(origin, dest, spec.keyOf).map(async (p) => {
+          pairByKey(origin, dest, spec.keyOf)
+            .filter((p) => !spec.ignore?.((p.origin ?? p.dest)!))
+            .map(async (p) => {
             const skip = p.dest ? (spec.unreadable?.(p.dest) ?? []) : [];
             const changes =
               p.origin && p.dest
@@ -48,7 +58,7 @@ function scopedKind<T>(spec: Spec<T>): KindModule<Payload<T>> {
                 key: `${s.type}:${s.rel}::${p.key}`,
                 scope: s.label,
                 scopeRel: s.rel,
-                title: p.key,
+                title: spec.titleOf ? spec.titleOf((p.origin ?? p.dest)!) : p.key,
                 status,
                 changes,
                 syncable: !note && status !== "extra",

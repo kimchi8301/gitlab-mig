@@ -6,12 +6,18 @@ import { progressReporter, reportRun } from "../lanes";
 import type { Change, DiffItem } from "../types";
 import type { ToolCtx, ToolModule } from "./context";
 import { STOP_STATUS, stopOnAuthError, ToolError, type ToolHttp } from "./http";
+import { configOrder, isConfigKey, planConfig, writeConfig, type ConfigInfo } from "./nexus-config";
+import { NO_REGISTRY, planDocker, registries, writeDocker, type DockerInfo } from "./nexus-docker";
+import { rebuildSnapshots, type Written } from "./nexus-rebuild";
 
 /**
  * Nexus hosted 저장소의 파일(asset) 비교·동기화.
  * - 비교: 저장소 이름이 같은 hosted 저장소끼리, 경로가 같은 파일의 체크섬(SHA-1, 없으면 MD5)을 비교한다
- * - 동기화: 원본에서 내려받아 대상 저장소 경로에 PUT 한다(maven2·raw 형식만)
- * - 사용자·역할·토큰·저장소 설정은 옮기지 않는다. 대상에만 있는 파일은 건드리지 않는다
+ * - 동기화: 원본에서 내려받아 대상 저장소 경로에 PUT 한다(maven2·raw). npm은 .tgz만 비교하고 components API(`npm.asset`)로 올린다
+ * - maven SNAPSHOT을 올린 뒤 대상 메타데이터가 원본과 맞지 않으면 재빌드 태스크를 돌린다(nexus-rebuild.ts)
+ * - docker 저장소는 레지스트리 API로 태그 단위 비교·복사한다(nexus-docker.ts)
+ * - 저장소 정의·privilege·역할·로컬 사용자·realm·익명 접근은 설정 항목으로 비교·생성·갱신한다(nexus-config.ts). 토큰은 옮기지 않는다
+ * - 대상에만 있는 파일·설정은 건드리지 않는다
  * - maven2 의 체크섬 파일(.md5·.sha1 등)은 Nexus가 만들어 주므로 비교하지 않는다(raw 는 올린 파일이라 비교한다)
  */
 
@@ -21,10 +27,14 @@ type Asset = { path: string; sha1?: string; md5?: string; size?: number };
  * plannedDest: 비교 때 본 대상 체크섬(없으면 null). 쓰기 직전에 다시 확인한다.
  * 메타데이터는 작은 파일이라 내려받아 비교하고, 내용 파일은 HEAD(있는지)와 검색 API 체크섬(다름일 때만)으로 비교한다(큰 파일을 내려받지 않게)
  */
-type Payload = { repo: string; format?: string; path: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean } };
+type Payload = { repo: string; format?: string; path: string; plannedDest?: Asset | null; has?: { sha1: boolean; md5: boolean }; docker?: DockerInfo; config?: ConfigInfo };
 
 /** 경로에 PUT 해서 올릴 수 있는 형식 */
 export const PUT_FORMATS = new Set(["maven2", "raw"]);
+/** 자동으로 올리는 형식: 경로 PUT(maven2·raw) + components API(npm) */
+export const UPLOAD_FORMATS = new Set([...PUT_FORMATS, "npm"]);
+/** npm은 패키지 파일(.tgz)만 비교·전송한다. 패키지 메타데이터(package.json 경로)는 Nexus가 업로드로 만든다 */
+const isNpmTarball = (path: string) => path.endsWith(".tgz");
 const CHECKSUM_RE = /\.(md5|sha1|sha256|sha512)$/i;
 const REPO_PARALLEL = 3;
 /** 파일 전송은 전체 시간 제한 없이, 이 시간 동안 받은 바이트가 없을 때만 끊는다(큰 파일이 느린 망에서 매번 끊기지 않게) */
@@ -54,6 +64,7 @@ export async function listAssets(http: ToolHttp, repo: string, format: string): 
       // 3.98 은 경로 앞에 / 가 붙는다
       const asset = toAsset(a);
       if (format === "maven2" && CHECKSUM_RE.test(asset.path)) continue;
+      if (format === "npm" && !isNpmTarball(asset.path)) continue;
       out.push(asset);
     }
     token = page.continuationToken;
@@ -154,7 +165,9 @@ export function checksumDiff(a: Asset, b: Asset): { field: string; from: string;
 }
 
 const keyOf = (repo: string, path: string) => `asset:${repo}/${path}`;
-const repoOfKey = (key: string) => key.slice("asset:".length, key.indexOf("/"));
+/** asset:·docker: 키의 저장소 이름(저장소 이름에는 / 와 : 가 없다) */
+const repoOfKey = (key: string) => key.slice(key.indexOf(":") + 1, key.indexOf("/"));
+const isRepoItemKey = (key: string) => key.startsWith("asset:") || key.startsWith("docker:");
 
 /** 저장소 경로 URL. URL 정규화로 다른 API 경로에 닿지 않게 . .. 조각은 받지 않는다 */
 export function assetUrl(repo: string, path: string) {
@@ -185,8 +198,15 @@ function repoItem(name: string, status: DiffItem["status"], note: string): Entry
 }
 
 async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Payload>[]> {
+  // 설정 항목은 파일 목록과 함께 읽는다. 선택 비교에서는 고른 설정 종류만 읽는다
+  const wantConfig = !only || [...only].some(isConfigKey);
+  const [files, config] = await Promise.all([planFiles(ctx, only), wantConfig ? planConfig(ctx, only) : Promise.resolve([])]);
+  return [...config, ...files];
+}
+
+async function planFiles(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Payload>[]> {
   const wanted = new Set(ctx.pair.repositories);
-  const onlyRepos = only ? new Set([...only].filter((k) => k.startsWith("asset:")).map(repoOfKey)) : null;
+  const onlyRepos = only ? new Set([...only].filter(isRepoItemKey).map(repoOfKey)) : null;
   const [originRepos, destRepos] = await Promise.all([listRepos(ctx.origin), listRepos(ctx.dest)]);
   const originByName = new Map(originRepos.map((r) => [r.name, r]));
   const destByName = new Map(destRepos.map((r) => [r.name, r]));
@@ -208,6 +228,20 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
     // 고른 메타데이터의 디렉터리(와 하위 버전 디렉터리) 항목은 고르지 않았어도 남긴다. 실행기의 hold가 대상에 없는 내용 파일을 보고 메타데이터를 미룬다
     const metaDirs = (onlyPaths ?? []).filter(isMetadata).map(dirOf);
     const keep = (path: string) => only?.has(keyOf(repo.name, path)) || metaDirs.some((d) => !d || path.startsWith(`${d}/`));
+    let blocked: string | undefined;
+    if (!destRepo) blocked = "대상에 같은 이름의 저장소 없음: 저장소 정의(설정·저장소) 항목을 먼저 동기화하세요";
+    else if (!destUsable) blocked = `대상 저장소 유형이 다름: ${destRepo.format}/${destRepo.type}`;
+    else if (!UPLOAD_FORMATS.has(repo.format) && repo.format !== "docker") blocked = `${repo.format} 형식은 자동 업로드를 지원하지 않음(수동 이관)`;
+    if (repo.format === "docker") {
+      // docker는 파일 목록 대신 레지스트리 API(docker 커넥터 주소)로 태그를 비교한다
+      if (!registries(ctx, repo.name)) return [repoItem(repo.name, "missing", NO_REGISTRY)];
+      try {
+        return await planDocker(ctx, repo.name, destUsable, blocked, only);
+      } catch (e) {
+        if (e instanceof ToolError && e.status === STOP_STATUS) throw e;
+        return [repoItem(repo.name, "missing", `이미지 목록을 읽지 못해 비교하지 않음: ${(e as Error).message}`)];
+      }
+    }
     let origin: Asset[];
     let dest: Asset[];
     try {
@@ -223,10 +257,6 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
       if (e instanceof ToolError && e.status === STOP_STATUS) throw e;
       return [repoItem(repo.name, "missing", `파일 목록을 읽지 못해 비교하지 않음: ${(e as Error).message}`)];
     }
-    let blocked: string | undefined;
-    if (!destRepo) blocked = "대상에 같은 이름의 저장소 없음: 대상에 hosted 저장소를 먼저 만드세요";
-    else if (!destUsable) blocked = `대상 저장소 유형이 다름: ${destRepo.format}/${destRepo.type}`;
-    else if (!PUT_FORMATS.has(repo.format)) blocked = `${repo.format} 형식은 자동 업로드를 지원하지 않음(수동 이관)`;
     return pairByKey(origin, dest, (a) => a.path)
       .filter((p) => !only || keep(p.key))
       .map((p): Entry<Payload> => {
@@ -319,14 +349,34 @@ async function checksumOf(ctx: ToolCtx, url: string, maxBytes = Infinity): Promi
   return { path: url, sha1: sha1.digest("hex"), md5: md5.digest("hex") };
 }
 
+/** 쓰기 순서: 설정(nexus-config.ts 순서) → 내용 파일·docker → maven 메타데이터 */
+const writeOrder = (p: Payload) => (p.config ? configOrder(p.config) : isMetadata(p.path) ? 1001 : 1000);
+
+/** npm 패키지(.tgz)를 원본에서 받아 대상 components API로 올리고, 대상 같은 경로의 체크섬이 원본과 같은지 확인한다 */
+async function uploadNpm(ctx: ToolCtx, repo: string, url: string): Promise<{ sha1: string; md5: string }> {
+  const src = (await ctx.origin.request("GET", url, { timeoutMs: SMALL_FILE_TIMEOUT_MS }))!;
+  const bytes = new Uint8Array(await src.arrayBuffer());
+  const sums = { sha1: createHash("sha1").update(bytes).digest("hex"), md5: createHash("md5").update(bytes).digest("hex") };
+  const form = new FormData();
+  // 파일 이름은 .tgz 로 끝나야 받는다(05-copy.sh 와 같음). 경로는 Nexus가 tgz 안의 package.json 으로 정한다
+  form.append("npm.asset", new Blob([bytes]), "package.tgz");
+  await ctx.dest.request("POST", `/service/rest/v1/components?repository=${encodeURIComponent(repo)}`, { body: form, timeoutMs: SMALL_FILE_TIMEOUT_MS });
+  const now = await checksumOf(ctx, url);
+  if (!now) throw new Error("업로드 후 대상 같은 경로에 파일이 없음(tgz 안 package.json 의 이름·버전이 경로와 다를 수 있음)");
+  if (now.sha1 !== sums.sha1) throw new Error(`업로드 후 대상 체크섬(${now.sha1!.slice(0, 12)})이 원본(${sums.sha1.slice(0, 12)})과 다름`);
+  return sums;
+}
+
 async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
-  const sorted = [...entries].sort((a, b) => Number(isMetadata(a.payload.path)) - Number(isMetadata(b.payload.path)));
+  const sorted = [...entries].sort((a, b) => writeOrder(a.payload) - writeOrder(b.payload));
   // 대상에 없던 내용 파일을 올리지 못한 디렉터리(과 그 상위)의 메타데이터는 올리지 않는다. 없는 버전을 가리키게 되기 때문이다.
   // 이미 있던 파일의 덮어쓰기 실패(재배포 금지 등)는 그 버전이 대상에 있으므로 메타데이터를 막지 않는다
   // 키는 저장소를 포함한 범위(scopeOf). 다른 저장소의 같은 경로 메타데이터는 막지 않는다
   const failedDirs: string[] = [];
   const write = async (entry: Entry<Payload>) => {
     const { item, payload: p } = entry;
+    if (p.config) return writeConfig(ctx, entry as Entry<Payload & { config: ConfigInfo }>);
+    if (p.docker) return writeDocker(ctx, entry as Entry<Payload & { format: string; docker: DockerInfo }>);
     // 화면 상단과 표에 지금 쓰는 파일을 보여 준다
     reportRun(0, `${p.repo} · ${p.path}`, item.key);
     const url = assetUrl(p.repo, p.path);
@@ -356,6 +406,19 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
       }
     }
     let sums: { sha1: string; md5: string };
+    if (p.format === "npm") {
+      try {
+        sums = await uploadNpm(ctx, p.repo, url);
+      } catch (e) {
+        if (e instanceof ToolError && e.status === 400 && item.status === "different") {
+          e.message += " (저장소 쓰기 정책이 덮어쓰기를 막았을 수 있음: Deployment policy를 Allow redeploy로 바꾸거나 수동 처리)";
+        }
+        throw e;
+      }
+      const snap = { sha1: p.has?.sha1 ? sums.sha1 : "", md5: p.has?.md5 ? sums.md5 : "" };
+      entry.after = { origin: snap, dest: snap };
+      return item.status === "missing" ? "업로드" : "덮어씀";
+    }
     // 받은 바이트가 IDLE_MS 동안 없을 때만 끊는다. 보낸 크기는 상단 상태 줄에 보여 준다
     const idle = new AbortController();
     let last = Date.now();
@@ -406,23 +469,28 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     entry.after = { origin: snap, dest: destSnap };
     return item.status === "missing" ? "업로드" : "덮어씀";
   };
-  return eachEntry(
+  const written: Written[] = [];
+  const results = await eachEntry(
     sorted,
     stopOnAuthError(
       async (entry) => {
         try {
-          return await write(entry);
+          const action = await write(entry);
+          if (entry.payload.format === "maven2" && !entry.payload.docker) written.push({ repo: entry.payload.repo, path: entry.payload.path });
+          return action;
         } catch (e) {
           // 대상에 없던 내용 파일이 어떤 이유로든(쓰기 직전 확인 포함) 올라가지 못하면 그 디렉터리의 메타데이터를 막는다
-          if (!isMetadata(entry.payload.path) && entry.item.status === "missing") failedDirs.push(scopeOf(entry.payload.repo, dirOf(entry.payload.path)));
+          if (!entry.payload.docker && !entry.payload.config && !isMetadata(entry.payload.path) && entry.item.status === "missing") failedDirs.push(scopeOf(entry.payload.repo, dirOf(entry.payload.path)));
           throw e;
         }
       },
-      // 403은 같은 저장소의 남은 항목만 막는다
+      // 403은 같은 저장소(설정은 같은 설정 종류)의 남은 항목만 막는다
       (e) => e.payload.repo,
     ),
     () => ctx.run && ctx.run.progress++,
   );
+  // SNAPSHOT 을 올렸는데 메타데이터를 맞추지 못한 버전은 대상에서 재빌드 태스크를 돌린다(결과는 버전마다 한 줄 덧붙임)
+  return [...results, ...(await rebuildSnapshots(ctx, written))];
 }
 
 /**
@@ -434,7 +502,7 @@ function hold(chosen: Entry<Payload>[], planned: Entry<Payload>[]): Entry<Payloa
   const picked = new Set(chosen);
   const pending = new Set<string>();
   for (const e of planned) {
-    if (picked.has(e) || e.item.status !== "missing" || !e.item.syncable || e.item.conflict || !e.payload.path || isMetadata(e.payload.path)) continue;
+    if (picked.has(e) || e.payload.docker || e.item.status !== "missing" || !e.item.syncable || e.item.conflict || !e.payload.path || isMetadata(e.payload.path)) continue;
     // 디렉터리와 그 상위를 모두 넣어, 메타데이터 디렉터리 아래 어디든 남은 파일이 있는지 한 번에 찾는다
     for (let d = dirOf(e.payload.path); ; d = dirOf(d)) {
       const k = scopeOf(e.payload.repo, d);
@@ -455,7 +523,7 @@ export async function testNexus(http: ToolHttp) {
   const server = res.headers.get("server") ?? "";
   const hosted = repos.filter((r) => r.type === "hosted");
   const warnings: string[] = [];
-  const unsupported = hosted.filter((r) => !PUT_FORMATS.has(r.format)).map((r) => `${r.name}(${r.format})`);
+  const unsupported = hosted.filter((r) => !UPLOAD_FORMATS.has(r.format) && r.format !== "docker").map((r) => `${r.name}(${r.format})`);
   if (unsupported.length) warnings.push(`자동 업로드 미지원 형식 저장소: ${unsupported.join(", ")}`);
   // 3.77+ CE 는 EULA 동의 전에는 /repository 읽기·쓰기가 403 이다. 동의 API 가 없는 버전은 404
   const eula = await http.request("GET", "/service/rest/v1/system/eula", { allow404: true, headers: { Accept: "application/json" } }).catch(() => null);

@@ -270,3 +270,46 @@
 - 가장 심각한 것: 스위치를 꺼도 진행 중 프로젝트의 LFS·push 계속, Nexus 메타데이터만 고르거나 내용 파일 확인이 실패해도 메타데이터 업로드, 이슈 iid가 버려지면 매 회차 중복 생성, 차단된 사용자가 활성 계정으로 생성, 확인창의 삭제 미표시
 - 정적 검사·단위 테스트: tsc·lint 통과, `npm test` 29파일 258건 통과. 새 테스트 `api-guards`·`git-stop`·`kinds-guards`, 기존 `repos-apply`·`issues-mrs`·`diff-core`·`tools-sync`·`tools-auth`·`stale-diff`·`sync-safety`·`git-case-collision` 보강
 - 확인하지 못한 것: 로컬 GitLab 쌍이 내려가 있어 GitLab 동작에 기대는 수정(sudo 시 iid·created_at 무시, 만료 SSH 키 거부)은 방어적으로만 고침. 화면 변경(확인창 경고·최근 실행·재시작 안내)은 브라우저 미확인. e2e·tools-e2e 미실행
+
+## 배포 키 동기화 추가 (2026-12-19)
+- 새 종류 `deploy_keys`(`lib/kinds/deploy-keys.ts`). `scopedKind`에 `projectOnly`·`titleOf`·`ignore`를 더해 재사용함
+- 단위 테스트 `tests/deploy-keys.test.ts` 11건(가짜 GitLab)
+  - 지문: 공식 문서 예시 키의 `fingerprint_sha256`과 일치, 주석·공백 무시, 해석 불가 시 GitLab 지문 사용, 만료 판정, 선택 동기화 범위
+  - 비교: 지문 짝 맞춤, 제목·can_push 차이 "다름", 만료 원본 키 제외, 대상 전용 "대상에만"(쓰기 불가), 그룹 범위 미조회, 대상 프로젝트 없음·대상 키 만료 시 동기화 불가
+  - 쓰기: 신규 POST 본문, 기존 키 연결 응답이 다르면 PUT, POST 400 → `/keys?fingerprint` → enable → PUT, 사용자 SSH 키면 실패, 다름은 PUT만
+- 전체: vitest 30파일 269건 통과, `tsc --noEmit`·`npm run lint` 통과
+- e2e(`scripts/e2e.mjs`)에 배포 키 생성·변경 감지·증분·역방향 시나리오를 추가했으나 로컬 GitLab 쌍이 내려가 있어 실행하지 않음. 실제 17.1 CE·19.5 EE에서의 enable 경로(접근 불가 프로젝트의 키)는 미검증
+
+## Nexus docker 저장소 동기화 추가 (2026-12-19)
+- `lib/tools/nexus-docker.ts`: 레지스트리 v2 API로 태그 단위 비교·스트림 복사. 설정 `dockerRegistries`, 설정 화면 행 추가
+- 단위 테스트 `tests/nexus-docker.test.ts` 14건(node http 가짜 레지스트리)
+  - 비교: missing·same·different·extra, 목록 Link 페이지네이션(페이지 2건), 크기(config + 레이어), 기준선 없는 다름 충돌, 주소 미설정 안내, 비교 중 401은 저장소 안내 항목
+  - OCI: Content-Type이 docker v2여도 본문 mediaType으로 판정해 쓸 수 없음, 선택해도 대상 쓰기 요청 없음
+  - 복사: 대상에 있는 blob 건너뜀, 업로드 PUT이 Content-Length로 감(chunked 아님), 절대 Location 처리, 매니페스트 바이트·mediaType 일치, manifest list 하위 먼저, Bearer 토큰 받기(결과에 토큰 없음), 쓰는 도중 401 → 남은 항목 미요청, 쓰기 직전 대상 태그 생김 → 덮어쓰지 않음, 같은 호스트 리다이렉트 따라감·다른 호스트 거부, 405 → PATCH 방식, 전송 중 스위치 끄기 → 2건 중단
+  - 설정: 계정 든 주소·http(s) 아님·저장소 이름 겹침 거부, 주소 추가·변경 시 비밀번호 재입력
+- 전체: vitest 31파일 283건 통과, `tsc --noEmit`·`npm run lint` 통과
+- 확인하지 못한 것: 로컬 Nexus docker 컨테이너가 떠 있지 않아 실제 3.18.1 → 3.98.1 복사 미실행(Bearer realm 응답 형식, HEAD의 digest 헤더, 3.18.1 manifest list 응답, 대용량 blob 전송 시간)
+
+## Jenkins 플러그인·노드·뷰·컷오버 점검 추가 (2026-12-19)
+- `lib/tools/jenkins-extra.ts`: 플러그인(업데이트 센터 설치 요청)·고정 에이전트 노드·최상위 뷰 비교·동기화와 컷오버 점검(실행 중 빌드·재시작 필요) 안내. `jenkins.ts`가 플러그인 → 노드 → job → 뷰 순서로 묶음
+- Jenkins API 확인: 코어 소스(GitHub `jenkinsci/jenkins`)로 `installNecessaryPlugins`(302 응답, 업데이트 센터에 없으면 경고 로그만 남기고 건너뜀), 업데이트 센터 작업 내보내기 필드(`jobs[id,errorMessage,plugin,status[type]]`, `restartRequiredForCompletion`), `createView`(XML 200), 뷰·노드 `config.xml` POST(유형이 다르면 거부), `/computer/createItem` XML 생성(PR #11229, 2.346에는 없음), `doDoCreateItem`(302), `busyExecutors`, credentials 플러그인 `DomainWrapper.credentials[id]` 확인
+- 추정(실서버 미확인): `doCreateItem` 폼 JSON 형식(python-jenkins와 같은 최소 JNLP 에이전트), DumbSlave의 config.xml 루트가 `<slave>`, 시스템 자격증명 경로 `/credentials/store/system/domain/_`, 옛 Jenkins가 XML 노드 생성 요청에 400 또는 무응답으로 답함, #11229가 들어간 첫 버전(2.580.2 포함 여부)
+- 단위 테스트 `tests/jenkins-extra.test.ts` 11건(node http 가짜 Jenkins 2대, 실제 `ToolHttp` 사용)
+  - 비교: 버전 낮음·없음만 동기화 가능, 대상이 높음·대상에만 있음·원본 비활성은 쓰지 않음, 낮음은 기준선 없음 충돌 아님, 기본 노드·All 뷰 제외, 클라우드 노드 생성 불가, 대상에 없는 노드 자격증명 ID 비고, 컷오버 점검 실행 중 빌드(Pipeline 포함), 재시작 대기 플러그인은 다시 요청하지 않음
+  - 쓰기: 플러그인 → 노드 → job → 뷰 순서, 재시작 요청 없음·"대상 재시작 필요" 표시, 설치 실패 사유(`errorMessage`)·작업 없음(업데이트 센터에 없음) 실패, 옛 Jenkins 노드 생성 대체 경로, 비교 이후 대상 뷰 변경 시 쓰지 않음, 선택 동기화가 job 목록을 읽지 않음, 401 뒤 남은 노드·뷰 미요청, 동기화 스위치 꺼짐 거부, 버전 비교·루트 요소·자격증명 참조
+- `scripts/tools-e2e/run.mjs`: Jenkins 시드 비교·동기화 시나리오(7a·7b·7d·7e)가 `job:` 항목만 보도록 좁힘(새 항목 유형이 섞여 깨지지 않게). tools-e2e는 미실행
+- 전체: vitest 32파일 294건 통과, `tsc --noEmit`·`npm run lint` 통과
+- 실서버 확인 필요: 대상(AWS)이 업데이트 센터에 나갈 수 없을 때 실제 작업 상태(작업이 생기지 않는지, Failure인지), 2.580.2의 `/computer/createItem` XML 지원 여부, 2.346 `doCreateItem` 폼 생성, 플러그인 설치 60초 대기와 실행 시간 예산(20분)의 균형
+
+## Nexus npm·SNAPSHOT 메타데이터·설정 항목 동기화 추가 (2026-12-19)
+- `lib/tools/nexus.ts`(npm `.tgz` 비교·components API 업로드·업로드 후 SHA-1 확인), `lib/tools/nexus-rebuild.ts`(SNAPSHOT 메타데이터 재빌드 태스크), `lib/tools/nexus-config.ts`(저장소 정의·privilege·역할·로컬 사용자·realm·익명 접근). 연결 설정에 신규 사용자 초기 비밀번호 추가
+- Nexus REST 확인: help.sonatype.com Tasks API(`POST /v1/tasks`는 3.70 신규·Pro 절에 있음, `?type=` 필터, `/run` 204), Context7 `sonatype/nexus-public`(roles·privileges application·wildcard·script·realms active·anonymous·ApiUser 필드), terraform-provider-nexus 문서(repository-view·admin·content-selector privilege 필드). 3.98에서 `POST /v1/tasks`가 되는 것은 저장소의 backup-restore 스크립트 로컬 검증 기록 기준
+- 추정(실서버 미확인): `/v1/repositorySettings` 응답 모양, 3.18.1 ExtDirect `coreui_Privilege` properties 키(format·repository·actions 쉼표 문자열·script는 name), `coreui_RealmSettings`·`coreui_AnonymousSettings` read 응답, 3.98 REST privilege actions 대문자 배열, 대문자 writePolicy 허용(04-config.sh 로컬 통과 기록)
+- 단위 테스트 `tests/nexus-config.test.ts` 11건(node http 가짜 Nexus 3.18.1·3.98 2대, 실제 `ToolHttp` 사용)
+  - 비교: 3.18.1 원본은 ExtDirect read로 읽음(원본 요청은 GET·ExtDirect read뿐), 기본 제공 privilege·역할·admin·LDAP 사용자 제외, 초기 비밀번호 없으면 신규 사용자 동기화 불가, realm은 원본에만 활성인 것만 차이, 대상 blob store 없음·같은 이름 다른 유형 쓸 수 없음, 역방향 쓰기 불가
+  - 쓰기: 전체 동기화 순서(저장소 hosted→proxy→group → privilege → 역할 → 사용자), 다시 비교 시 동일, 결과에 초기 비밀번호·토큰 없음, realm 대상 목록 뒤에 추가(대상 것 유지)·익명 접근 갱신, 기존 사용자 PUT에 비밀번호 없음, 비교 이후 대상 역할 변경 시 쓰지 않음
+  - npm: `.tgz`만 비교, components API 업로드·대상 내용 일치, 패키지 경로가 다르면 실패
+  - SNAPSHOT: 메타데이터를 함께 옮기면 태스크 없음, 파일만이면 GAV 범위 태스크 생성·실행·삭제(`remaining` 0 유지), 태스크 생성 REST 405면 수동 안내 실패
+- 기존 테스트: `tests/nexus-docker.test.ts`·`tests/tools-sync.test.ts`의 항목 목록 비교에서 설정 항목(가짜 서버라 읽기 실패 안내)을 빼도록 고침. `scripts/tools-e2e/run.mjs` 시나리오 13(설정 범위 제외·12에서 만든 저장소 허용)·14(npm 동기화)를 고침(tools-e2e 미실행)
+- 전체: vitest 33파일 305건 통과, `tsc --noEmit`·`npm run lint` 통과
+- 실서버 확인 필요: 위 추정 항목, 3.18.1 ExtDirect가 Basic 인증만으로 응답하는지(CSRF 토큰 요구 여부), 3.98 CE에서 태스크 생성·삭제 REST, 큰 npm tgz(메모리에 올림), 재빌드한 메타데이터가 다음 비교에서 "다름"으로 보이는 영향

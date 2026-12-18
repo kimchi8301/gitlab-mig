@@ -8,13 +8,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/client";
-import type { PublicConfig, Side, Tool, ToolPairPublic } from "@/lib/types";
+import type { DockerRegistry, PublicConfig, Side, Tool, ToolPairPublic } from "@/lib/types";
 
 type Draft = {
   name: string;
   source: { url: string; user: string; token: string };
   target: { url: string; user: string; token: string };
   repositories: string;
+  dockerRegistries: DockerRegistry[];
+  /** Nexus 신규 사용자 초기 비밀번호. 비우면 저장된 값 유지 */
+  newUserPassword: string;
 };
 
 const INFO: Record<Tool, { title: string; description: string; token: string; placeholder: Record<Side, string> }> = {
@@ -37,6 +40,8 @@ const toDraft = (p: ToolPairPublic): Draft => ({
   source: { url: p.source.url, user: p.source.user, token: "" },
   target: { url: p.target.url, user: p.target.user, token: "" },
   repositories: p.repositories.join(", "),
+  dockerRegistries: p.dockerRegistries,
+  newUserPassword: "",
 });
 
 /** 도구 연결 쌍 편집. GitLab 설정과 따로 저장한다 */
@@ -60,10 +65,12 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
             source: d.source,
             target: d.target,
             repositories: d.repositories.split(/[,\s]+/).filter(Boolean),
+            dockerRegistries: d.dockerRegistries,
+            ...(tool === "nexus" ? { newUserPassword: d.newUserPassword } : {}),
           })),
         },
       });
-      setDrafts((ds) => ds.map((d) => ({ ...d, source: { ...d.source, token: "" }, target: { ...d.target, token: "" } })));
+      setDrafts((ds) => ds.map((d) => ({ ...d, source: { ...d.source, token: "" }, target: { ...d.target, token: "" }, newUserPassword: "" })));
       toast.success(`${info.title}을 저장했습니다.`);
       onSaved();
     } catch (e) {
@@ -78,8 +85,10 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
       <CardHeader>
         <CardTitle className="text-base">{info.title}</CardTitle>
         <CardDescription>
-          {info.description} 사용자·토큰·자격증명 저장소는 동기화하지 않습니다
-          {tool === "jenkins" ? "(job 설정 안의 암호화 값은 설정 일부로 옮김)" : ""}.
+          {info.description}{" "}
+          {tool === "jenkins"
+            ? "사용자·토큰·자격증명 저장소는 동기화하지 않습니다(job 설정 안의 암호화 값은 설정 일부로 옮김)."
+            : "저장소 정의·privilege·역할·로컬 사용자·realm·익명 접근은 설정 항목으로 맞춥니다. 토큰과 비밀번호는 옮기지 않습니다."}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -148,6 +157,59 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
                   value={d.repositories}
                   onChange={(e) => update(i, (x) => ({ ...x, repositories: e.target.value }))}
                 />
+                <span className="mt-2 text-xs">docker 저장소 레지스트리 주소 (docker 커넥터, 계정은 위 Nexus 계정을 씀. 추가·변경하면 비밀번호 다시 입력)</span>
+                {d.dockerRegistries.map((r, k) => {
+                  const setReg = (patch: Partial<DockerRegistry>) =>
+                    update(i, (x) => ({ ...x, dockerRegistries: x.dockerRegistries.map((y, j) => (j === k ? { ...y, ...patch } : y)) }));
+                  return (
+                    <div key={k} className="grid items-center gap-2 md:grid-cols-[10rem_1fr_1fr_auto]">
+                      <Input aria-label={`${d.name || i + 1} docker ${k + 1} 저장소`} placeholder="docker-hosted" value={r.repo} onChange={(e) => setReg({ repo: e.target.value })} />
+                      <Input
+                        aria-label={`${d.name || i + 1} docker ${k + 1} source 레지스트리`}
+                        type="url"
+                        placeholder="source http://nexus.internal:8083"
+                        value={r.source}
+                        onChange={(e) => setReg({ source: e.target.value })}
+                      />
+                      <Input
+                        aria-label={`${d.name || i + 1} docker ${k + 1} target 레지스트리`}
+                        type="url"
+                        placeholder="target https://docker.example.com"
+                        value={r.target}
+                        onChange={(e) => setReg({ target: e.target.value })}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`docker 레지스트리 ${k + 1} 삭제`}
+                        onClick={() => update(i, (x) => ({ ...x, dockerRegistries: x.dockerRegistries.filter((_, j) => j !== k) }))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  );
+                })}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={() => update(i, (x) => ({ ...x, dockerRegistries: [...x.dockerRegistries, { repo: "", source: "", target: "" }] }))}
+                >
+                  <Plus /> docker 저장소 추가
+                </Button>
+                <Label htmlFor={`${tool}-${i}-newpw`} className="mt-2 text-xs">
+                  신규 사용자 초기 비밀번호 (대상에 없는 로컬 사용자를 만들 때만 씀. 없으면 사용자 생성은 동기화 불가, target URL을 바꾸면 다시 입력)
+                </Label>
+                <Input
+                  id={`${tool}-${i}-newpw`}
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={saved(d.name)?.newUserPasswordSet ? "저장됨 — 바꿀 때만 입력" : "초기 비밀번호"}
+                  value={d.newUserPassword}
+                  onChange={(e) => update(i, (x) => ({ ...x, newUserPassword: e.target.value }))}
+                />
               </div>
             )}
           </div>
@@ -160,7 +222,7 @@ export function ToolSettings({ tool, pairs, onSaved }: { tool: Tool; pairs: Tool
             onClick={() =>
               setDrafts([
                 ...drafts,
-                { name: "", source: { url: "", user: "", token: "" }, target: { url: "", user: "", token: "" }, repositories: "" },
+                { name: "", source: { url: "", user: "", token: "" }, target: { url: "", user: "", token: "" }, repositories: "", dockerRegistries: [], newUserPassword: "" },
               ])
             }
           >

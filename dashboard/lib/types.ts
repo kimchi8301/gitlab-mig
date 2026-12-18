@@ -42,11 +42,12 @@ export const KINDS = [
   "issues",
   "mrs",
   "variables",
+  "deploy_keys",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** 앞 단계가 끝나야 뒤 단계가 되는 순서 (README의 권장 동기화 순서와 같다). 자동 동기화가 이 순서로 돈다 */
-export const SYNC_ORDER: Kind[] = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables"];
+export const SYNC_ORDER: Kind[] = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables", "deploy_keys"];
 
 /** GitLab 밖의 이관 도구. 그룹 매핑 대신 도구별 연결 쌍(ToolPair) 단위로 비교·동기화한다(lib/tools) */
 export const TOOLS = ["jenkins", "nexus"] as const;
@@ -64,6 +65,7 @@ export const KIND_LABELS: Record<AnyKind, string> = {
   issues: "이슈",
   mrs: "MR",
   variables: "CI/CD 변수",
+  deploy_keys: "배포 키",
   jenkins: "Jenkins job",
   nexus: "Nexus 파일",
 };
@@ -102,6 +104,8 @@ export type Options = {
 
 /** 도구 한쪽 연결. token은 Jenkins API 토큰 또는 Nexus 비밀번호(사용자 토큰) */
 export type ToolEndpoint = { url: string; user: string; token: string };
+/** Nexus docker hosted 저장소 하나의 레지스트리 주소(docker 커넥터, 예: http://host:8083). 인증은 연결 쌍의 Nexus 계정을 쓴다 */
+export type DockerRegistry = { repo: string; source: string; target: string };
 
 /** 도구 연결 쌍. Jenkins는 환경별(dev·stg·prod)로 여러 개를 둘 수 있다 */
 export type ToolPair = {
@@ -110,6 +114,10 @@ export type ToolPair = {
   target: ToolEndpoint;
   /** Nexus 전용: 비교할 hosted 저장소 이름. 비어 있으면 hosted 저장소 전체 */
   repositories: string[];
+  /** Nexus 전용: docker 저장소별 레지스트리 주소. 없는 저장소는 동기화 불가 안내 항목으로 보인다 */
+  dockerRegistries?: DockerRegistry[];
+  /** Nexus 전용: 대상에 새로 만드는 로컬 사용자의 초기 비밀번호(비밀번호는 옮길 수 없음). 저장만 하고 응답에 내려주지 않는다 */
+  newUserPassword?: string;
 };
 
 export type ToolEndpointPublic = { url: string; user: string; tokenSet: boolean; tokenHint: string };
@@ -118,6 +126,9 @@ export type ToolPairPublic = {
   source: ToolEndpointPublic;
   target: ToolEndpointPublic;
   repositories: string[];
+  dockerRegistries: DockerRegistry[];
+  /** Nexus 신규 사용자 초기 비밀번호가 저장돼 있는지(값은 내려주지 않음) */
+  newUserPasswordSet: boolean;
 };
 
 export const AUTO_SCOPES = ["mappings", "all"] as const;

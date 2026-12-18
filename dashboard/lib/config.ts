@@ -5,6 +5,7 @@ import {
   KINDS,
   MAX_INTERVAL_MINUTES,
   TOOLS,
+  type DockerRegistry,
   type GroupMapping,
   type Options,
   type PublicConfig,
@@ -160,7 +161,20 @@ export type ToolPairInput = {
   source: { url: string; user: string; token?: string };
   target: { url: string; user: string; token?: string };
   repositories?: string[];
+  dockerRegistries?: { repo: string; source: string; target: string }[];
+  /** Nexus 신규 사용자 초기 비밀번호. 비우면 기존 값을 유지한다(target URL을 바꾸면 지운다) */
+  newUserPassword?: string;
 };
+
+/** 도구 URL 공통 검사: http(s), 계정·비밀번호 없음. 문구에 URL을 넣지 않는다(계정·비밀번호가 오류·이력에 남지 않게) */
+function checkToolUrl(raw: unknown, label: string): string {
+  const url = String(raw ?? "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(url)) throw new Error(`${label} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
+  const parsed = URL.parse(url);
+  if (!parsed) throw new Error(`${label} URL 형식이 올바르지 않습니다.`);
+  if (parsed.username || parsed.password) throw new Error(`${label} URL에 계정·비밀번호를 넣을 수 없습니다. 계정·토큰 칸에 따로 입력하세요.`);
+  return url;
+}
 
 /**
  * 도구 연결 쌍 목록을 통째로 바꾼다. 같은 이름의 기존 쌍이 있으면 비운 토큰은 그 값을 유지하되,
@@ -178,15 +192,12 @@ export function saveToolPairs(tool: Tool, input: ToolPairInput[]): Config {
     if (names.has(name)) throw new Error(`연결 이름이 겹칩니다: ${name}`);
     names.add(name);
     const old = prev[tool].find((o) => o.name === name);
+    const dockerRegistries = tool === "nexus" ? checkDockerRegistries(name, p.dockerRegistries) : [];
     const side = (s: Side): ToolEndpoint => {
-      const url = String(p[s]?.url ?? "").trim().replace(/\/+$/, "");
+      // URL에 계정·비밀번호를 넣으면 오류 문구·이력·응답에 그대로 남는다. 문구에도 URL을 넣지 않는다
+      const url = checkToolUrl(p[s]?.url, `${name} ${s}`);
       const user = String(p[s]?.user ?? "").trim();
       const token = String(p[s]?.token ?? "").trim();
-      if (!/^https?:\/\//.test(url)) throw new Error(`${name} ${s} URL은 http:// 또는 https:// 로 시작해야 합니다.`);
-      // URL에 계정·비밀번호를 넣으면 오류 문구·이력·응답에 그대로 남는다. 문구에도 URL을 넣지 않는다
-      const parsed = URL.parse(url);
-      if (!parsed) throw new Error(`${name} ${s} URL 형식이 올바르지 않습니다.`);
-      if (parsed.username || parsed.password) throw new Error(`${name} ${s} URL에 계정·비밀번호를 넣을 수 없습니다. 계정·토큰 칸에 따로 입력하세요.`);
       if (!user) throw new Error(`${name} ${s} 계정을 입력하세요.`);
       const prevSide = old?.[s];
       if (token) return { url, user, token };
@@ -194,13 +205,40 @@ export function saveToolPairs(tool: Tool, input: ToolPairInput[]): Config {
       if (prevSide.url !== url || prevSide.user !== user) {
         throw new Error(`${name} ${s} URL·계정을 바꾸려면 토큰(비밀번호)을 다시 입력해야 합니다.`);
       }
+      // 레지스트리 주소도 저장된 계정을 보내는 곳이라, 새 주소가 생기면 토큰을 다시 받는다
+      const known = new Set((old?.dockerRegistries ?? []).map((r) => r[s]));
+      if (dockerRegistries.some((r) => !known.has(r[s]))) {
+        throw new Error(`${name} ${s} docker 레지스트리 주소를 바꾸거나 추가하려면 토큰(비밀번호)을 다시 입력해야 합니다.`);
+      }
       return { url, user, token: prevSide.token };
     };
     const repositories = tool === "nexus" ? [...new Set((p.repositories ?? []).map((r) => String(r).trim()).filter(Boolean))] : [];
-    return { name, source: side("source"), target: side("target"), repositories };
+    const pair: ToolPair = { name, source: side("source"), target: side("target"), repositories };
+    if (dockerRegistries.length) pair.dockerRegistries = dockerRegistries;
+    if (tool === "nexus") {
+      // 저장된 초기 비밀번호가 다른 대상 서버로 가지 않게, target URL이 바뀌면 다시 입력받는다
+      const pw = typeof p.newUserPassword === "string" && p.newUserPassword ? p.newUserPassword : old?.target.url === pair.target.url ? old?.newUserPassword : undefined;
+      if (pw) pair.newUserPassword = pw;
+    }
+    return pair;
   });
   write({ ...prev, [tool]: pairs });
   return loadConfig();
+}
+
+/** docker 저장소별 레지스트리 주소 검사. 저장소 이름은 겹치지 않아야 하고 source·target 주소가 모두 있어야 한다 */
+function checkDockerRegistries(name: string, input: ToolPairInput["dockerRegistries"]): DockerRegistry[] {
+  if (input !== undefined && !Array.isArray(input)) throw new Error(`${name} docker 레지스트리 목록은 배열이어야 합니다.`);
+  const repos = new Set<string>();
+  return (input ?? [])
+    .filter((r) => String(r?.repo ?? "").trim() || String(r?.source ?? "").trim() || String(r?.target ?? "").trim())
+    .map((r) => {
+      const repo = String(r.repo ?? "").trim();
+      if (!repo) throw new Error(`${name} docker 레지스트리의 저장소 이름을 입력하세요.`);
+      if (repos.has(repo)) throw new Error(`${name} docker 저장소 이름이 겹칩니다: ${repo}`);
+      repos.add(repo);
+      return { repo, source: checkToolUrl(r.source, `${name} ${repo} source 레지스트리`), target: checkToolUrl(r.target, `${name} ${repo} target 레지스트리`) };
+    });
 }
 
 export function publicConfig(cfg: Config): PublicConfig {
@@ -228,4 +266,6 @@ const publicPair = (p: ToolPair) => ({
   source: publicEndpoint(p.source),
   target: publicEndpoint(p.target),
   repositories: p.repositories,
+  dockerRegistries: p.dockerRegistries ?? [],
+  newUserPasswordSet: !!p.newUserPassword,
 });

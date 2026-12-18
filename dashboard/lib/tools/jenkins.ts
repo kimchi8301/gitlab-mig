@@ -5,6 +5,7 @@ import { reportRun } from "../lanes";
 import type { Change, DiffItem, SyncResult } from "../types";
 import type { ToolCtx, ToolModule } from "./context";
 import { stopOnAuthError, type ToolHttp } from "./http";
+import { applyExtra, planExtras, type ExtraPayload } from "./jenkins-extra";
 import { credentialIds, FOLDER_CLASS, firstDiff, jobPrefix, keepDestCredentials, maskSecretLine, normalizeConfig } from "./jenkins-xml";
 
 /**
@@ -12,6 +13,7 @@ import { credentialIds, FOLDER_CLASS, firstDiff, jobPrefix, keepDestCredentials,
  * - 폴더는 하위까지 따라가고, 멀티브랜치·조직 폴더는 설정만 맞춘다(하위 job은 Jenkins가 스캔으로 만든다)
  * - 사용자·API 토큰·자격증명 저장소는 옮기지 않는다. 폴더·멀티브랜치의 자격증명 저장소는 비교에서 빼고 쓸 때 대상 것을 유지한다
  * - 대상에만 있는 job은 건드리지 않는다
+ * - 플러그인·노드·최상위 뷰와 컷오버 점검 안내는 jenkins-extra.ts. 비교·쓰기 순서는 플러그인 → 노드 → 폴더·job(얕은 깊이부터) → 뷰
  */
 
 type Item = { path: string; cls: string };
@@ -19,7 +21,9 @@ type Item = { path: string; cls: string };
  * planned: 비교 때 본 정규화 설정. 쓰기 직전에 다시 읽어 그 사이 바뀌었으면 쓰지 않는다
  * newParents: 비교 때 대상에 없던 상위 폴더 키(쓰면 함께 만든다)
  */
-type Payload = { path: string; cls: string; originXml: string; planned?: { o: string; d?: string }; newParents?: string[] };
+type JobPayload = { path: string; cls: string; originXml: string; planned?: { o: string; d?: string }; newParents?: string[] };
+type Payload = JobPayload | ExtraPayload;
+const isJob = (e: Entry<Payload>): e is Entry<JobPayload> => !("kind" in e.payload);
 
 const PARALLEL = 6;
 // Tomcat 은 질의 문자열의 대괄호를 그대로 받지 않는다(400) → 인코딩해서 보낸다
@@ -63,14 +67,24 @@ const ancestors = (path: string) => {
   return out;
 };
 
+/**
+ * 실행기가 전체·자동 동기화 상한을 앞에서부터 자르므로, 쓰기 순서(플러그인 → 노드 → job → 뷰)대로 돌려준다.
+ * 선택 동기화(only)는 고른 키의 종류만 읽는다
+ */
 async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Payload>[]> {
+  const jobsWanted = !only || [...only].some((k) => k.startsWith("job:"));
+  const [jobs, extra] = await Promise.all([jobsWanted ? planJobs(ctx, only) : Promise.resolve([]), planExtras(ctx, only)]);
+  return [...extra.info, ...extra.plugins, ...extra.nodes, ...jobs, ...extra.views];
+}
+
+async function planJobs(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<JobPayload>[]> {
   const onlyPaths = only ? [...only].filter((k) => k.startsWith("job:")).map((k) => k.slice("job:".length)) : null;
   const list = (http: ToolHttp) => (onlyPaths ? listOnly(http, onlyPaths) : listItems(http));
   const [origin, dest] = await Promise.all([list(ctx.origin), list(ctx.dest)]);
   const originCls = new Map(origin.map((i) => [i.path, i.cls]));
   const destCls = new Map(dest.map((i) => [i.path, i.cls]));
   const pairs = pairByKey(origin, dest, (i) => i.path).filter((p) => !only || only.has(keyOf(p.key)));
-  return mapLimit(pairs, PARALLEL, async (p): Promise<Entry<Payload>> => {
+  return mapLimit(pairs, PARALLEL, async (p): Promise<Entry<JobPayload>> => {
     const cls = (p.origin ?? p.dest)!.cls;
     // scopeRel은 화면에서 Jenkins 폴더 주소로 여는 데 쓴다
     const base = {
@@ -80,7 +94,7 @@ async function plan(ctx: ToolCtx, only?: ReadonlySet<string>): Promise<Entry<Pay
       title: nameOf(p.key) + (cls === FOLDER_CLASS ? "/" : ""),
       type: shortClass(cls),
     };
-    const payload: Payload = { path: p.key, cls, originXml: "" };
+    const payload: JobPayload = { path: p.key, cls, originXml: "" };
     if (!p.origin) return { item: { ...base, status: "extra", changes: [], syncable: false, note: shortClass(cls) }, payload };
     let originXml: string;
     let destXml: string | null;
@@ -174,8 +188,7 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
   const known = new Map<string, Promise<void>>();
   // 이번 실행에서 쓰지 못한 항목(경로 → 사유). 그 아래 항목이 ensureFolder로 폴더를 만들어 폴더의 쓰기 직전 확인을 우회하지 않게 한다
   const failed = new Map<string, string>();
-  // 403은 같은 최상위 폴더의 남은 항목만 막는다(401은 실행 전체)
-  const write = stopOnAuthError(async (entry: Entry<Payload>) => {
+  const writeJob = async (entry: Entry<JobPayload>) => {
     const { item, payload: p } = entry;
     reportRun(0, item.scope ? `${item.scope} · ${item.title}` : item.title, item.key);
     const badParent = ancestors(p.path).find((a) => failed.has(a));
@@ -209,24 +222,39 @@ async function apply(ctx: ToolCtx, entries: Entry<Payload>[]) {
     const written = await ctx.dest.text(`${jobPrefix(p.path)}/config.xml`, true);
     if (written !== null) entry.after = { origin: { config: p.planned.o }, dest: { config: normalizeConfig(written) } };
     return action;
-  }, (e) => e.payload.path.split("/")[0]);
+  };
+  // 403은 같은 범위(job은 최상위 폴더, 그 밖은 플러그인·노드·뷰 종류별)의 남은 항목만 막는다(401은 실행 전체)
+  const write = stopOnAuthError(
+    (e: Entry<Payload>) => (isJob(e) ? writeJob(e) : applyExtra(ctx, e as Entry<ExtraPayload>)),
+    (e) => (isJob(e) ? e.payload.path.split("/")[0] : `${(e.payload as ExtraPayload).kind}:`),
+  );
+  const results = new Map<Entry<Payload>, SyncResult[]>();
+  const onEach = () => ctx.run && ctx.run.progress++;
+  // 플러그인·노드·뷰는 한 건씩 차례로 쓴다(플러그인은 설치 작업 결과를 기다린다)
+  const inOrder = async (kind: ExtraPayload["kind"]) => {
+    for (const e of entries.filter((x) => !isJob(x) && (x.payload as ExtraPayload).kind === kind)) results.set(e, await eachEntry([e], write, onEach));
+  };
+  // job 설정이 플러그인 클래스를 쓰므로 플러그인을 먼저, 뷰는 job 이름을 담으므로 job 다음에 쓴다
+  await inOrder("plugin");
+  await inOrder("node");
   // 폴더를 먼저 만들도록 얕은 깊이부터 차례로 쓰고, 같은 깊이 안에서는 WRITE_PARALLEL개씩 동시에 쓴다.
   // 항목마다 eachEntry를 따로 불러 중지 스위치·시간 예산·실패 처리는 항목 단위로 그대로 둔다. 결과는 입력 순서로 돌려준다
-  const depth = (e: Entry<Payload>) => e.payload.path.split("/").length;
-  const results = new Map<Entry<Payload>, SyncResult[]>();
-  for (const d of [...new Set(entries.map(depth))].sort((a, b) => a - b)) {
-    const level = entries.filter((e) => depth(e) === d);
-    const done = await mapLimit(level, WRITE_PARALLEL, (e) => eachEntry([e], write, () => ctx.run && ctx.run.progress++));
+  const jobs = entries.filter(isJob);
+  const depth = (e: Entry<JobPayload>) => e.payload.path.split("/").length;
+  for (const d of [...new Set(jobs.map(depth))].sort((a, b) => a - b)) {
+    const level = jobs.filter((e) => depth(e) === d);
+    const done = await mapLimit(level, WRITE_PARALLEL, (e) => eachEntry<Payload>([e], write, onEach));
     level.forEach((e, i) => {
       results.set(e, done[i]);
       // 얕은 깊이부터 쓰므로 하위 항목을 쓰기 전에 상위 실패가 기록된다(중단은 실패가 아니라 세지 않는다)
       for (const r of done[i]) if (!r.ok && r.action !== STOPPED) failed.set(e.payload.path, r.message ?? r.action);
     });
   }
+  await inOrder("view");
   return entries.flatMap((e) => results.get(e) ?? []);
 }
 
-export const jenkins: ToolModule<Payload> = { plan, apply, createsWith: (p) => p.newParents ?? [] };
+export const jenkins: ToolModule<Payload> = { plan, apply, createsWith: (p) => ("kind" in p ? [] : (p.newParents ?? [])) };
 
 /** 설정 화면의 연결 테스트 */
 export async function testJenkins(http: ToolHttp) {

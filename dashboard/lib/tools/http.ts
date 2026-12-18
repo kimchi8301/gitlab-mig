@@ -14,9 +14,13 @@ export class ToolError extends Error {
   }
   /** Jenkins CSRF 보호로 거부됨(403 "No valid crumb"). crumb을 받아 한 번 다시 보낸다 */
   crumbMissing = false;
+  /** 401의 WWW-Authenticate 값(docker 레지스트리 Bearer 토큰 받기용). 오류 문구에는 넣지 않는다 */
+  challenge?: string;
+  /** 3xx의 Location 값. 리다이렉트는 따라가지 않고 호출자가 판단한다(docker blob) */
+  location?: string;
 }
 
-type ReqOpts = {
+export type ReqOpts = {
   body?: BodyInit;
   headers?: Record<string, string>;
   /** 404를 오류 대신 null로 돌려준다 */
@@ -157,6 +161,8 @@ export class ToolHttp {
       const where = path.split("?")[0];
       const err = new ToolError(this.side, res.status, `${this.side} ${method} ${where} → ${res.status} ${text.slice(0, 200)}`);
       err.crumbMissing = res.status === 403 && /crumb/i.test(raw);
+      if (res.status === 401) err.challenge = res.headers.get("www-authenticate") ?? undefined;
+      if (res.status >= 300 && res.status < 400) err.location = res.headers.get("location") ?? undefined;
       throw err;
     }
     return res;

@@ -65,6 +65,7 @@ type DiffItem = {
 | issues | 프로젝트 | iid | title, description, state, labels, assignees, milestone, confidential, due_date, 댓글 | iid 지정 생성/갱신, 댓글 추가 |
 | mrs | 프로젝트 | iid(브랜치 일치 시) → (source_branch, target_branch, title) → 브랜치 쌍이 같고 기준선의 대상 제목이 지금 대상 제목과 같은 MR이 하나뿐이면 그 MR(원본 제목만 바뀐 MR은 새로 만들지 않고 제목 갱신) | title, description, state, labels, assignees, reviewers, milestone, 댓글 | 생성/갱신, 댓글 추가 |
 | variables | 그룹·프로젝트 CI/CD 변수 | 범위 + key + environment_scope | value(다름 여부만), type, protected, masked, raw, description | 있으면 PUT, 없으면 POST |
+| deploy_keys | 프로젝트 배포 키(만료 키 제외) | 범위 + 공개키 SHA256 지문 | title, can_push | 없으면 POST(기존 키 연결 포함, 400이면 지문 조회 후 enable), 다르면 PUT |
 
 ### repos 상태 판정
 | 조건 | 상태 | 표시 |
@@ -93,6 +94,15 @@ type DiffItem = {
 ### 작성자 유지
 `preserveAuthor=true`이고 원본 작성자와 같은 username이 대상에 있으면 `Sudo` 헤더로 그 사용자 명의로 만든다. 실패하면 토큰 사용자 명의로 다시 시도한다. 작성 시각은 `created_at`으로 넘기지만, 작성자가 관리자·프로젝트 소유자가 아니면 GitLab이 무시한다.
 
+### 배포 키 (`lib/kinds/deploy-keys.ts`)
+- 공식 API: `GET·POST /projects/:id/deploy_keys`, `PUT /projects/:id/deploy_keys/:key_id`, `POST /projects/:id/deploy_keys/:key_id/enable`, `GET /keys?fingerprint=`(관리자). 17.x·19.x 공통(docs.gitlab.com/api/deploy_keys, api/keys)
+- 프로젝트는 숫자 id로만 조회함(`%2F` 경로 조회 안 함). 그룹 범위는 읽지 않음(`scopedKind`의 `projectOnly`)
+- 짝 맞춤 키: 공개키 본문(`타입 base64`)으로 계산한 `SHA256:<base64>` 지문. 주석·공백 차이는 무시됨. GitLab의 `fingerprint_sha256`과 같은 값
+- 만료(`expires_at` 지남)된 원본 키는 비교·쓰기 제외, 대상에만 있는 만료 키는 목록에서 뺌. 원본은 유효한데 대상의 같은 키가 만료됐으면 동기화 불가(비고: 대상에서 지우고 다시 동기화). 만료일은 PUT으로 바꿀 수 없음
+- 생성: `POST`(title, key, can_push, expires_at). 토큰 사용자가 접근할 수 있는 같은 키가 인스턴스에 있으면 GitLab이 그 키를 연결함. 접근할 수 없는 다른 프로젝트에 같은 키가 있어 400이면 `GET /keys?fingerprint=`로 키 id를 찾아 `enable`로 연결함. 같은 공개키가 사용자 SSH 키면 실패로 남김
+- 기존 키에 연결된 뒤 제목·can_push가 원본과 다르면 바로 `PUT`으로 맞춤. 제목은 키 단위(인스턴스 공유) 속성이라 같은 키를 쓰는 다른 프로젝트에도 보임
+- 대상에만 있는 키는 지우거나 비활성화하지 않음
+
 ## 6. API
 | 메서드·경로 | 설명 |
 |-------------|------|
@@ -110,7 +120,7 @@ type DiffItem = {
 |------|------|
 | `/` | 연결 상태 카드, 종류별 차이 요약, 전체 비교 |
 | `/repos` | 소스 싱크(브랜치·태그) |
-| `/metadata` | 탭: 하위그룹·사용자·멤버·라벨·마일스톤·이슈·MR·변수 |
+| `/metadata` | 탭: 하위그룹·사용자·멤버·라벨·마일스톤·이슈·MR·변수·배포 키 |
 | `/jenkins` | Jenkins job·폴더 config.xml 비교·동기화(연결 쌍 선택) |
 | `/nexus` | Nexus hosted 저장소 파일 비교·동기화(연결 쌍 선택) |
 | `/history` | 동기화 이력 |
@@ -214,7 +224,7 @@ type DiffItem = {
 ## 12. Jenkins·Nexus 증분 동기화 (`lib/tools/*`)
 백업·복원으로 1차 일괄 전환한 뒤 cutover 전까지 온프레미스(source)의 변경분을 AWS(target)에 계속 맞춘다. cutover 때 온프레미스를 막고 DNS만 바꾼다는 전제다.
 
-- 단위: 그룹 매핑 대신 도구별 연결 쌍(`ToolPair`: 이름, source·target의 URL·계정·토큰). Jenkins는 환경별(dev·stg·prod)로 여러 쌍, Nexus는 보통 1쌍. 저장은 `PUT /api/tools`, 토큰 규칙은 GitLab 연결과 같다(빈 값 유지, URL·계정을 바꾸면 다시 입력).
+- 단위: 그룹 매핑 대신 도구별 연결 쌍(`ToolPair`: 이름, source·target의 URL·계정·토큰). Jenkins는 환경별(dev·stg·prod)로 여러 쌍, Nexus는 보통 1쌍. 저장은 `PUT /api/tools`, 토큰 규칙은 GitLab 연결과 같다(빈 값 유지, URL·계정을 바꾸면 다시 입력). Nexus는 `newUserPassword`(신규 사용자 초기 비밀번호)도 같은 방식으로 저장한다(빈 값 유지, target URL이 바뀌면 지움, 설정 조회는 `newUserPasswordSet`만).
 - 실행기(`lib/tools/index.ts`): 도구 구역(13장)에서 대상 서버 URL 차례로 돌고 `syncEnabled`를 검사한다. 기준선 키는 `도구|쌍 이름|항목 키`, 파일은 도구별 `data/baseline-<도구>.json`(GitLab은 `baseline.json`). 기준선 캐시는 `globalThis`에 두어 스케줄러와 route handler가 같은 값을 본다.
 - 기준선·충돌 규칙(도구)
   - "동일"이면 기준선을 지금 값으로 갱신한다(GitLab 종류도 같음). 옛 기준선이 남아 한쪽만 바뀐 것을 "양쪽에서 수정됨"으로 보는 일을 막는다.
@@ -222,7 +232,7 @@ type DiffItem = {
   - 기준선이 없는 "다름"은 어느 쪽이 바뀐 것인지 알 수 없어 충돌(`기준선 없음: …`)로 두고 전체·자동 동기화에서 뺀다. 화면의 "기준선 없음 N건 선택"으로 확인 후 골라 쓰거나, 이관 직후 형식 차이뿐이면 "현재 상태를 기준선으로"(`POST /api/tools/baseline`, 원격에 쓰지 않음)로 잡는다.
   - 기준선에 대상 값이 있는데 대상에 없으면 "대상에서 삭제됨" 충돌로 두어 다시 만들지 않는다. 대상에서 지운 Jenkins 폴더 아래 원본에서 새로 생긴 job도 "상위 'F'이(가) 대상에서 삭제됨" 충돌로 둔다(선택 동기화에서도 그 폴더를 함께 골라야 씀).
 - 역방향(target → source)은 온프레미스 읽기 전용 원칙에 따라 `keys`로 고른 항목만 쓴다(전체 역방향은 400). 동기화·기준선 요청은 연결 이름(`pair`)도 받아 번호가 가리키는 연결과 다르면 400으로 거부한다.
-- 동기화하지 않는 것: 사용자·API 토큰·자격증명 저장소(Jenkins 폴더·멀티브랜치·조직 폴더의 `FolderCredentialsProperty`), 사용자·역할·토큰·저장소 설정(Nexus). job 설정 안의 암호화 값·원격 트리거 토큰 같은 job 설정 일부는 옮긴다. 대상에만 있는 job·파일은 건드리지 않는다.
+- 동기화하지 않는 것: 사용자·API 토큰·자격증명 저장소(Jenkins 폴더·멀티브랜치·조직 폴더의 `FolderCredentialsProperty`), 비밀번호·토큰·외부(LDAP) 사용자·blob store·콘텐츠 셀렉터·태스크(Nexus). job 설정 안의 암호화 값·원격 트리거 토큰 같은 job 설정 일부는 옮긴다. 대상에만 있는 job·파일은 건드리지 않는다.
 - Jenkins(`jenkins.ts`, `jenkins-xml.ts`)
   - 목록: `/api/json?tree=jobs[name]`(대괄호는 인코딩, Tomcat이 400을 냄)를 폴더(`com.cloudbees.hudson.plugins.folder.Folder`)만 따라 내려간다. 멀티브랜치·조직 폴더는 설정만 맞춘다(하위 job은 스캔으로 생김).
   - 비교: `config.xml`을 정규화해 비교한다. XML 선언, 태그 안의 `plugin="이름@버전"` 속성, 태그 줄의 들여쓰기·한 줄 저장, 빈 요소(`<a></a>`↔`<a/>`), 속성 따옴표, 2.580 재직렬화 문자 참조(`&apos;` `&quot;` `&#13;`↔`&#xd;`) 차이를 없앤다. 글(스크립트 본문)의 들여쓰기·빈 줄은 남긴다. 자격증명 저장소는 비교에서 빼고, 원본 자격증명 ID 중 대상에 없는 것을 비고에 보여준다. 차이는 처음 다른 줄을 보여주며, 비밀값 줄(`{AQAAAB…}`, `<authToken>` 등)은 가린다.
@@ -232,20 +242,50 @@ type DiffItem = {
   - 같은 실행에서 쓰지 못한 폴더 아래 항목은 쓰지 않고 그 사유로 실패 처리한다(하위 job이 폴더를 대신 만들어 폴더의 쓰기 직전 확인을 우회하지 않게).
   - job 설정 안의 암호화 값(`{AQAAAB…}`)은 원본 키로 암호화돼 있다. 홈 복원으로 `secrets/`가 같을 때만 대상에서 풀린다.
   - 인증: 계정 + API 토큰(Basic). API 토큰 요청은 CSRF crumb 없이 쓸 수 있다.
+- Jenkins 플러그인·노드·뷰·컷오버 점검(`jenkins-extra.ts`). 운영자가 `server/03-plugins.sh`·`06-cutover.sh`의 일부를 대시보드에서 하도록 한 것
+  - 키 접두어 `plugin:`·`node:`·`view:`·`info:`(job은 `job:`). `type`은 "플러그인"·"노드"·"뷰"·"점검"이라 화면의 항목 종류 필터에 그대로 나온다.
+  - 순서: 비교 결과와 쓰기 모두 플러그인 → 노드 → 폴더·job(얕은 깊이부터) → 뷰. job 설정이 플러그인 클래스를 쓰고 뷰가 job 이름을 담기 때문이다. 실행 상한(`maxPerRun`)이 비교 결과 앞에서부터 자르므로 이 순서가 상한에도 적용된다. 플러그인·노드·뷰는 한 건씩 차례로 쓴다.
+  - 선택 동기화(`keys`)는 고른 키의 종류만 읽는다(플러그인만 고르면 job 목록을 읽지 않음). 전체 비교에서 플러그인·노드·뷰 목록을 못 읽으면 job 비교를 막지 않고 `info:<종류>` 안내 항목으로 보인다(선택 동기화는 오류로 끝냄).
+  - 플러그인 비교: `GET /pluginManager/api/json?tree=plugins[shortName,version,active]`. 버전은 점·대시·밑줄 조각을 숫자·글자로 나눠 비교한다(근사, Jenkins `VersionNumber`와 다를 수 있음). 대상에 없음·낮음 → 동기화 가능. 대상이 같거나 높음 → "동일"(높으면 비고). 대상에만 있음 → extra. 원본 비활성 → 쓸 수 없음.
+  - 플러그인 기준선: "동일"일 때만 snap(`version`)을 남긴다. "다름"(대상 낮음)은 snap이 없어 기준선 없음 충돌이 되지 않는다(올리기만 하므로 방향이 분명). 설치 성공 뒤 `after`로 기준선을 남겨, 이후 대상에서 지우면 "대상에서 삭제됨" 충돌로 다시 설치하지 않는다.
+  - 플러그인 쓰기: 쓰기 직전 양쪽 목록과 `GET /updateCenter/api/json?tree=restartRequiredForCompletion,jobs[id,errorMessage,plugin[name,version],status[type,success]]`를 다시 읽는다. 원본 버전이 바뀌었으면 실패, 대상이 이미 같거나 높으면(앞 항목의 의존성) 쓰지 않고 성공, 대상 버전이 비교 때와 다르면 실패, 같은 플러그인의 설치 작업이 진행 중·재시작 대기면 다시 요청하지 않는다. 그 밖에는 `POST /pluginManager/installNecessaryPlugins`(본문 `<jenkins><install plugin="이름@버전"/></jenkins>`, 응답 302는 따라가지 않고 접수로 봄)로 요청하고, 새 설치 작업 상태를 2초 간격 최대 60초 확인한다. `Failure`면 `errorMessage`로 실패, 작업이 생기지 않으면(대상 업데이트 센터 목록에 없음) 실패, 시간 안에 끝나지 않으면 "진행 중"으로 성공 처리(기준선 없음). `SuccessButRequiresRestart` 또는 `restartRequiredForCompletion`이면 결과에 "대상 재시작 필요"를 붙이고 재시작은 하지 않는다. Jenkins는 업데이트 센터가 주는 판을 설치하므로 원본 버전과 다를 수 있다(낮으면 결과에 표시).
+  - 비교 때 대상에 같은 플러그인의 설치 작업이 진행 중이거나 재시작 대기면 쓸 수 없음(비고 "재시작 필요")으로 두어 자동 동기화가 매 회차 다시 요청하지 않게 한다.
+  - 노드 비교: `GET /computer/api/json?tree=busyExecutors,computer[displayName,oneOffExecutors[currentExecutable[url]]]`에서 기본 노드(`hudson.model.Hudson$MasterComputer`)를 빼고, `GET /computer/<이름>/config.xml`을 job과 같은 정규화로 비교한다. `_class`나 config.xml 루트 요소가 다르면 쓸 수 없음. 대상에 없는 노드는 루트가 `<slave>`(고정 에이전트 DumbSlave)일 때만 만든다(클라우드 노드는 대상 클라우드 설정으로).
+  - 노드 자격증명: 원본 config.xml의 `<credentialsId>`가 대상 `GET /credentials/store/system/domain/_/api/json?tree=credentials[id]`(ID만 읽음)에 없으면 비고에 적는다. 읽지 못하면 "확인 못 함"으로 적는다. 자격증명 값은 REST로 읽을 수 없어 옮기지 않는다.
+  - 노드 쓰기: 쓰기 직전 양쪽 config.xml 재확인(job과 같음). 없으면 `POST /computer/createItem?name=`(XML 본문, 2025-11 Jenkins 코어 PR #11229로 추가)을 먼저 보내고, 노드가 생기지 않았으면(옛 Jenkins) `POST /computer/doCreateItem`(폼 `name`·`type=hudson.slaves.DumbSlave`·`json`, 기본 JNLP 에이전트, 302는 접수로 봄)으로 만든 뒤 `POST /computer/<이름>/config.xml`로 덮어쓴다. 덮어쓰기가 실패하면 방금 만든 노드를 `doDelete`로 지운다. 있으면 `POST /computer/<이름>/config.xml`(대상은 유형이 같아야 받음).
+  - 뷰: `GET /api/json?tree=views[name]`의 최상위 뷰 중 `hudson.model.AllView`를 뺀다. 폴더 안 뷰는 범위 밖. `GET /view/<이름>/config.xml` 정규화 비교, 없으면 `POST /createView?name=`(application/xml), 다르면 `POST /view/<이름>/config.xml`(대상은 유형이 같아야 받음, 이름은 유지됨). 쓰기 직전 재확인·기준선은 job과 같다.
+  - 403 범위: job은 최상위 폴더, 플러그인·노드·뷰는 종류별. 401은 job을 포함한 실행 전체를 막는다.
+  - 컷오버 점검 `info:cutover`(전체 비교에만): 양쪽 `busyExecutors`와 Pipeline one-off 실행기 수(`06-cutover.sh`와 같은 기준), 대상 `restartRequiredForCompletion`. 실행 중 빌드가 있거나 재시작이 필요하면 "다름", 아니면 "동일". 항상 쓸 수 없음이고 snap이 없어 기준선에 남지 않는다.
 - Nexus(`nexus.ts`)
-  - 대상: 이름이 같은 hosted 저장소(설정의 `repositories`로 좁힘, 비우면 전체). 대상에 저장소가 없거나 형식·유형이 다르면 쓸 수 없음으로 표시한다(저장소는 만들지 않음). 설정에 적은 저장소가 원본에 없거나 hosted가 아니면 비교 전체를 멈추지 않고 `repo:<이름>` 안내 항목으로 보여준다(역방향 비교가 막히지 않게).
+  - 대상: 이름이 같은 hosted 저장소(설정의 `repositories`로 좁힘, 비우면 전체). 대상에 저장소가 없거나 형식·유형이 다르면 파일은 쓸 수 없음으로 표시한다(저장소는 설정 항목 `config:repo/<이름>`으로 만든 뒤 다음 비교에서 씀). 설정에 적은 저장소가 원본에 없거나 hosted가 아니면 비교 전체를 멈추지 않고 `repo:<이름>` 안내 항목으로 보여준다(역방향 비교가 막히지 않게).
   - 목록: `GET /service/rest/v1/assets?repository=`를 `continuationToken`으로 끝까지 읽는다(저장소 3개 동시). 페이지 크기 실측 3.18=10건, 3.98=100건. 3.98은 경로 앞에 `/`가 붙어 지운다. maven2의 체크섬 파일(.md5·.sha1·.sha256·.sha512)은 Nexus가 만들어 주므로 뺀다(raw는 올린 파일이라 비교).
   - 비교: 경로가 같은 파일의 SHA-1(양쪽에 없으면 MD5). 같은 종류의 체크섬이 양쪽에 없으면 "비교 불가"로 쓸 수 없음.
-  - 쓰기: 원본 `/repository/<저장소>/<경로>`를 받아 대상 같은 경로에 스트림으로 PUT(maven2·raw만). Content-Type은 항상 `application/octet-stream`(form 형식이면 서버가 본문을 폼으로 읽어 빈 파일이 됨). `maven-metadata.xml`은 마지막에 올리고, 대상에 없던 내용 파일을 올리지 못한 디렉터리(와 상위, 저장소별 판정)의 메타데이터는 올리지 않는다. 건수 상한으로 이번에 올리지 않는 새 내용 파일이 있는 디렉터리(같은 저장소의 그 디렉터리와 상위, 저장소 루트 포함)의 메타데이터는 다음 실행으로 미룬다(전체·자동은 `remaining`, 선택 동기화는 건너뜀에 포함). 충돌(대상에서 삭제됨 등)·쓸 수 없는 파일은 미루는 이유로 보지 않는다(세면 그 디렉터리 메타데이터가 영영 미뤄짐). 이때 올린 메타데이터에는 대상에서 지운 버전이 남을 수 있다. 릴리스 저장소가 재배포를 막으면 대상이 409(3.98)·400을 내고 결과에 쓰기 정책 안내를 붙인다.
+  - npm: 목록에서 `.tgz`만 비교한다(패키지 메타데이터 경로는 Nexus가 업로드로 만듦). 쓰기는 원본 GET(메모리) → 대상 `POST /v1/components?repository=`(multipart `npm.asset`, 파일 이름 `package.tgz`) → 대상 같은 경로를 받아 SHA-1이 원본과 같은지 확인(없으면 "같은 경로에 파일이 없음" 실패). 다름일 때 400이면 쓰기 정책 안내를 붙인다. 검색 질의는 없어 선택 비교·다름 재확인은 목록·내려받기로 한다.
+  - maven SNAPSHOT 메타데이터 재빌드(`nexus-rebuild.ts`): 실행 끝에, 이번에 쓴 `*-SNAPSHOT/` 내용 파일의 버전 디렉터리 중 그 메타데이터를 이번에 쓰지 못했고 대상 `maven-metadata.xml` SHA-1이 원본과 다른(없는) 것만 `repository.maven.rebuild-metadata` 태스크(`repositoryName`·`groupId`·`artifactId`·`baseVersion`, `cascadeRebuild=false`)로 만든다. 같은 이름 남은 태스크 삭제 → `POST /v1/tasks` → `POST /v1/tasks/{id}/run` → `GET /v1/tasks/{id}`를 3초마다(`currentState`≠RUNNING이고 `lastRun`이 바뀜, 30분 상한, 스위치 끄면 멈춤) → 삭제. `lastRunResult`가 OK가 아니거나 생성이 404·405면 실패 결과(`task:rebuild-metadata:<저장소>/<디렉터리>`)를 덧붙인다. 덧붙인 결과는 `remaining` 계산에서 뺀다.
+  - 설정 항목(`nexus-config.ts`, 키 `config:repo|privilege|role|user/<id>`, `config:realms`, `config:anonymous`, 범위 `(설정)`, 항목 종류 `설정·*`): 파일 비교와 함께 읽는다(선택 비교는 고른 종류만). 종류 하나를 못 읽으면 `config-error:<종류>` 안내 항목만 낸다.
+    - 읽기: REST(`/v1/repositorySettings`, `/v1|beta/security/privileges|roles|users|realms/active|anonymous`) → 404면 ExtDirect `coreui_Repository|Privilege|Role|RealmSettings|AnonymousSettings`의 read(헤더 `X-Nexus-UI: true`, 메서드는 read로 고정). 사용자는 3.18.1 `/beta/security/users`
+    - 비교 필드(snap): 저장소 = online·blob store·strict 검사·쓰기 정책(대문자)·maven 정책·proxy(remoteUrl·max age)·negative cache·httpClient blocked·autoBlock·group 멤버(순서 유지)·docker(v1·forceBasicAuth·포트·index), privilege = 유형·설명·actions(대문자 정렬, `*`=ALL)·domain·pattern·format·repository·contentSelector·scriptName, 역할 = 이름·설명·privileges·roles(정렬), 사용자 = 이름·메일·상태·roles, realm = 원본 활성 목록과 그중 대상에도 활성인 것, 익명 = enabled·userId·realmName. 빈 값은 00-preflight.sh 와 같은 기본값으로 채운다
+    - 쓰기: 쓰기 직전 대상 값을 다시 읽어 `plannedDest`와 다르면 실패. 저장소 생성은 비교 필드 + 형식 기본값(maven `contentDisposition: INLINE`, raw `ATTACHMENT`, nuget proxy 버전), 갱신은 대상 GET 본문에 비교 필드만 덮어 PUT. 사용자 생성만 `ToolPair.newUserPassword`를 본문에 넣고, 갱신 PUT에는 비밀번호가 없다. realm은 대상 활성 목록 + (원본에만 활성이고 대상 available에 있는 것). 쓴 뒤 다시 읽은 값을 `after`로 남긴다
+    - 쓸 수 없음: 역방향, 원본 형식 maven2·npm·raw·docker·nuget·pypi 밖 저장소 생성, 대상 blob store 없음, 같은 이름 다른 형식·유형, 기존 저장소 blob store 다름, 대상 기본 제공(readOnly) privilege·역할과 이름 같음, 지원하지 않는 privilege 유형, 초기 비밀번호 없는 신규 사용자
+    - 쓰기 순서(`apply`): realm → 익명 → 저장소(hosted → proxy → group) → privilege → 역할 → 사용자 → 내용 파일·docker → 메타데이터. 403은 같은 설정 종류만 막는다
+  - 쓰기: 원본 `/repository/<저장소>/<경로>`를 받아 대상 같은 경로에 스트림으로 PUT(maven2·raw). Content-Type은 항상 `application/octet-stream`(form 형식이면 서버가 본문을 폼으로 읽어 빈 파일이 됨). `maven-metadata.xml`은 마지막에 올리고, 대상에 없던 내용 파일을 올리지 못한 디렉터리(와 상위, 저장소별 판정)의 메타데이터는 올리지 않는다. 건수 상한으로 이번에 올리지 않는 새 내용 파일이 있는 디렉터리(같은 저장소의 그 디렉터리와 상위, 저장소 루트 포함)의 메타데이터는 다음 실행으로 미룬다(전체·자동은 `remaining`, 선택 동기화는 건너뜀에 포함). 충돌(대상에서 삭제됨 등)·쓸 수 없는 파일은 미루는 이유로 보지 않는다(세면 그 디렉터리 메타데이터가 영영 미뤄짐). 이때 올린 메타데이터에는 대상에서 지운 버전이 남을 수 있다. 릴리스 저장소가 재배포를 막으면 대상이 409(3.98)·400을 내고 결과에 쓰기 정책 안내를 붙인다.
   - 선택 비교: 고른 경로만 검색 API로 조회한다. 같은 질의(maven2는 groupId·artifactId·baseVersion)는 한 번만, 최대 6개 동시. 찾을 수 없는 경로가 하나라도 있으면 저장소 전체 목록으로 비교한다.
   - 응답 크기: 동일 항목이 3000건을 넘으면 `items`에서 빼고 `sameOmitted: true`(건수는 `summary.same`).
+  - docker(`nexus-docker.ts`): 저장소별 레지스트리 주소(`ToolPair.dockerRegistries: {repo, source, target}[]`, docker 커넥터)로 레지스트리 v2 API를 부른다. 인증은 연결 쌍의 Nexus 계정. 주소는 도구 URL과 같은 규칙(http(s), 계정·비밀번호 거부)이고, 주소를 추가·바꾸면 그쪽 토큰을 다시 받는다. 없으면 `repo:<이름>` 안내 항목("docker 레지스트리 주소 미설정")
+    - 키 `docker:<저장소>/<이미지>:<태그>`, 항목 종류 `docker`, snap `{digest}`(기준선·충돌 규칙 그대로). 대상에만 있는 태그는 extra
+    - 비교: `/v2/_catalog` → `/v2/<이미지>/tags/list`(Link `rel="next"`의 `last`만 받아 같은 경로로 다시 물음) → 원본 매니페스트 GET·대상 HEAD(Accept: docker v2·manifest list·OCI manifest·index)의 `Docker-Content-Digest`(없으면 본문 sha256). 선택 동기화는 고른 태그만 조회. 크기는 config + 레이어 합
+    - 형식은 본문 `mediaType`(없으면 `manifests`·`config.mediaType`)으로 판정한다. 3.18.1은 OCI 매니페스트에 docker v2 Content-Type을 붙인다. OCI·스키마 1 등은 쓸 수 없음(05-copy.sh와 같은 판단)
+    - 쓰기: 원본 매니페스트를 다시 받아 형식·digest를 확인하고, 대상 태그 digest가 비교 때(`plannedDest`)와 다르면 쓰지 않는다. manifest list면 하위 매니페스트(대상에 없는 것)를 digest 참조로 먼저 올린다. blob은 대상 `HEAD /v2/<이미지>/blobs/<digest>`로 없을 때만 `POST …/blobs/uploads/` → Location(상대·절대, 설정한 주소 밖이면 거부) → `PUT ?digest=`에 원본 GET 스트림을 Content-Length와 함께 보낸다. 400·405·415·416·501이면 새 업로드로 PATCH 후 빈 PUT을 한 번 더 시도한다. 매니페스트는 원본 바이트를 원본 mediaType으로 PUT하고 응답·재조회 digest가 원본과 같은지 본다
+    - 인증: Basic으로 보내고 401 + `WWW-Authenticate: Bearer realm=…`이면 realm(설정한 레지스트리 주소 안만)에서 Basic으로 토큰을 받아 다시 보낸다(범위별 캐시, 스트림 본문 전에는 새로 받음). 토큰은 Authorization 헤더로만 보내고 오류 문구에서 가린다
+    - 리다이렉트: 기본은 따라가지 않는다. blob GET만 같은 호스트(설정한 주소 안)로의 3xx를 3번까지 따라가고, 다른 호스트면 실패로 둔다(인증값 보호)
+    - 진행 표시는 `blob i/n x / y MB 전송`, 10분 무전송이면 끊음. 401은 실행 전체, 403은 그 저장소만 막고(기존 `stopOnAuthError`), 스위치를 끄면 전송 중 요청도 끊는다. 호스트 동시 요청 제한은 레지스트리 호스트(포트 포함) 단위
   - 3.77+ CE 대상은 EULA 동의 전에는 `/repository` 읽기·쓰기가 403이다(복원 스크립트 `accept_eula`가 처리). 연결 테스트가 미동의를 경고한다.
 - HTTP(`lib/tools/http.ts`): 경로는 항상 설정한 기본 URL에 붙인다(원격에서 받은 주소로 인증값을 보내지 않음). 리다이렉트는 따라가지 않는다. 오류 본문의 `Basic`·`Bearer` 값은 가린다. http 주소면 연결 테스트가 평문 전송을 경고한다. 설정 조회는 도구 토큰의 끝자리도 돌려주지 않는다.
 - 자동 동기화: `options.autoTools`(기본 `[]`)에 고른 도구만, GitLab 회차가 끝난 뒤 연결 쌍마다 source → target 으로 돈다. 충돌 항목은 건너뛰고, 쓴 항목이 있거나 실패한 실행만 이력에 남긴다. `autoTools`가 있으면 `autoKinds`는 비워도 된다(도구만 자동). 개요 화면은 GitLab 종류가 끝났을 때만 다시 비교한다.
 - 화면: `/jenkins`·`/nexus`는 기존 비교 표(`DiffView kind=도구 pair=번호`)를 그대로 쓰고, 상단의 그룹 선택은 숨긴다. 범위 링크는 Jenkins 폴더 URL(`job/a/job/b`), Nexus 저장소 탐색(`#browse/browse:<저장소>`).
 - 한계
   - Nexus 전체 비교는 해당 저장소 asset 목록을 양쪽 모두 끝까지 읽는다(3100건 약 10초, 3.18 기준). 쓴 뒤에는 목록을 다시 읽지 않는다(13장 정확성). 대형 저장소는 `repositories`로 좁힌다.
-  - npm·docker·nuget 등은 비교만 하고 수동 이관한다. Jenkins 뷰(최상위)·노드·전역 설정·자격증명은 대상이 아니다.
+  - nuget 등 업로드 미지원 형식과 docker OCI 형식 이미지는 비교만 하고 수동 이관한다. Nexus blob store·콘텐츠 셀렉터·cleanup 정책·LDAP·태스크는 옮기지 않는다. Jenkins 전역 설정·자격증명·기본 노드·클라우드 노드·All 뷰·폴더 안 뷰는 대상이 아니다.
   - 연결 이름을 바꾸면 기준선 키가 달라져 기준선을 다시 잡아야 한다.
 
 ## 13. 실행 구역과 부하 제한 (`lib/lanes.ts`, `lib/host-limit.ts`)

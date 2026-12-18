@@ -369,7 +369,7 @@ async function main() {
   };
   const seedDiffs = async () => {
     const d = await diff("jenkins");
-    const seed = d.items.filter((i) => !i.title.startsWith("e2e"));
+    const seed = d.items.filter((i) => i.key.startsWith("job:") && !i.title.startsWith("e2e"));
     const out = [];
     for (const i of seed.filter((x) => x.status !== "same")) {
       const p = i.key.slice(4);
@@ -388,7 +388,7 @@ async function main() {
 
   await scenario("7e", "복원 직후 형식 차이 → '현재 상태를 기준선으로' 뒤 same, 기준선 없던 다름은 충돌로 표시", async () => {
     const d0 = await diff("jenkins");
-    const seedDiff = d0.items.filter((i) => !i.title.startsWith("e2e") && i.status === "different");
+    const seedDiff = d0.items.filter((i) => i.key.startsWith("job:") && !i.title.startsWith("e2e") && i.status === "different");
     ok(seedDiff.every((i) => i.conflict?.startsWith("기준선 없음")), `기준선 없는 다름이 충돌이 아님: ${seedDiff.filter((i) => !i.conflict).map((i) => i.title).join(",")}`);
     const r = await apiOk("POST", "/api/tools/baseline", { kind: "jenkins", mapping: 0, direction: "forward", pair: "dev" });
     const { total, out } = await seedDiffs();
@@ -415,7 +415,7 @@ async function main() {
     const raw = `<?xml version='1.0' encoding='UTF-8'?><flow-definition plugin="workflow-job"><description>it's "raw"</description><keepDependencies>false</keepDependencies><properties/><definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps"><script>echo 'raw'</script><sandbox>true</sandbox></definition><triggers/><disabled>false</disabled></flow-definition>`;
     await jCreate("s", `${P}-rawxml`, raw);
     const d0 = await diff("jenkins");
-    const keys = d0.items.filter((i) => i.syncable && ["missing", "different"].includes(i.status) && (!i.title.startsWith("e2e") || i.title.startsWith(`${P}-rawxml`))).map((i) => i.key);
+    const keys = d0.items.filter((i) => i.key.startsWith("job:") && i.syncable && ["missing", "different"].includes(i.status) && (!i.title.startsWith("e2e") || i.title.startsWith(`${P}-rawxml`))).map((i) => i.key);
     await setOpts({ syncEnabled: true });
     const r = await sync("jenkins", 0, "forward", keys);
     await setOpts({ syncEnabled: false });
@@ -857,13 +857,15 @@ async function main() {
     const d = await diff("nexus");
     const a = byKey(d, assetKey("raw-srconly", `e2e/${RID}/a.txt`));
     const b = byKey(d, assetKey("fmt-x", `e2e/${RID}/b.txt`));
-    ok(a && !a.syncable && /저장소 없음/.test(a.note ?? ""), `srconly: ${JSON.stringify(a)}`);
+    // 시나리오 12의 전체 동기화가 저장소 정의(설정 항목)로 raw-srconly 를 대상에 만들었으면 파일은 쓸 수 있다
+    const created = byKey(d, "config:repo/raw-srconly")?.status === "same";
+    ok(a && (created ? a.syncable : !a.syncable && /저장소 없음/.test(a.note ?? "")), `srconly: ${JSON.stringify(a)}`);
     ok(b && !b.syncable && /유형이 다름/.test(b.note ?? ""), `fmt-x: ${JSON.stringify(b)}`);
-    const scopes = new Set(d.items.map((i) => i.scope));
+    const scopes = new Set(d.items.filter((i) => i.scope !== "(설정)").map((i) => i.scope));
     const outside = [...scopes].filter((s) => !NEXUS_REPOS.includes(s));
     ok(!outside.length, `필터 밖 저장소가 나옴: ${outside.join(",")}`);
     const r = await sync("nexus", 0, "forward", [a.key, b.key]);
-    ok(r.total === 0 && r.skipped === 2, `동기화 불가 항목이 쓰임: ${JSON.stringify(r)}`);
+    ok(r.total === (created ? 1 : 0) && r.skipped === (created ? 1 : 2), `동기화 불가 항목이 쓰임: ${JSON.stringify(r)}`);
     await putTools("nexus", nexusPairs([{ ...nexusPairs()[0], name: "unknown", repositories: ["nope-repo"] }, { ...nexusPairs()[0], name: "proxyonly", repositories: ["maven-central"] }]));
     try {
       const u = await api("GET", "/api/diff?kind=nexus&mapping=1&direction=forward");
@@ -879,16 +881,16 @@ async function main() {
     }
   });
 
-  await scenario(14, "Nexus 미지원 형식(npm·nuget) 비교만", async () => {
+  await scenario(14, "Nexus npm 패키지(.tgz) 동기화", async () => {
     const name = `e2e-pkg-${RID}`;
     await npmPublish("s", "npm-e2e", name, "1.0.0");
     const d = await diff("nexus");
     const npm = d.items.filter((i) => i.scope === "npm-e2e" && i.title.includes(name));
-    ok(npm.length > 0, "npm 자산이 비교에 안 나옴");
-    ok(npm.every((i) => !i.syncable && /npm 형식은 자동 업로드를 지원하지 않음/.test(i.note ?? "")), `npm: ${JSON.stringify(npm)}`);
+    ok(npm.length > 0 && npm.every((i) => i.title.endsWith(".tgz")), `npm 은 .tgz 만 비교해야 함: ${npm.map((i) => i.title).join(", ")}`);
+    ok(npm.every((i) => i.syncable), `npm: ${JSON.stringify(npm)}`);
     const r = await sync("nexus", 0, "forward", npm.map((i) => i.key));
-    ok(r.total === 0, `npm 이 쓰임: ${JSON.stringify(r)}`);
-    return { evidence: `npm 자산 ${npm.length}건(${npm.map((i) => i.title).join(", ")}) syncable=false, keys 지정해도 total=0; nuget-hosted 는 비어 있어 항목 없음` };
+    ok(r.ok === npm.length && r.failed === 0, `npm 업로드 실패: ${JSON.stringify(r.results)}`);
+    return { evidence: `npm 자산 ${npm.length}건(${npm.map((i) => i.title).join(", ")}) components API로 업로드·체크섬 확인` };
   });
 
   await scenario("16b", "Nexus 역방향: 저장소 필터에 source 에만 있는 저장소가 있을 때", async () => {

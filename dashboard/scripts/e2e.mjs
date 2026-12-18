@@ -12,7 +12,7 @@ const cfg = JSON.parse(fs.readFileSync(new URL("../data/config.json", import.met
 const ROOT = cfg.groupMappings[0];
 const RUN = Date.now().toString(36);
 const START = new Date().toISOString();
-const KINDS = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables"];
+const KINDS = ["users", "groups", "repos", "members", "labels", "milestones", "issues", "mrs", "variables", "deploy_keys"];
 const enc = encodeURIComponent;
 
 let passed = 0;
@@ -201,6 +201,7 @@ const srcMr = await gl("source", "POST", `/projects/${srcApp.id}/merge_requests`
 await gl("source", "POST", `/projects/${srcApp.id}/merge_requests/${srcMr.iid}/notes`, { body: "MR 댓글" });
 await gl("source", "POST", `/projects/${srcApp.id}/variables`, { key: VAR, value: `secret-${RUN}`, masked: true });
 await gl("source", "POST", `/groups/${srcGroup.id}/variables`, { key: `G${VAR}`, value: `gsecret-${RUN}` });
+const srcDk = await gl("source", "POST", `/projects/${srcApp.id}/deploy_keys`, { title: "deploy-e2e", key: sshPublicKey(), can_push: false });
 check("source 신규 데이터 생성", true);
 
 // ── 3. 비교가 변경과 선행 조건을 잡는지 ──────────────────
@@ -211,7 +212,7 @@ console.log("\n== 3. 비교 (source → target)");
   check("하위그룹 누락 감지", d.groups.items.some((i) => i.title === GROUP && i.status === "missing"));
   const proj = find(d.repos, "프로젝트 전체");
   check("프로젝트 누락 감지", proj?.status === "missing" && proj.syncable, JSON.stringify(proj));
-  for (const [kind, text] of [["members", carol], ["labels", "feature"], ["milestones", "m1"], ["issues", "E2E issue"], ["mrs", "E2E MR A"], ["variables", VAR]]) {
+  for (const [kind, text] of [["members", carol], ["labels", "feature"], ["milestones", "m1"], ["issues", "E2E issue"], ["mrs", "E2E MR A"], ["variables", VAR], ["deploy_keys", "deploy-e2e"]]) {
     const item = find(d[kind], text);
     check(`${kind}: 대상에 그룹·프로젝트가 없으면 동기화 불가로 표시`, item?.status === "missing" && !item.syncable && !!item.note, JSON.stringify(item));
   }
@@ -283,6 +284,8 @@ const tgtApp = await gl("target", "GET", `/projects/${projectPath("target", APP)
   check("변수 값·masked 반영", v.value === `secret-${RUN}` && v.masked === true);
   const members = await gl("target", "GET", `/projects/${tgtApp.id}/members`);
   check("프로젝트 멤버 반영", members.some((m) => m.username === carol && m.access_level === 40));
+  const dks = await gl("target", "GET", `/projects/${tgtApp.id}/deploy_keys`);
+  check("배포 키 생성(제목·push 허용)", dks.some((k) => k.title === "deploy-e2e" && k.can_push === false && k.fingerprint_sha256 === srcDk.fingerprint_sha256), JSON.stringify(dks.map((k) => [k.title, k.can_push])));
 }
 
 console.log("\n== 6. 멱등성");
@@ -308,6 +311,7 @@ console.log("\n== 7. 증분 변경 (source → target)");
   await gl("source", "PUT", `/projects/${srcApp.id}/labels/${label.id}`, { color: "#0000aa" });
   await gl("source", "PUT", `/projects/${srcApp.id}/milestones/${srcMs.id}`, { state_event: "close" });
   await gl("source", "PUT", `/groups/${srcGroup.id}`, { description: "설명 변경" });
+  await gl("source", "PUT", `/projects/${srcApp.id}/deploy_keys/${srcDk.id}`, { can_push: true });
 
   const d = Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await diff(k, "forward")])));
   const main = find(d.repos, "브랜치 main");
@@ -324,6 +328,8 @@ console.log("\n== 7. 증분 변경 (source → target)");
   check("라벨·마일스톤·그룹 변경 감지", find(d.labels, "feature")?.status === "different" && find(d.milestones, "m1")?.status === "different" && d.groups.items.some((i) => i.title === GROUP && i.status === "different"));
   const v = d.variables.items.find((i) => i.scope === APP && i.title.startsWith(VAR));
   check("변수 값 변경 감지(값 미노출)", v?.status === "different" && !JSON.stringify(v).includes("secret"), JSON.stringify(v));
+  const dkItem = find(d.deploy_keys, "deploy-e2e");
+  check("배포 키 push 허용 변경 감지", dkItem?.status === "different" && dkItem.changes.some((c) => c.field === "can_push"), JSON.stringify(dkItem));
 
   await syncAll("forward", "증분");
   await expectInSync("forward", "증분");
@@ -343,6 +349,8 @@ console.log("\n== 7. 증분 변경 (source → target)");
   check("증분 실측: 마일스톤 닫힘", tMs?.state === "closed", tMs?.state);
   const tGroup = await gl("target", "GET", `/groups/${enc(`${ROOT.target}/${GROUP}`)}`);
   check("증분 실측: 그룹 설명", tGroup.description === "설명 변경", tGroup.description);
+  const tDk = (await gl("target", "GET", `/projects/${tgtApp.id}/deploy_keys`)).find((k) => k.title === "deploy-e2e");
+  check("증분 실측: 배포 키 push 허용", tDk?.can_push === true, JSON.stringify(tDk?.can_push));
   for (const b of ["main", "feat-b"]) check(`증분 실측: 브랜치 ${b}`, (await branchSha("source", APP, b)) === (await branchSha("target", APP, b)));
 }
 
@@ -435,6 +443,7 @@ console.log("\n== 9b. 역방향 전수 (target 신규 → source)");
   await gl("target", "POST", `/projects/${tgtSvc.id}/merge_requests/${tgtMr.iid}/notes`, { body: "RB MR 댓글" });
   await gl("target", "POST", `/projects/${tgtSvc.id}/variables`, { key: `RBP_${VAR}`, value: `rbsecret-${RUN}`, masked: true });
   await gl("target", "POST", `/groups/${tgtSub.id}/variables`, { key: `RBG_${VAR}`, value: `rbgsecret-${RUN}` });
+  await gl("target", "POST", `/projects/${tgtSvc.id}/deploy_keys`, { title: "rb-deploy", key: sshPublicKey(), can_push: true });
 
   const before = Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await diff(k, "reverse")])));
   check("역방향 비교: 사용자 누락 감지", before.users.items.find((i) => i.title.includes(erin))?.status === "missing");
@@ -491,6 +500,8 @@ console.log("\n== 9b. 역방향 전수 (target 신규 → source)");
   check("source 프로젝트 변수(값·masked)", pVar.value === `rbsecret-${RUN}` && pVar.masked === true, `masked ${pVar.masked}`);
   const gVar = await gl("source", "GET", `/groups/${srcSub.id}/variables/RBG_${VAR}`);
   check("source 그룹 변수(값)", gVar.value === `rbgsecret-${RUN}`);
+  const sDks = await gl("source", "GET", `/projects/${srcSvc.id}/deploy_keys`);
+  check("source 배포 키(제목·push 허용)", sDks.some((k) => k.title === "rb-deploy" && k.can_push === true), JSON.stringify(sDks.map((k) => [k.title, k.can_push])));
 
   // 같은 내용을 다시 돌려도 중복으로 만들지 않아야 한다
   for (const kind of KINDS) {

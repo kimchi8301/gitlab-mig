@@ -7,6 +7,7 @@ import { loadConfig } from "../config";
 import { runInLane, setPhase } from "../lanes";
 import type { RunInfo } from "../status";
 import { type DiffItem, type HistoryEntry, type Kind, type Side } from "../types";
+import { deployKeys } from "./deploy-keys";
 import { groups } from "./groups";
 import { issues } from "./issues";
 import { mrs } from "./mrs";
@@ -15,7 +16,7 @@ import { labels, members, milestones, variables } from "./scoped";
 import { users } from "./users";
 
 // 종류마다 payload 타입이 달라 레지스트리에서는 unknown으로 다룬다
-const MODULES = { repos, groups, users, members, labels, milestones, issues, mrs, variables } as unknown as Record<
+const MODULES = { repos, groups, users, members, labels, milestones, issues, mrs, variables, deploy_keys: deployKeys } as unknown as Record<
   Kind,
   KindModule<unknown>
 >;
@@ -62,8 +63,8 @@ const writable = isSelectable;
 // 범위로 좁혀 비교할 수 있는 종류. 키의 "::" 앞이 범위다(소스·이슈·MR은 "프로젝트 경로::…", 라벨 등은 "group:경로::…"·"project:경로::…").
 // 라벨 등은 루트 그룹 키가 "group:::이름"이라 종류 접두어의 ":" 뒤부터 찾는다(경로에는 ":"가 없다).
 // 그룹·사용자는 키에 범위가 없어 전체를 비교한다
-const FOCUSABLE = new Set<Kind>(["repos", "issues", "mrs", "labels", "milestones", "members", "variables"]);
-const TYPED_SCOPE = new Set<Kind>(["labels", "milestones", "members", "variables"]);
+const FOCUSABLE = new Set<Kind>(["repos", "issues", "mrs", "labels", "milestones", "members", "variables", "deploy_keys"]);
+const TYPED_SCOPE = new Set<Kind>(["labels", "milestones", "members", "variables", "deploy_keys"]);
 export function focusOf(kind: Kind, keys: Iterable<string>): Set<string> | undefined {
   if (!FOCUSABLE.has(kind)) return undefined;
   const out = new Set<string>();
