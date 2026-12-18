@@ -2,7 +2,7 @@ import { joinPath, STOPPED, type Ctx, type Entry, type KindModule, type ProjectI
 import { isStopped, reportRun } from "../lanes";
 import { pairByKey, refRelation } from "../diff-core";
 import { diagnoseLfs, fetchOrigin, initOriginCache, lfsHrefRewrite, localRefs, lsRemote, pushLfs, pushRefs, cacheFreeBytes, clearOriginCaches, diskShortage, removeOriginCache, syncLfs, usesLfs, type LfsRemote } from "../git";
-import { GitLabError, mapLimit, type GitLab } from "../gitlab";
+import { GitLabError, mapLimit, remember, type GitLab } from "../gitlab";
 import { dlog } from "../debug-log";
 import type { DiffItem, SyncResult } from "../types";
 
@@ -43,9 +43,30 @@ const LFS_MISSING_HINT =
   "LFS 전송은 오류 없이 끝났는데도 대상이 거부함: data/logs/debug.log의 lfs fetch·push 줄에서 받은·올린 객체 수를 확인하세요. 원본에 포인터만 커밋된 객체가 있으면 원본에서 `git lfs fsck`로 확인하고, 파일을 가진 PC에서 `git lfs push --all` 하세요";
 
 type CommitInfo = { id: string; title: string; author_name: string; committed_date: string };
-/** 충돌 팝업에 보여줄 커밋 정보. 표시용이라 못 읽으면 비워 둔다(판정에는 쓰지 않음) */
-const commitInfo = (gl: GitLab, projectId: number, ref: string) =>
-  gl.get<CommitInfo>(`/projects/${projectId}/repository/commits/${encodeURIComponent(ref)}`).catch(() => undefined);
+
+/**
+ * 불변 결과 캐시(프로세스 메모리, 크기 상한). 충돌로 남은 ref는 다시 비교할 때마다 같은 조회를 반복하므로 재사용한다.
+ * 커밋 내용·조상 관계는 SHA가 같으면 바뀌지 않지만, 한 저장소에 그 커밋이 "있는지"는 gc로 바뀔 수 있다.
+ * 그래서 그 저장소의 현재 ref가 가리키는 커밋(또는 그 조상)에 대한 결과만 넣고, 없음·오류는 넣지 않는다
+ */
+const IMMUTABLE_CACHE_MAX = 5000;
+const commitCache = new Map<string, CommitInfo>();
+const baseCache = new Map<string, string>();
+const isSha = (s: string) => /^[0-9a-f]{40,64}$/.test(s);
+
+/**
+ * 충돌 팝업에 보여줄 커밋 정보. 표시용이라 못 읽으면 비워 둔다.
+ * current: ref가 이 저장소의 현재 ref가 가리키는 커밋 SHA면 true(캐시함). 태그 이름·존재 확인용 조회는 캐시하지 않는다
+ */
+async function commitInfo(gl: GitLab, projectId: number, ref: string, current = false): Promise<CommitInfo | undefined> {
+  const cacheable = current && isSha(ref);
+  const key = `${gl.cacheId}|${projectId}|${ref}`;
+  const hit = cacheable ? commitCache.get(key) : undefined;
+  if (hit) return hit;
+  const c = await gl.get<CommitInfo>(`/projects/${projectId}/repository/commits/${encodeURIComponent(ref)}`).catch(() => undefined);
+  if (c && cacheable) remember(commitCache, key, c, IMMUTABLE_CACHE_MAX);
+  return c;
+}
 const fmtCommit = (c?: CommitInfo) =>
   c ? `${short(c.id)} ${c.title} (${c.author_name}, ${new Date(c.committed_date).toLocaleString("ko-KR", { hour12: false })})` : "(읽지 못함)";
 
@@ -65,10 +86,16 @@ const listRefs = (gl: GitLab, project: ProjectInfo): Promise<Ref[]> =>
 /**
  * 저장소에 두 커밋이 모두 있으면 merge-base, 하나라도 없거나 공통 조상이 없으면 null.
  * 권한·요청 제한 같은 다른 오류를 "커밋 없음"으로 읽으면 분기로 오판해 강제 push 대상이 되므로 그대로 던진다.
+ * own: 이 저장소의 현재 ref 커밋, other: 상대 서버 커밋.
+ * 결과가 other면(other가 own의 조상) own이 남아 있는 한 바뀌지 않아 캐시한다. 그 밖의 결과는 other가 gc되면 없음으로 바뀔 수 있어 캐시하지 않는다
  */
-async function mergeBase(gl: GitLab, projectId: number, a: string, b: string): Promise<string | null> {
+async function mergeBase(gl: GitLab, projectId: number, own: string, other: string): Promise<string | null> {
+  const key = `${gl.cacheId}|${projectId}|${own}|${other}`;
+  const hit = baseCache.get(key);
+  if (hit) return hit;
   try {
-    const base = await gl.get<{ id: string }>(`/projects/${projectId}/repository/merge_base?refs[]=${a}&refs[]=${b}`);
+    const base = await gl.get<{ id: string }>(`/projects/${projectId}/repository/merge_base?refs[]=${own}&refs[]=${other}`);
+    if (base?.id && base.id === other) remember(baseCache, key, base.id, IMMUTABLE_CACHE_MAX);
     return base?.id ?? null;
   } catch (e) {
     const missing = e instanceof GitLabError && (e.status === 404 || (e.status === 400 && /Could not find ref/.test(e.message)));
@@ -95,8 +122,8 @@ async function explainConflict(
   const d = pair.dest!.id;
   // 태그는 이름으로 읽어 태그 객체가 아닌 가리키는 커밋을 얻는다
   const [oc, dc] = await Promise.all([
-    commitInfo(ctx.origin, o, r.kind === "tag" ? r.name : originSha),
-    commitInfo(ctx.dest, d, r.kind === "tag" ? r.name : destSha),
+    commitInfo(ctx.origin, o, r.kind === "tag" ? r.name : originSha, r.kind !== "tag"),
+    commitInfo(ctx.dest, d, r.kind === "tag" ? r.name : destSha, r.kind !== "tag"),
   ]);
   const rows = [{ field: "커밋", from: fmtCommit(oc), to: fmtCommit(dc) }];
   let cause: string;
@@ -193,7 +220,9 @@ export const repos: KindModule<Payload> = {
         } else if (p.origin.sha !== p.dest.sha) {
           item.changes = [{ field: "commit", from: short(p.origin.sha), to: short(p.dest.sha) }];
           const baseInOrigin = r.kind === "tag" ? null : await mergeBase(ctx.origin, pair.origin!.id, p.origin.sha, p.dest.sha);
-          const baseInDest = r.kind === "tag" ? null : await mergeBase(ctx.dest, pair.dest!.id, p.origin.sha, p.dest.sha);
+          // 빨리감기(원본 쪽 공통 조상이 대상 커밋)면 대상 쪽 결과와 관계없이 판정이 정해져 대상 조회를 건너뛴다(refRelation)
+          const baseInDest =
+            r.kind === "tag" || baseInOrigin === p.dest.sha ? null : await mergeBase(ctx.dest, pair.dest!.id, p.dest.sha, p.origin.sha);
           const relation = r.kind === "tag" ? "diverged" : refRelation(p.origin.sha, p.dest.sha, baseInOrigin, baseInDest);
           if (relation === "fast-forward") {
             item.status = "different";

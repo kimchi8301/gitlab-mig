@@ -60,6 +60,8 @@ export const mrs: KindModule<Payload> = {
       projects.filter((p) => p.origin && (!ctx.focus || ctx.focus.has(p.rel))),
       4,
       async (pair) => {
+        // 댓글 캐시 판정 기준 시각(lib/kinds/shared.ts noteBodies)
+        const listedAt = Date.now();
         const [origin, dest] = await Promise.all([
           listMrs(ctx.origin, pair.origin!.id),
           pair.dest ? listMrs(ctx.dest, pair.dest.id) : [],
@@ -111,8 +113,9 @@ export const mrs: KindModule<Payload> = {
             ctx,
             base(pair.origin!.id, o.iid),
             base(pair.dest!.id, d.iid),
-            o.user_notes_count,
-            d.user_notes_count,
+            o,
+            d,
+            listedAt,
           );
           if (notes.change) changes.push(notes.change);
           if (notes.appendFrom !== undefined) fixable = true;

@@ -1,6 +1,6 @@
 import type { Ctx } from "../context";
 import { noteDelta } from "../diff-core";
-import { GitLabError, type GitLab } from "../gitlab";
+import { GitLabError, remember, type GitLab } from "../gitlab";
 import type { Change } from "../types";
 
 // internal: 내부 노트(프로젝트 멤버 일부만 봄). 대상에도 내부 노트로 만들어야 공개 댓글로 새지 않는다
@@ -14,20 +14,54 @@ export async function userNotes(gl: GitLab, base: string): Promise<Note[]> {
 
 export type NotePlan = { change?: Change; appendFrom?: number; conflict: boolean };
 
-/** 댓글 차이를 계산한다. 양쪽 모두 댓글이 없으면 API를 호출하지 않는다. */
+/** 댓글을 가진 이슈·MR(목록 API 응답) */
+export type Noteable = { updated_at: string; user_notes_count: number };
+
+/**
+ * 댓글 본문 캐시. 키: 서버·이슈/MR 경로·updated_at·user_notes_count.
+ * 근거(GitLab 17.1·19.5 소스 app/models/note.rb): 댓글을 저장(작성·수정)하면 after_save touch_noteable이 이슈·MR의 updated_at을 바꾸고,
+ * 삭제는 user_notes_count가 바뀐다. 단 이슈·MR의 touch는 ThrottledTouch로 직전 갱신 1분 안이면 건너뛰므로,
+ * updated_at이 목록을 읽기 시작한 시각보다 NOTE_SETTLE_MS(서버 시계 차이 여유 포함) 넘게 지난 항목만 캐시한다
+ * (그 뒤의 수정은 1분 제한에 걸리지 않아 반드시 updated_at이 바뀐다). 시스템 노트는 비교하지 않는다.
+ * 이 대시보드가 댓글을 쓰면(appendNotes) 그 이슈·MR의 캐시를 바로 지운다
+ */
+const NOTE_SETTLE_MS = 10 * 60_000;
+const NOTE_CACHE_MAX = 5000;
+const noteCache = new Map<string, string[]>();
+const notePrefix = (gl: GitLab, base: string) => `${gl.cacheId}|${base}|`;
+
+async function noteBodies(gl: GitLab, base: string, n: Noteable, listedAt: number): Promise<string[]> {
+  const key = `${notePrefix(gl, base)}${n.updated_at}|${n.user_notes_count}`;
+  const hit = noteCache.get(key);
+  if (hit) return hit;
+  const bodies = (await userNotes(gl, base)).map((x) => x.body);
+  if (listedAt - Date.parse(n.updated_at) > NOTE_SETTLE_MS) remember(noteCache, key, bodies, NOTE_CACHE_MAX);
+  return bodies;
+}
+
+function forgetNotes(gl: GitLab, base: string) {
+  const prefix = notePrefix(gl, base);
+  for (const k of noteCache.keys()) if (k.startsWith(prefix)) noteCache.delete(k);
+}
+
+/**
+ * 댓글 차이를 계산한다. 양쪽 모두 댓글이 없으면 API를 호출하지 않는다.
+ * listedAt: 이슈·MR 목록을 읽기 시작한 시각(캐시 판정용)
+ */
 export async function planNotes(
   ctx: Ctx,
   originBase: string,
   destBase: string,
-  originCount: number,
-  destCount: number,
+  origin: Noteable,
+  dest: Noteable,
+  listedAt: number,
 ): Promise<NotePlan> {
-  if (originCount === 0 && destCount === 0) return { conflict: false };
-  const [o, d] = await Promise.all([userNotes(ctx.origin, originBase), userNotes(ctx.dest, destBase)]);
-  const delta = noteDelta(
-    o.map((n) => n.body),
-    d.map((n) => n.body),
-  );
+  if (origin.user_notes_count === 0 && dest.user_notes_count === 0) return { conflict: false };
+  const [o, d] = await Promise.all([
+    noteBodies(ctx.origin, originBase, origin, listedAt),
+    noteBodies(ctx.dest, destBase, dest, listedAt),
+  ]);
+  const delta = noteDelta(o, d);
   if (delta.kind === "same") return { conflict: false };
   const change = { field: "댓글", from: `${o.length}개`, to: `${d.length}개` };
   return delta.kind === "append" ? { change, appendFrom: delta.from, conflict: false } : { change, conflict: true };
@@ -47,10 +81,15 @@ export async function asAuthor<T>(ctx: Ctx, username: string, fn: (sudo?: string
 
 export async function appendNotes(ctx: Ctx, originBase: string, destBase: string, from: number): Promise<number> {
   const notes = (await userNotes(ctx.origin, originBase)).slice(from);
-  for (const n of notes) {
-    await asAuthor(ctx, n.author.username, (sudo) =>
-      ctx.dest.post(`${destBase}/notes`, { body: n.body, created_at: n.created_at, internal: n.internal }, sudo),
-    );
+  try {
+    for (const n of notes) {
+      await asAuthor(ctx, n.author.username, (sudo) =>
+        ctx.dest.post(`${destBase}/notes`, { body: n.body, created_at: n.created_at, internal: n.internal }, sudo),
+      );
+    }
+  } finally {
+    // 댓글 수가 바뀌어 키도 달라지지만, 쓴 범위는 바로 지운다(일부만 쓰고 실패해도)
+    if (notes.length) forgetNotes(ctx.dest, destBase);
   }
   return notes.length;
 }

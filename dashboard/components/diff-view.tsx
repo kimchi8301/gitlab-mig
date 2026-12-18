@@ -150,6 +150,21 @@ export function DiffView({ kind, pair = 0 }: { kind: AnyKind; pair?: number }) {
   return <DiffTable key={`${scope}:${direction}`} kind={kind} pair={pair} />;
 }
 
+/**
+ * 대상에 없음·다름인데 고를 수 없는 항목을 비고의 사유(":" 앞부분)별로 센다.
+ * 상태 배지 건수와 동기화 건수가 왜 다른지 보여 준다(예: 병합된 MR은 API로 만들 수 없음)
+ */
+function blockedReasons(items: DiffItem[]) {
+  const m = new Map<string, number>();
+  for (const i of items) {
+    if ((i.status !== "missing" && i.status !== "different") || isSelectable(i)) continue;
+    const reason = i.note?.split(":")[0].trim() || "사유 없음";
+    m.set(reason, (m.get(reason) ?? 0) + 1);
+  }
+  const list = [...m].sort((a, b) => b[1] - a[1]);
+  return { total: list.reduce((n, [, c]) => n + c, 0), list };
+}
+
 /** 비교 표의 한 행. props가 같으면 다시 그리지 않는다(상태 폴링마다 수천 행을 다시 그리지 않게) */
 const DiffRow = memo(function DiffRow({
   item,
@@ -286,6 +301,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       conflictKeys: new Set(items.filter((i) => i.conflict).map((i) => i.key)),
       noBaseline: selectable.filter((i) => i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key),
       statusCounts: Object.fromEntries((["missing", "different", "extra", "same"] as const).map((st) => [st, items.filter((i) => i.status === st).length])),
+      blockedReasons: blockedReasons(items),
     };
   }, [items]);
   // 상태 필터로 "동일"을 고르면 스위치와 관계없이 동일 항목을 보여준다
@@ -504,6 +520,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       </div>
 
       {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+      {base.blockedReasons.total > 0 && (
+        <p className="text-muted-foreground text-xs" title="대상에 없거나 다르지만 이 화면에서 쓸 수 없는 항목입니다. 행의 비고에 사유가 있습니다.">
+          동기화 불가 {base.blockedReasons.total}건: {base.blockedReasons.list.map(([r, n]) => `${r} ${n}건`).join(" · ")}
+        </p>
+      )}
       {data && listed.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {scopes.length > 1 && (

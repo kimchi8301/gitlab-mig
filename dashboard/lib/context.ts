@@ -1,7 +1,7 @@
 import { loadConfig, type Config } from "./config";
 import { isStopped, overBudget, reportRun, stopGeneration } from "./lanes";
 import type { Stamps } from "./conflict";
-import { enc, GitLab } from "./gitlab";
+import { enc, GitLab, GitLabError } from "./gitlab";
 import type { Direction, DiffItem, GroupMapping, SyncResult } from "./types";
 
 export class UserError extends Error {}
@@ -66,13 +66,20 @@ export function joinPath(root: string, rel: string) {
 type DeletionMark = { marked_for_deletion_on?: string | null; marked_for_deletion_at?: string | null };
 const scheduledForDeletion = (x: DeletionMark) => !!(x.marked_for_deletion_on ?? x.marked_for_deletion_at);
 
+const nullIf404 = (e: unknown) => {
+  if (e instanceof GitLabError && e.status === 404) return null;
+  throw e;
+};
+
 async function listSide(gl: GitLab, root: string) {
-  const rootGroup = await gl.getOrNull<GroupInfo>(`/groups/${enc(root)}`, { with_projects: false });
-  if (!rootGroup) return { groups: [] as GroupInfo[], projects: [] as ProjectInfo[] };
-  const [descendants, projects] = await Promise.all([
-    gl.getAll<GroupInfo & DeletionMark>(`/groups/${rootGroup.id}/descendant_groups`),
-    gl.getAll<ProjectInfo & DeletionMark>(`/groups/${rootGroup.id}/projects`, { include_subgroups: true, with_shared: false }),
+  // 그룹 id를 먼저 읽지 않고 경로로 세 목록을 함께 읽는다(왕복 한 번 줄임). 그룹이 없으면 셋 다 404다
+  const g = `/groups/${enc(root)}`;
+  const [rootGroup, descendants, projects] = await Promise.all([
+    gl.getOrNull<GroupInfo>(g, { with_projects: false }),
+    gl.getAll<GroupInfo & DeletionMark>(`${g}/descendant_groups`).catch(nullIf404),
+    gl.getAll<ProjectInfo & DeletionMark>(`${g}/projects`, { include_subgroups: true, with_shared: false }).catch(nullIf404),
   ]);
+  if (!rootGroup || !descendants || !projects) return { groups: [] as GroupInfo[], projects: [] as ProjectInfo[] };
   // 삭제 예약(지연 삭제)된 그룹·프로젝트는 "…-deletion_scheduled-<id>"로 이름이 바뀐 채 남는다. 곧 사라질 것이라 비교에서 뺀다.
   // 예약된 그룹 아래 프로젝트는 따로 표시되지 않을 수 있어 경로로도 뺀다
   const gone = descendants.filter(scheduledForDeletion).map((g) => `${g.full_path}/`);

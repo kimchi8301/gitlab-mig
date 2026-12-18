@@ -51,6 +51,8 @@ export const issues: KindModule<Payload> = {
       async (pair) => {
         const list = (gl: typeof ctx.origin, id: number) =>
           gl.getAll<Issue>(`/projects/${id}/issues`, { scope: "all", order_by: "created_at", sort: "asc" });
+        // 댓글 캐시 판정 기준 시각(lib/kinds/shared.ts noteBodies)
+        const listedAt = Date.now();
         const [origin, dest] = await Promise.all([
           list(ctx.origin, pair.origin!.id),
           pair.dest ? list(ctx.dest, pair.dest.id) : [],
@@ -70,7 +72,7 @@ export const issues: KindModule<Payload> = {
           if (unsendable.length) note = `대상에 없는 사용자·마일스톤이라 보낼 수 없음 (${unsendable.join(", ")})`;
           if (d) {
             const base = (id: number) => `/projects/${id}/issues/${o.iid}`;
-            const notes = await planNotes(ctx, base(pair.origin!.id), base(pair.dest!.id), o.user_notes_count, d.user_notes_count);
+            const notes = await planNotes(ctx, base(pair.origin!.id), base(pair.dest!.id), o, d, listedAt);
             if (notes.change) changes.push(notes.change);
             appendFrom = notes.appendFrom;
             if (notes.conflict) note = "댓글 내용 불일치: 수동 확인";

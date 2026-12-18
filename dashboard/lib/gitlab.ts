@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { askpassPath } from "./askpass";
 import { gitConfigEnv } from "./git";
 import { hostGate } from "./host-limit";
@@ -35,11 +36,19 @@ function describe(body: unknown): string {
 }
 
 export class GitLab {
+  /**
+   * 프로세스 메모리 캐시(불변 데이터)의 서버 구분 값. 토큰이 바뀌면 보이는 범위(내부 노트 등)가 달라질 수 있어 토큰 지문을 넣는다.
+   * 방향에 따라 같은 서버가 origin·dest 어느 쪽이든 될 수 있어 side는 넣지 않는다
+   */
+  readonly cacheId: string;
+
   constructor(
     public side: Side,
     public url: string,
     private token: string,
-  ) {}
+  ) {
+    this.cacheId = `${url}#${createHash("sha256").update(token).digest("hex").slice(0, 16)}`;
+  }
 
   private async raw(method: string, path: string, opts: ReqOpts = {},
     retriesLeft = MAX_429_RETRIES,
@@ -156,6 +165,13 @@ export class GitLab {
       DX_GIT_PASSWORD: this.token,
     };
   }
+}
+
+/** 크기 상한이 있는 캐시에 넣는다. 넘치면 가장 먼저 넣은 것부터 버린다 */
+export function remember<K, V>(map: Map<K, V>, key: K, value: V, max: number) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value as K);
 }
 
 export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
