@@ -182,7 +182,6 @@ const DiffRow = memo(function DiffRow({
   data,
   kind,
   sized,
-  selectable,
   checked,
   now,
   onToggle,
@@ -192,7 +191,6 @@ const DiffRow = memo(function DiffRow({
   data: DiffResponse;
   kind: AnyKind;
   sized: boolean;
-  selectable: boolean;
   checked: boolean;
   now?: { badge: string; title?: string };
   onToggle: (key: string, on: boolean) => void;
@@ -207,8 +205,7 @@ const DiffRow = memo(function DiffRow({
       <TableCell>
         <Checkbox
           aria-label={`${item.title} 선택`}
-          checked={checked && selectable}
-          disabled={!selectable}
+          checked={checked}
           onCheckedChange={(on) => onToggle(item.key, on === true)}
         />
       </TableCell>
@@ -314,6 +311,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
       actionable: items.filter(isActionable),
       // 충돌 항목은 전체 선택·전체 동기화에는 들어가지 않고, 하나씩 직접 골라야 한다
       selectableKeys: new Set(selectable.map((i) => i.key)),
+      itemKeys: new Set(items.map((i) => i.key)),
       conflictKeys: new Set(items.filter((i) => i.conflict).map((i) => i.key)),
       noBaseline: selectable.filter((i) => i.conflict?.startsWith(NO_BASELINE)).map((i) => i.key),
       statusCounts: Object.fromEntries((["missing", "different", "extra", "same"] as const).map((st) => [st, items.filter((i) => i.status === st).length])),
@@ -367,10 +365,12 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
     [listed, scopeOn, scopeFilter, sizeBucket, typeOn, typeFilter, statusOn, statusFilter, q, sort],
   );
   // 머리줄 체크는 보이는 항목만 고르고 푼다(필터 밖에서 고른 항목은 그대로 둔다)
-  const visibleActionable = useMemo(() => visible.filter(isActionable), [visible]);
+  // 충돌 항목은 머리줄 전체 선택에 넣지 않는다(하나씩 직접 고름). 동일 항목도 넣지 않는다
+  const visiblePickable = useMemo(() => visible.filter((i) => !i.conflict && i.status !== "same"), [visible]);
   const visibleKeys = useMemo(() => new Set(visible.map((i) => i.key)), [visible]);
-  const { selectableKeys } = base;
-  const picked = useMemo(() => [...selected].filter((k) => selectableKeys.has(k)), [selected, selectableKeys]);
+  // 모든 행을 고를 수 있다. 쓸 수 없는 항목(안내·같음·대상에만 있음 등)은 서버가 건너뛰고 확인창에 건수를 보인다
+  const { selectableKeys, itemKeys } = base;
+  const picked = useMemo(() => [...selected].filter((k) => itemKeys.has(k)), [selected, itemKeys]);
   // 행의 체크·충돌 보기 콜백은 참조를 고정해 바뀌지 않은 행을 다시 그리지 않게 한다
   const toggle = useCallback((key: string, on: boolean) => {
     setSelected((prev) => {
@@ -405,7 +405,7 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
   // 강제 push를 켜고 고른 대상 전용 ref(삭제)·"대상이 앞섬" 브랜치(되감기). 확인창에서 경고한다
   const destructive = confirm ? destructiveCounts(items, confirm.keys) : { remove: 0, rewind: 0 };
   const filtered = visible.length !== listed.length || scopeOn || !!sizeBucket || typeOn || statusOn || !!q;
-  const allPicked = visibleActionable.length > 0 && visibleActionable.every((i) => selected.has(i.key));
+  const allPicked = visiblePickable.length > 0 && visiblePickable.every((i) => selected.has(i.key));
   const hiddenPicked = picked.filter((k) => !visibleKeys.has(k)).length;
   const blocked = !config?.options.syncEnabled;
   // 서버는 구역(GitLab·Jenkins·Nexus)마다 따로 실행한다. 이 표와 같은 구역(도구는 같은 연결)의 실행만 이 화면을 잠근다.
@@ -740,12 +740,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               <TableRow>
                 <TableHead className="w-10">
                   <Checkbox
-                    aria-label="동기화 가능한 항목 전체 선택"
+                    aria-label="보이는 항목 전체 선택(충돌·동일 제외)"
                     checked={allPicked}
-                    disabled={!visibleActionable.length}
                     onCheckedChange={(on) => {
                       const next = new Set(selected);
-                      for (const i of visibleActionable) {
+                      for (const i of visiblePickable) {
                         if (on) next.add(i.key);
                         else next.delete(i.key);
                       }
@@ -783,7 +782,6 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
                     data={data}
                     kind={kind}
                     sized={sized}
-                    selectable={selectableKeys.has(item.key)}
                     checked={selected.has(item.key)}
                     // 지금 쓰는 행에만 진행 문구를 넘겨, 진행이 바뀔 때 그 행만 다시 그린다
                     now={now ? { badge: nowBadge, title: nowText ?? undefined } : undefined}
@@ -865,6 +863,11 @@ function DiffTable({ kind, pair }: { kind: AnyKind; pair: number }) {
               {confirm?.all && conflictKeys.size > 0 && (
                 <span className="mt-2 block">
                   충돌 항목 {conflictKeys.size}건은 제외됩니다. 덮어쓰려면 표에서 직접 체크해 &quot;선택 동기화&quot;를 누르세요.
+                </span>
+              )}
+              {!confirm?.all && confirm?.keys.some((k) => !selectableKeys.has(k)) && (
+                <span className="mt-2 block">
+                  고른 항목 중 {confirm.keys.filter((k) => !selectableKeys.has(k)).length}건은 지금 쓸 수 없는 항목(비고 참고)이라 서버가 건너뜁니다.
                 </span>
               )}
               {confirm?.keys.some((k) => conflictKeys.has(k)) && (
