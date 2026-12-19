@@ -36,9 +36,11 @@
    sudo IN=/tmp/merged_mrs.json gitlab-rails runner /path/import_merged_mrs.rb            # 점검(DRY_RUN=1 기본)
    sudo IN=/tmp/merged_mrs.json DRY_RUN=0 gitlab-rails runner /path/import_merged_mrs.rb  # 넣기
    sudo IN=/tmp/merged_mrs.json SKIP_PROJECTS=grp/app1,old-group gitlab-rails runner /path/import_merged_mrs.rb  # 특정 프로젝트·그룹 제외
+   sudo IN=/tmp/merged_mrs.json DRY_RUN=0 FORCE=1 gitlab-rails runner /path/import_merged_mrs.rb  # 부가 항목 실패해도 MR은 넣음
    ```
 5. 결과 줄의 `created`·`exists`·`failed`와 경고 목록 확인. 대시보드 MR 탭을 다시 비교해 "동일"인지 확인
    - export의 SHA는 DB 기록이라 원본 저장소에 커밋이 없어도 JSON에 들어감(브랜치 force push·삭제 뒤 GC로 지워진 경우). export가 MR마다 원본에 없는 SHA를 `missing_on_source`로 적고 건수를 출력함
+   - `FORCE=1`: 커밋이 없어 변경 내용·줄 코멘트를 못 만들거나 승인·댓글·병합 기록 넣기가 실패해도 MR 자체는 넣음. 실패한 항목만 savepoint로 되돌려 빼고 "넣기 실패 → 빼고 넣음(FORCE=1)"로 적음(`forced_skip` 건수). MR 검증 오류도 무시하고 저장함. 대상에 프로젝트가 없거나 같은 번호 MR이 있으면 그대로 건너뜀
    - import 경고가 "원본에도 없음(지워진 커밋)"이면 되살릴 방법이 없음 → MR은 변경 내용(diff) 없이 들어감(정상). "소스 싱크·archiveMrRefs 먼저 확인"이면 대시보드에서 먼저 맞춤
 6. 끝나면 양쪽 `/tmp/merged_mrs.json` 삭제
 

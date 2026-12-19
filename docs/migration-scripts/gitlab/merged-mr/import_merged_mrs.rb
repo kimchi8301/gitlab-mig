@@ -10,6 +10,7 @@
 # FALLBACK_USER  대상에 없는 작성자 대신 쓸 사용자(기본: Ghost 사용자). 본문 앞에 원래 작성자를 적음
 # SKIP_PROJECTS  넣지 않을 프로젝트 전체 경로(쉼표 구분, 대소문자 무시). 그룹 경로를 적으면 그 하위 프로젝트 전체를 뺌
 #   예: SKIP_PROJECTS=grp/legacy-app,old-group
+# FORCE=1        커밋이 없거나 부가 항목(변경 내용·승인·댓글 등) 넣기가 실패해도 MR 자체는 넣음. 실패한 항목만 빼고 결과에 적음
 #
 # 같은 번호의 MR이 대상에 이미 있으면 건너뜀(다시 실행해도 안전). 알림·웹훅·파이프라인은 만들지 않음
 
@@ -18,6 +19,7 @@ require 'json'
 data = JSON.parse(File.read(ENV.fetch('IN')))
 dry = ENV.fetch('DRY_RUN', '1') != '0'
 fallback_name = ENV['FALLBACK_USER'].to_s.strip
+force = ENV['FORCE'] == '1'
 skip_paths = ENV['SKIP_PROJECTS'].to_s.split(',').map { |p| p.strip.delete_prefix('/').delete_suffix('/').downcase }.reject(&:empty?)
 skip_project = lambda do |path|
   p = path.to_s.downcase
@@ -32,6 +34,19 @@ find_user = lambda do |name|
   next nil if name.blank?
 
   users.fetch(name) { users[name] = User.find_by_username(name) }
+end
+
+# FORCE=1이면 부가 항목을 savepoint 안에서 넣고, 실패하면 그 항목만 되돌리고 계속한다
+attempt = lambda do |tag, what, &blk|
+  next blk.call unless force
+
+  ApplicationRecord.transaction(requires_new: true, &blk)
+rescue StandardError => e
+  raise unless force
+
+  stats[:forced_skip] += 1
+  problems << "#{tag}: #{what} 넣기 실패 → 빼고 넣음(FORCE=1): #{e.class}: #{e.message.lines.first&.strip}"
+  nil
 end
 
 parse_time = ->(s) { s.present? ? Time.zone.parse(s) : nil }
@@ -109,67 +124,84 @@ data.each do |m|
     mr.importing = true
     mr.state_id = MergeRequest.available_states[:merged]
     mr.merge_status = 'can_be_merged'
-    mr.save!
+    begin
+      mr.save!
+    rescue ActiveRecord::RecordInvalid => e
+      raise unless force
 
-    labels = m['labels'].filter_map { |t| label_for.(t) }
-    problems << "#{tag}: 대상에 없는 라벨 #{(m['labels'] - labels.map(&:title)).join(', ')}" if labels.size < m['labels'].size
-    mr.labels = labels
-    mr.assignees = m['assignees'].filter_map { |n| find_user.(n) }
-    mr.reviewers = m['reviewers'].filter_map { |n| find_user.(n) }
+      mr.save!(validate: false)
+      problems << "#{tag}: 검증 실패(#{e.message})를 무시하고 넣음(FORCE=1)"
+    end
+
+    attempt.(tag, '라벨·담당자·리뷰어') do
+      labels = m['labels'].filter_map { |t| label_for.(t) }
+      problems << "#{tag}: 대상에 없는 라벨 #{(m['labels'] - labels.map(&:title)).join(', ')}" if labels.size < m['labels'].size
+      mr.labels = labels
+      mr.assignees = m['assignees'].filter_map { |n| find_user.(n) }
+      mr.reviewers = m['reviewers'].filter_map { |n| find_user.(n) }
+    end
 
     # 변경 내용: 커밋이 대상에 있을 때만 만든다. 이후 GC로 사라지지 않게 MR head ref를 둔다
     diff = nil
     if missing.empty? && shas['head_commit_sha']
-      repo.write_ref(mr.ref_path, shas['head_commit_sha'])
-      diff = mr.merge_request_diffs.create!(**shas.symbolize_keys)
-      mr.update_columns(latest_merge_request_diff_id: diff.id)
-    else
-      stats[:no_diff] += 1
+      diff = attempt.(tag, '변경 내용(diff)') do
+        repo.write_ref(mr.ref_path, shas['head_commit_sha'])
+        d = mr.merge_request_diffs.create!(**shas.symbolize_keys)
+        mr.update_columns(latest_merge_request_diff_id: d.id)
+        d
+      end
     end
-    repo.keep_around(merge_sha, source: 'MergeRequest') if merge_sha && !merge_missing
+    stats[:no_diff] += 1 unless diff
+    attempt.(tag, '병합 커밋 보존 ref') { repo.keep_around(merge_sha, source: 'MergeRequest') } if merge_sha && !merge_missing
 
     merged_at = parse_time.(m['merged_at']) || mr.updated_at
     merger, = who.(m['merged_by'])
-    metrics = mr.metrics || mr.build_metrics(target_project_id: project.id)
-    metrics.update!(merged_at: merged_at, merged_by: merger, target_project_id: project.id, created_at: created)
-    ResourceStateEvent.create!(user: merger, merge_request: mr, state: :merged, created_at: merged_at)
+    attempt.(tag, '병합 기록(시각·병합자)') do
+      metrics = mr.metrics || mr.build_metrics(target_project_id: project.id)
+      metrics.update!(merged_at: merged_at, merged_by: merger, target_project_id: project.id, created_at: created)
+      ResourceStateEvent.create!(user: merger, merge_request: mr, state: :merged, created_at: merged_at)
+    end
 
-    m['approved_by'].to_a.filter_map { |n| find_user.(n) }.each do |u|
-      Approval.create!(merge_request: mr, user: u, created_at: merged_at, updated_at: merged_at)
+    attempt.(tag, '승인') do
+      m['approved_by'].to_a.filter_map { |n| find_user.(n) }.each do |u|
+        Approval.create!(merge_request: mr, user: u, created_at: merged_at, updated_at: merged_at)
+      end
     end
 
     m['notes'].each do |n|
-      note_author, lost = who.(n['author'])
-      common = {
-        project: project,
-        noteable: mr,
-        author: note_author,
-        created_at: parse_time.(n['created_at']),
-        updated_at: parse_time.(n['updated_at']) || parse_time.(n['created_at']),
-        resolved_at: parse_time.(n['resolved_at']),
-        resolved_by: find_user.(n['resolved_by'])
-      }
-      pos = n['position']
-      # 줄 코멘트: 대상 변경 내용이 원본과 같은 커밋 기준일 때만 위치 그대로 넣는다
-      if pos && diff && pos['head_sha'] == diff.head_commit_sha && pos['base_sha'] == diff.base_commit_sha
-        position = Gitlab::Diff::Position.new(pos.symbolize_keys)
-        dn = DiffNote.new(**common, note: with_origin.(n['body'], lost), discussion_id: n['discussion_id'],
-          position: position, original_position: position, line_code: position.line_code(repo))
-        dn.importing = true
-        next if dn.save
+      attempt.(tag, "댓글(#{n['created_at']})") do
+        note_author, lost = who.(n['author'])
+        common = {
+          project: project,
+          noteable: mr,
+          author: note_author,
+          created_at: parse_time.(n['created_at']),
+          updated_at: parse_time.(n['updated_at']) || parse_time.(n['created_at']),
+          resolved_at: parse_time.(n['resolved_at']),
+          resolved_by: find_user.(n['resolved_by'])
+        }
+        pos = n['position']
+        # 줄 코멘트: 대상 변경 내용이 원본과 같은 커밋 기준일 때만 위치 그대로 넣는다
+        if pos && diff && pos['head_sha'] == diff.head_commit_sha && pos['base_sha'] == diff.base_commit_sha
+          position = Gitlab::Diff::Position.new(pos.symbolize_keys)
+          dn = DiffNote.new(**common, note: with_origin.(n['body'], lost), discussion_id: n['discussion_id'],
+            position: position, original_position: position, line_code: position.line_code(repo))
+          dn.importing = true
+          next true if dn.save
 
-        problems << "#{tag}: 줄 코멘트 위치를 쓸 수 없어 일반 스레드로 넣음(#{dn.errors.full_messages.first})"
+          problems << "#{tag}: 줄 코멘트 위치를 쓸 수 없어 일반 스레드로 넣음(#{dn.errors.full_messages.first})"
+        end
+        body = n['body'].to_s
+        if pos
+          line = pos['new_line'] || pos['old_line']
+          body = "`#{pos['new_path'] || pos['old_path']}#{line ? ":#{line}" : ''}`\n\n#{body}"
+        end
+        threaded = %w[DiscussionNote DiffNote].include?(n['type'])
+        note = Note.new(**common, note: with_origin.(body, lost),
+          type: threaded ? 'DiscussionNote' : nil, discussion_id: threaded ? n['discussion_id'] : nil)
+        note.importing = true
+        note.save!
       end
-      body = n['body'].to_s
-      if pos
-        line = pos['new_line'] || pos['old_line']
-        body = "`#{pos['new_path'] || pos['old_path']}#{line ? ":#{line}" : ''}`\n\n#{body}"
-      end
-      threaded = %w[DiscussionNote DiffNote].include?(n['type'])
-      note = Note.new(**common, note: with_origin.(body, lost),
-        type: threaded ? 'DiscussionNote' : nil, discussion_id: threaded ? n['discussion_id'] : nil)
-      note.importing = true
-      note.save!
     end
     # 화면의 댓글 수·마지막 갱신 시각이 원본과 같게 (콜백이 바꾼 값을 되돌림)
     mr.update_columns(updated_at: parse_time.(m['updated_at']) || created)
@@ -181,6 +213,7 @@ rescue StandardError => e
 end
 
 puts(dry ? '점검(DRY_RUN=1): 실제로 넣지 않음' : '넣기 완료')
+puts 'FORCE=1: 부가 항목 실패는 빼고 MR을 넣음' if force
 puts "제외 프로젝트(SKIP_PROJECTS): #{skip_paths.join(', ')}" if skip_paths.any?
 puts "전체 #{data.size}건: #{stats.map { |k, v| "#{k}=#{v}" }.join(', ')}"
 problems.each { |p| puts "  - #{p}" }
